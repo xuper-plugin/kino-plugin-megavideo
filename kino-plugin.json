@@ -12,7 +12,9 @@
     "series"
   ],
   "hosts": [
-    "github.com"
+    "github.com",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com"
   ],
   "capabilities": [
     "search",

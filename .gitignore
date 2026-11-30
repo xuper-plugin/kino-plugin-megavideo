@@ -2,3 +2,4 @@
 .kino-storage.json
 .kino-cookies.json
 .kino-secrets.json
+.kino-files/

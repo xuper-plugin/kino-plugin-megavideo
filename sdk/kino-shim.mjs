@@ -19,6 +19,7 @@ import { answerFor as visualBrowserAnswer, parseOptions as visualBrowserOptions,
 import { gunzipSync } from "node:zlib";
 import { createCipheriv, createDecipheriv, createHash, createHmac, createPublicKey, diffieHellman, generateKeyPairSync, pbkdf2Sync, randomBytes, randomUUID, timingSafeEqual, sign as nodeSign, verify as nodeVerify } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import * as nodeFs from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { allowsByteSource, allowsImageRefs, queueTracksOf, anyFetchRefusal, BYTE_STREAM_INVALID, byteSourceOf, readAnswer, readRangeProblem, anyHostBudget, contract, featureApiVersion, fetchAnyHost, hostMatches, imageAnswer, imageRefOf, isUserServer, kb, schemeAllowed, syncCallCap } from "./contract.mjs";
@@ -897,7 +898,7 @@ function deviceFor(device, env) {
  * kino.device (Kino 0.9.55, contract.kinoDevice): [device] ("phone" or "tv", run.mjs --device), else env KINO_DEVICE,
  * else "phone". Anything else throws: a typo must not silently test the other UI.
  */
-export function createKino(manifest, { appVersion = "sdk", filesDir = null, lang = "es-CO", device = undefined, storageFile = null, cookiesFile = null, secretsFile = null, config = {}, record = null, replay = null, fetchImpl = globalThis.fetch, metaFixture = undefined, tmdbKey = undefined, tmdbFixture = undefined, thumbnailFixture = undefined, nuvioFixture = undefined, libraryFixture = undefined, libraryRevoked = false, callFunction = null, env = process.env, now = Date.now, syncCall = false, qrScan = undefined, visualBrowser = undefined, deliverScreenEvent = undefined, room = undefined, roomRevoked = false, ai = undefined, aiRevoked = false, identityRevoked = false, queueRevoked = false, entryFile = null, noticesFile = null, notificationsRevoked = false, coinsRevoked = false, shared = undefined, jobsOn = [], protocol = undefined } = {}) {
+export function createKino(manifest, { appVersion = "sdk", filesDir = null, lang = "es-CO", device = undefined, storageFile = null, cookiesFile = null, secretsFile = null, config = {}, record = null, replay = null, fetchImpl = globalThis.fetch, metaFixture = undefined, tmdbKey = undefined, tmdbFixture = undefined, thumbnailFixture = undefined, nuvioFixture = undefined, libraryFixture = undefined, libraryRevoked = false, callFunction = null, env = process.env, now = Date.now, syncCall = false, qrScan = undefined, visualBrowser = undefined, deliverScreenEvent = undefined, room = undefined, roomRevoked = false, ai = undefined, aiRevoked = false, identityRevoked = false, queueRevoked = false, entryFile = null, noticesFile = null, notificationsRevoked = false, coinsRevoked = false, shared = undefined, jobsOn = [], protocol = undefined, catalogFreeBytes = undefined } = {}) {
   const f = contract.fetch;
   // [syncCall]: this kino runs a syncProvider's syncPull/syncPush (contract.fetch.syncCall): its requests and responses may
   // carry the declared blob, ceil(sync.maxBlobBytes * 4/3) + envelopeChars, like the app; every other call keeps the defaults.
@@ -1579,9 +1580,9 @@ export function createKino(manifest, { appVersion = "sdk", filesDir = null, lang
     const input = buf(data, p.inputEncoding || "base64", "data");
     let raw;
     try {
-      raw = gunzipSync(input, { maxOutputLength: k.maxDataBytes });
+      raw = gunzipSync(input, { maxOutputLength: k.maxGunzipBytes || k.maxDataBytes }); // the app: PluginCrypto.MAX_GUNZIP_BYTES
     } catch (e) {
-      if (e && e.code === "ERR_BUFFER_TOO_LARGE") throw kinoError("crypto_error", "the unzipped data is over 5 MB");
+      if (e && e.code === "ERR_BUFFER_TOO_LARGE") throw kinoError("crypto_error", `the unzipped data is over ${kb(k.maxGunzipBytes || k.maxDataBytes)}`);
       throw kinoError("crypto_error", INVALID_CRYPTO);
     }
     return redactOut(out(raw, p.outputEncoding || "utf8"));
@@ -1903,9 +1904,10 @@ export function createKino(manifest, { appVersion = "sdk", filesDir = null, lang
     if (!(manifest.capabilities || []).includes(LB.capability) || libraryOff) {
       throw kinoError("permission_denied", 'kino.library needs the "library" capability, approved by the person');
     }
-    // Task 8q: a job's own run (run.mjs ... job) reads it too, with the same approval (PluginLibrary.FROM_JOB).
-    if (syncCall || (callFunction !== null && !LB.fromFunctions.includes(callFunction) && callFunction !== contract.kinoJobs.export)) {
-      throw kinoError("permission_denied", `kino.library only answers while the person uses the plugin (${LB.fromFunctions.join(", ")})`);
+    // Task 8q: a job's own run (run.mjs ... job) reads it too, with the same approval (PluginLibrary.FROM_JOB, "job" in
+    // contract.kinoLibrary.fromFunctions); the app's message names only the person's own exports.
+    if (syncCall || (callFunction !== null && !LB.fromFunctions.includes(callFunction))) {
+      throw kinoError("permission_denied", `kino.library only answers while the person uses the plugin (${LB.fromFunctions.filter((f) => f !== contract.kinoJobs.export).join(", ")})`);
     }
   }
   // kino.library.stats (apiVersion 17, "Tu mes en Kino", contract.kinoLibrary.stats): the fixture's `stats` is { "yyyy-mm": month }; a
@@ -2322,7 +2324,11 @@ export function createKino(manifest, { appVersion = "sdk", filesDir = null, lang
 
   // --- kino.catalog (apiVersion 13, capability "catalog"): the app's PluginCatalogDb mirrored in memory (catalogAnswer
   // below), behind the same wrapper the app's prelude.js puts in front of it. Undefined without the capability. ---
-  const catalogApi = (manifest.capabilities || []).includes("catalog") ? catalogKino(newCatalogState()) : null;
+  // A manifest with "catalogLarge": true (beside the capability) gets contract.catalog.large's limits and the free-space guard:
+  // the `catalogFreeBytes` option is the device's free bytes (a number, or a function answering one), else the kit's own disk.
+  const catalogApi = (manifest.capabilities || []).includes("catalog")
+    ? catalogKino(newCatalogState(undefined, { large: manifest.catalogLarge === true, freeBytes: catalogFreeBytes }))
+    : null;
 
   // --- kino.qr (apiVersion 13, capability "qrScan"): the app's PluginQrScanner behind its prelude wrapper. Node has no
   // camera: the `qrScan` option of createKino is the person, `async ({ title, titleEn }) =>` the scanned text or null (a
@@ -3007,8 +3013,26 @@ const cmpNum = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const isPlainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const wholeNumber = (v) => typeof v === "number" && Number.isInteger(v);
 
-export function newCatalogState(maxDbBytes = CAT.maxDbBytes) {
-  return { rows: new Map(), bytes: 0, maxDbBytes };
+/**
+ * One plugin's catalog. [large] is the manifest's "catalogLarge": true: contract.catalog.large's maxItems and maxDbBytes, and an
+ * upsert batch is refused with limit while [freeBytes] (a number, or a function answering one; default: the free space of the
+ * kit's working folder, like the app's StatFs of the catalog's folder) is under contract.catalog.large.minFreeBytes.
+ */
+export function newCatalogState(maxDbBytes = undefined, { large = false, freeBytes = undefined } = {}) {
+  return {
+    rows: new Map(), bytes: 0,
+    maxDbBytes: maxDbBytes ?? (large ? CAT.large.maxDbBytes : CAT.maxDbBytes),
+    maxItems: large ? CAT.large.maxItems : CAT.maxItems,
+    large, freeBytes,
+  };
+}
+
+/** The free bytes the large catalog's guard reads: the state's own (a test's), else the kit folder's filesystem. */
+function catalogFreeBytes(state) {
+  const f = state.freeBytes;
+  if (typeof f === "function") return f();
+  if (typeof f === "number") return f;
+  try { const s = nodeFs.statfsSync(process.cwd()); return Number(s.bavail) * Number(s.bsize); } catch { return Infinity; }
 }
 
 // An estimate of what a row costs in the app's SQLite file: the row (id, title, norm, sort, data) plus its two indexes.
@@ -3063,6 +3087,8 @@ function catalogOp(state, op, args) {
       if (!Array.isArray(args.items)) refuse("invalid_request", "kino.catalog.upsert takes an array of items");
       if (args.items.length > CAT.maxUpsertBatch) refuse("too_large", `kino.catalog.upsert: at most ${CAT.maxUpsertBatch} items per call (maxUpsertBatch)`);
       const items = args.items.map((raw, i) => catalogItem(i, raw));
+      // "catalogLarge": once per batch, before anything is written (the app's one StatFs per upsert).
+      if (state.large && items.length > 0 && catalogFreeBytes(state) < CAT.large.minFreeBytes) refuse("limit", CAT.large.lowSpaceMessage);
       // All or nothing, like the app's transaction: the totals are computed before anything is written.
       const after = new Map();
       for (const it of items) after.set(it.id, it);
@@ -3072,7 +3098,8 @@ function catalogOp(state, op, args) {
         if (old) bytes -= catalogRowBytes(old); else count++;
         bytes += catalogRowBytes(it);
       }
-      if (count > CAT.maxItems) refuse("limit", `kino.catalog.upsert: the catalog is full (maxItems ${CAT.maxItems})`);
+      const maxItems = state.maxItems ?? CAT.maxItems;
+      if (count > maxItems) refuse("limit", `kino.catalog.upsert: the catalog is full (maxItems ${maxItems})`);
       if (bytes > state.maxDbBytes) refuse("limit", `kino.catalog.upsert: the catalog file is full (maxDbBytes ${state.maxDbBytes % 1048576 === 0 ? `${state.maxDbBytes / 1048576} MiB` : `${state.maxDbBytes} bytes`})`);
       for (const [id, it] of after) state.rows.set(id, it);
       state.bytes = bytes;

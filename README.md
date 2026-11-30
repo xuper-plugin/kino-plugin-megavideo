@@ -38,7 +38,13 @@ const doc = JSON.parse(kino.crypto.gunzip(gz));                                 
 ```
 
 The seal only opens when the plugin is installed from this repository's default branch (not `@branch`, not a manifest
-URL). The release URLs redirect to a GitHub download host, so the plugin will need `"fetchHosts": "any"` (as HDFull).
+URL). The release URLs redirect to GitHub's download hosts (`release-assets.githubusercontent.com`, formerly
+`objects.githubusercontent.com`), which the manifest declares.
+
+`test/catalog.test.mjs` does all of the above through the SDK's kino shim against the live release (`MV_FILE=<name>` picks a
+file). The kit cannot open a seal: it runs only where `.kino-secrets.json` holds the plain key (`{ "catalogKey": "…" }`,
+never committed). `sdk/kino-shim.mjs` here unzips up to 15 MB as the app does (PluginCrypto.MAX_GUNZIP_BYTES); the
+upstream kit still says 5 MB.
 
 ### File format (schema 1, gzip JSON)
 
