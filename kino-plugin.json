@@ -6,6 +6,7 @@
   "entry": "plugin.js",
   "description": "Películas y series de muchas fuentes en un solo catálogo que se actualiza solo. En preparación.",
   "author": "xuper-plugin",
+  "discoverable": false,
   "categories": ["movies", "series"],
   "hosts": ["github.com"],
   "capabilities": ["search", "home", "browse", "resolve"]
