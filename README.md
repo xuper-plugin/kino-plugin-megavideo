@@ -1,0 +1,60 @@
+# MegaVideo
+
+A [Kino](https://github.com/kinotvapp/kino-plugin-archive) plugin: movies and series from many sources in one catalog that
+updates itself. **In preparation**: the plugin is a skeleton for now; its catalog is already published in this
+repository's [`catalog` release](../../releases/tag/catalog).
+
+## The catalog (release `catalog`)
+
+Every file is at `https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/<name>`.
+
+| File | What it is |
+|---|---|
+| `index.json` | What exists. Always read first; uploaded last, so it only names files already there. |
+| `base-<id>-part-<nn>.json.gz` | The whole catalog as of change `base.seq`: every playable title with its live servers, whole titles per part (≤ 4.5 MB gzip, ≤ 14 MB unpacked). |
+| `chunk-<n>-<from>-<to>.json.gz` | Every change numbered `from`..`to`, each in its current (absolute) state. The last chunk is open: it grows once a day and is uploaded under a new name (the old one is removed) until it passes ~1 MB, then it is sealed and never changes. |
+
+`index.json`:
+
+```json
+{ "schema": 1, "head": 182340, "at": "…",
+  "base":   { "id": 3, "seq": 150000, "parts": [{ "name": "…", "url": "…", "sha256": "…", "bytes": 3400000, "titles": 9500 }] },
+  "chunks": [{ "n": 41, "from": 150001, "to": 158200, "name": "…", "url": "…", "sha256": "…", "bytes": 1000000, "sealed": true }],
+  "oldest": 120001 }
+```
+
+### File format (schema 1, gzip JSON)
+
+- `pre`: `[[prefix, host, referer|null], …]`. A **server** is `[preIndex, rest, flags]`; its URL is `prefix + rest`, and
+  `referer` (when there is one) goes with it to the resolver.
+- `img`: `[prefix, …]`. A **picture** is `[imgIndex, rest]`.
+- `flags`: the language letter (`L` latino, `E` castellano, `S` subtitulado, `O` original, `?`) and the quality mask in
+  base 36 (1 = 360, 2 = 480, 4 = 720, 8 = 1080, 16 = 2160; 0 unknown). `"L8"` = latino 1080p.
+- **Title**: `{ i: id, k: "m"|"s", t: name, o?: original name, y?: year, tm?: TMDB id, im?: IMDb id, g?: genre,
+  p?: poster, b?: backdrop, s?: [server] (movie), e?: [[season, episode, [server]]] (series) }`. `s` and `e` only in a base.
+- **Base**: `{ v: 1, type: "base", base, part, parts, seq, pre, img, titles }`.
+- **Chunk**: `{ v: 1, type: "chunk", n, from, to, pre, img, titles, servers }`; `titles` has the metadata of every title the
+  chunk touches, and `servers` is `[[titleId, season|null, episode|null, preIndex, rest, flags, alive]]`. A server is
+  known by its URL inside its title and episode: `alive` 1 adds or updates it, 0 removes it.
+
+Each file has its own `pre` and `img`: a part or a chunk is read alone.
+
+### How the plugin keeps it (the same rule for every install)
+
+It keeps `baseId` and `seq` (the last change applied) and reads `index.json` at most every 6 hours:
+
+- **No catalog yet** (new install or reinstall), **`schema` changed**, or **too far behind** (`seq + 1 < oldest`): download
+  the current base part by part (resumable), set `seq = base.seq`, then apply the chunks with `to > seq`.
+- **Behind**: download only the chunks with `to > seq` and apply them in order. The base is never downloaded again.
+- **Up to date** (`seq == head`): nothing.
+
+Every file is checked against its `sha256` before it is applied. A new base comes out every ~90 days (or when the chunks
+since the last one weigh more than half of it); installs that already have a catalog keep using chunks. The last two bases
+and ~120 days of chunks stay in the release.
+
+## Develop
+
+```
+node sdk/validate.mjs .
+node --test test/plugin.test.mjs
+```

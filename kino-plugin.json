@@ -1,0 +1,12 @@
+{
+  "id": "megavideo",
+  "name": "MegaVideo",
+  "version": "0.1.0",
+  "apiVersion": 34,
+  "entry": "plugin.js",
+  "description": "Películas y series de muchas fuentes en un solo catálogo que se actualiza solo. En preparación.",
+  "author": "xuper-plugin",
+  "categories": ["movies", "series"],
+  "hosts": ["github.com"],
+  "capabilities": ["search", "home", "browse", "resolve"]
+}
