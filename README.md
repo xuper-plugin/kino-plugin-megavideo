@@ -48,8 +48,9 @@ upstream kit still says 5 MB.
 
 ### File format (schema 1, gzip JSON)
 
-- `pre`: `[[prefix, host, referer|null], …]`. A **server** is `[preIndex, rest, flags]`; its URL is `prefix + rest`, and
-  `referer` (when there is one) goes with it to the resolver.
+- `pre`: `[[prefix, host, referer|null], …]`. A **server** is `[preIndex, rest, flags]`, or `[preIndex, rest, flags, kbps]`
+  when its speed is known (the median kbps people got in the last 7 days: sort by it for "best first"); its URL is
+  `prefix + rest`, and `referer` (when there is one) goes with it to the resolver.
 - `img`: `[prefix, …]`. A **picture** is `[imgIndex, rest]`.
 - `flags`: the language letter (`L` latino, `E` castellano, `S` subtitulado, `O` original, `?`) and the quality mask in
   base 36 (1 = 360, 2 = 480, 4 = 720, 8 = 1080, 16 = 2160; 0 unknown). `"L8"` = latino 1080p.
@@ -57,8 +58,10 @@ upstream kit still says 5 MB.
   p?: poster, b?: backdrop, s?: [server] (movie), e?: [[season, episode, [server]]] (series) }`. `s` and `e` only in a base.
 - **Base**: `{ v: 1, type: "base", base, part, parts, seq, pre, img, titles }`.
 - **Chunk**: `{ v: 1, type: "chunk", n, from, to, pre, img, titles, servers }`; `titles` has the metadata of every title the
-  chunk touches, and `servers` is `[[titleId, season|null, episode|null, preIndex, rest, flags, alive]]`. A server is
-  known by its URL inside its title and episode: `alive` 1 adds or updates it, 0 removes it.
+  chunk touches, and `servers` is `[[titleId, season|null, episode|null, preIndex, rest, flags, alive, kbps?]]`. A server
+  is known by its URL inside its title and episode: `alive` 1 adds or updates it (with `kbps` when known), 0 removes it.
+- A published server is one the catalog believes plays, including one that failed for someone and is waiting for the
+  catalog's own check; a reported link appears only after the catalog played it.
 
 Each file has its own `pre` and `img`: a part or a chunk is read alone.
 
