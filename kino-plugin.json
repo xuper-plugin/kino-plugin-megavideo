@@ -7,7 +7,24 @@
   "description": "Películas y series de muchas fuentes en un solo catálogo que se actualiza solo. En preparación.",
   "author": "xuper-plugin",
   "discoverable": false,
-  "categories": ["movies", "series"],
-  "hosts": ["github.com"],
-  "capabilities": ["search", "home", "browse", "resolve"]
+  "categories": [
+    "movies",
+    "series"
+  ],
+  "hosts": [
+    "github.com"
+  ],
+  "capabilities": [
+    "search",
+    "home",
+    "browse",
+    "resolve"
+  ],
+  "secrets": {
+    "catalogKey": {
+      "seal": "kino-sealed:v1:ft2eMHxZq6DUbnL8l6FTfVUYX3t8RdRVRJJYnDq5jyqYI7_dw0JfMroJs59H0JRsy3s6w-14EqEBYeO4-tlM-Sxz61tnNNHF3Y77uOtTus0Xl2Oo7vdCMsMlGUDwEaFJbvm1yaeT49h9migA1AaUYSuwbRGLhCFI-dwacw",
+      "use": "cipher-key",
+      "encoding": "hex"
+    }
+  }
 }
