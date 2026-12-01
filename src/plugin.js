@@ -518,12 +518,12 @@ async function tryCopy(sv) {
   try { res = await kino.plugins.call("resolver", "resolve", { url: sv[0], referer: sv[4] || null }); }
   catch (e) {
     if (e && e.code === "provider_missing") throw resolverMissingError();
-    // dead: the resolver answered that the link is gone; timeout / failed: the call did not get an answer (offline, busy, limited)
-    const code = e && e.code;
-    return { state: code === "timeout" ? "timeout" : code === "not_found" || code === "unavailable" ? "dead" : "failed" };
+    // the call did not get an answer (the resolver itself never throws for a link): timeout, or failed (offline, busy, limited)
+    return { state: e && e.code === "timeout" ? "timeout" : "failed" };
   }
   const s = (res && Array.isArray(res.streams) ? res.streams : []).find((x) => x && x.url);
-  if (!s) return { state: "dead" };
+  // dead only when the resolver says so (res.error "dead"); any other empty answer (needs_browser, an unknown failure) is just failed
+  if (!s) return { state: res && res.error === "dead" ? "dead" : "failed" };
   const headers = {};
   if (s.referer) headers.Referer = s.referer;
   if (Array.isArray(s.headers)) { for (const h of s.headers) if (h && h.name) headers[h.name] = String(h.value); }
@@ -558,11 +558,12 @@ const copyRef = (p, sv) => (p.kind === "m" ? `c:m:${p.id}:${hash(sv[0])}` : `c:e
  * try, only while resolve has time for it (it has 20 s); later the read is marked due and the next step or catch-up does
  * it. The changes it names are applied by the screen's catch-up and by setup (there is no background job).
  */
-async function noCopy(s, t0, tried) {
+async function noCopy(s, t0, tried, online) {
   let read = false;
   if (Date.now() - t0 < REFRESH_BEFORE_MS) {
     try { read = await ensureFresh({ force: true, timeoutMs: REFRESH_INDEX_MS, home: false }); } catch { /* offline: marked due below */ }
   }
+  if (typeof online === "function") online(read);
   if (!read) { try { markRefreshDue(); } catch { /* storage refused: the 6 h refresh still comes */ } }
   // `tried`: the copies that were tried and how they ended, for Kino to report (an app that does not read it ignores it:
   // kino.error takes only `userMessage` from its options)
@@ -600,10 +601,11 @@ export async function resolve(ref) {
     const order = [...rest.filter((sv) => !failed.has(sv)), ...rest.filter((sv) => failed.has(sv))];
     return { ...r.stream, alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
   }
-  // every copy of the title was tried and each one answered dead (never a timeout, the network, a limit): this phone hides the
-  // movie for a week
-  if (tried.length === list.length && tried.every((x) => x.state === "dead") && p.kind === "m") noteFailed(p.id);
-  throw await noCopy(s, t0, tried.slice(0, TRIED_MAX));
+  // every copy of the title was tried and each one answered dead (never a timeout, the network, a limit), and this resolve
+  // proved the phone is online (the index read worked): only then it hides the movie for a week. Offline, the resolver too
+  // answers "dead" for a host it cannot reach.
+  const allDead = tried.length === list.length && tried.every((x) => x.state === "dead") && p.kind === "m";
+  throw await noCopy(s, t0, tried.slice(0, TRIED_MAX), (online) => { if (allDead && online) noteFailed(p.id); });
 }
 
 // ---- screen: the resolver gate (std), the catalog gate and the tabs ----

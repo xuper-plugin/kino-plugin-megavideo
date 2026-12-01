@@ -197,11 +197,12 @@ test("home(): recent rows, a row per category present, then genres, all ok first
 // ---- titles that failed on this phone ----
 
 const dead = (code) => Object.assign(new Error("x"), { code });
+const GONE = { streams: [], error: "dead" }; // what the resolver answers for a link that is gone
 const homeRefs = async (plugin) => (await plugin.home()).flatMap((r) => r.items.map((i) => i.ref));
 
 test("every copy failed here: the title leaves the rows, the slider and home() for 7 days", async () => {
   const titles = range(1, 8).map((i) => mv(i, "Drama"));
-  const { plugin } = await setup(titles, { answers: { m8a: dead("unavailable"), m8b: { streams: [] } } });
+  const { plugin } = await setup(titles, { answers: { m8a: GONE, m8b: GONE } });
   assert.ok((await homeRefs(plugin)).includes("m:8"));
   await assert.rejects(plugin.resolve("m:8"), (e) => e.code === "not_found");
   assert.ok(!(await homeRefs(plugin)).includes("m:8"), "gone from home()");
@@ -217,12 +218,12 @@ test("every copy failed here: the title leaves the rows, the slider and home() f
 
 test("a title that plays again is shown again; one copy failing is not all; no time left is not all", async () => {
   const titles = range(1, 8).map((i) => mv(i, "Drama"));
-  const { plugin, kino } = await setup(titles, { answers: { m8a: dead("unavailable") } });
+  const { plugin, kino } = await setup(titles, { answers: { m8a: GONE } });
   await plugin.resolve("m:8"); // the second copy plays
   assert.ok((await homeRefs(plugin)).includes("m:8"));
   let broken = true;
   const ok = kino.plugins;
-  globalThis.kino = { ...kino, plugins: { call: async (a, c, arg) => { if (broken) throw dead("unavailable"); return ok.call(a, c, arg); } } };
+  globalThis.kino = { ...kino, plugins: { call: async (a, c, arg) => { if (broken) return GONE; return ok.call(a, c, arg); } } };
   await assert.rejects(plugin.resolve("m:8"));
   assert.ok(!(await homeRefs(plugin)).includes("m:8"));
   broken = false;
@@ -232,7 +233,7 @@ test("a title that plays again is shown again; one copy failing is not all; no t
   const real = Date.now;
   let extra = 0;
   Date.now = () => real() + extra;
-  globalThis.kino = { ...kino, plugins: { call: async () => { extra += 11000; throw dead("unavailable"); } } };
+  globalThis.kino = { ...kino, plugins: { call: async () => { extra += 11000; return GONE; } } };
   try { await assert.rejects(plugin.resolve("m:8")); } finally { Date.now = real; }
   assert.ok((await homeRefs(plugin)).includes("m:8"), "out of time is not 'all failed'");
 });
@@ -240,7 +241,7 @@ test("a title that plays again is shown again; one copy failing is not all; no t
 test("the list of titles that failed is bounded (500); an episode's failure does not hide its series", async () => {
   const titles = [...range(1, 3).map((i) => mv(i, "Drama")), sr(30, "Drama")];
   const { plugin, kino } = await setup(titles);
-  globalThis.kino = { ...kino, plugins: { call: async () => { throw dead("unavailable"); } } };
+  globalThis.kino = { ...kino, plugins: { call: async () => { return GONE; } } };
   await assert.rejects(plugin.resolve("e:30:1:1"));
   assert.ok((await homeRefs(plugin)).includes("s:30"));
   await assert.rejects(plugin.resolve("m:1"));
@@ -257,7 +258,7 @@ test("the list of titles that failed is bounded (500); an episode's failure does
 
 test("when every copy fails the error carries the tried copies: url and referer as in the catalog, a state each", async () => {
   const titles = [{ ...mv(5, "Drama"), s: [[0, "a", "L8"], [0, "b", "L4"], [0, "c", "E4"], [0, "d", "S4"]] }];
-  const answers = { a: { streams: [] }, b: dead("timeout"), c: dead("rate_limited"), d: { error: "gone", streams: [] } };
+  const answers = { a: GONE, b: dead("timeout"), c: dead("rate_limited"), d: { error: "gone", streams: [] } };
   const { plugin, errors } = await setup(titles, { answers });
   await assert.rejects(plugin.resolve("m:5"), (e) => e.code === "not_found" && e.userMessage === "Este título no tiene una copia que cargue ahora.");
   const e = errors.filter((x) => x.code === "not_found").pop();
@@ -268,13 +269,13 @@ test("when every copy fails the error carries the tried copies: url and referer 
   assert.equal(byUrl["https://voe.test/e/a"].state, "dead");
   assert.equal(byUrl["https://voe.test/e/b"].state, "timeout");
   assert.equal(byUrl["https://voe.test/e/c"].state, "failed");
-  assert.equal(byUrl["https://voe.test/e/d"].state, "dead");
+  assert.equal(byUrl["https://voe.test/e/d"].state, "failed", "an empty answer that does not say dead");
   assert.ok(e.opts.tried.every((t) => t.referer === null && Object.keys(t).sort().join() === "referer,state,url"));
 });
 
 test("the tried list holds at most 12; a title with no copy listed has none", async () => {
   const titles = [{ ...mv(5, "Drama"), s: Array.from({ length: 20 }, (_, n) => [0, `f${n}`, "L8"]) }];
-  const { plugin, errors } = await setup(titles, { answers: Object.fromEntries(Array.from({ length: 20 }, (_, n) => [`f${n}`, dead("unavailable")])) });
+  const { plugin, errors } = await setup(titles, { answers: Object.fromEntries(Array.from({ length: 20 }, (_, n) => [`f${n}`, GONE])) });
   await assert.rejects(plugin.resolve("m:5"), (e) => e.code === "not_found");
   const e = errors.filter((x) => x.code === "not_found").pop();
   assert.ok(e.opts.tried.length >= 1 && e.opts.tried.length <= 12);
@@ -296,7 +297,18 @@ test("a title is hidden only when every copy answered dead: a network failure, a
     await assert.rejects(plugin.resolve("m:8"), (e) => e.code === "not_found");
     assert.ok((await homeRefs(plugin)).includes("m:8"), code + " does not hide it");
   }
-  const mixed = await setup(titles, { answers: { m8a: dead("unavailable"), m8b: dead("network") } });
+  const mixed = await setup(titles, { answers: { m8a: GONE, m8b: dead("network") } });
   await assert.rejects(mixed.plugin.resolve("m:8"));
   assert.ok((await homeRefs(mixed.plugin)).includes("m:8"), "one copy that did not answer: not hidden");
+});
+
+test("offline: the resolver answers dead for every host, but the index cannot be read: the title is not hidden", async () => {
+  const titles = range(1, 8).map((i) => mv(i, "Drama"));
+  const { plugin, kino } = await setup(titles, { answers: { m8a: GONE, m8b: GONE } });
+  globalThis.kino = { ...kino, fetch: async () => { throw Object.assign(new Error("off"), { code: "network" }); } };
+  await assert.rejects(plugin.resolve("m:8"), (e) => e.code === "not_found");
+  assert.ok((await homeRefs(plugin)).includes("m:8"), "no proof of connectivity: not hidden");
+  globalThis.kino = kino; // online again, same answers: now it is
+  await assert.rejects(plugin.resolve("m:8"));
+  assert.ok(!(await homeRefs(plugin)).includes("m:8"));
 });
