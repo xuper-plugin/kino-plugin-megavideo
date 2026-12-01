@@ -2764,7 +2764,8 @@ class Reader {
     if (!isObj(v)) return bad("is not an object");
     if (k === "search") {
       const q = (typeof opt(v, "q") === "string" ? v.q : "").trim();
-      if (q === "" || q.length > LIMITS.maxSearchQueryChars) return bad(`q must be 1 to ${LIMITS.maxSearchQueryChars} characters`);
+      // apiVersion 35 (additive): an empty or absent q is allowed (no scope: Kino's search empty, this plugin the only source; "all": as searchScreen).
+      if (q.length > LIMITS.maxSearchQueryChars) return bad(`q must be 0 to ${LIMITS.maxSearchQueryChars} characters`);
       // apiVersion 17: scope "all" searches every source; any other value (or a scope that is not text) drops the go.
       if (Object.prototype.hasOwnProperty.call(v, "scope")) {
         if (v.scope !== "all") return bad(`scope ${fmt(v.scope)} is not "all"`);

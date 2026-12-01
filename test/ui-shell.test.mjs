@@ -280,7 +280,6 @@ test("Search: with the searchHere capability it is go.search with an empty q (Ki
     assert.equal(found(off, plain).length, 1, label + ": an older Kino");
     assert.equal(found(off, SEARCH_HERE).length, 0, label);
     assert.deepEqual(checkScreenTree(off, "es", undefined, { apiVersion: 35 }).dropped, [], label);
-    // the local SDK copy drops an empty q until it is synced from Kino: that is the only thing it says
-    assert.deepEqual(checkScreenTree(on, "es", undefined, { apiVersion: 35 }).dropped.filter((d) => !/go\.search q must be 1 to 200 characters/.test(d)), [], label);
+    assert.deepEqual(checkScreenTree(on, "es", undefined, { apiVersion: 35 }).dropped, [], label);
   }
 });

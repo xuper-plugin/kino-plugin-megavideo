@@ -1464,7 +1464,9 @@ type KinoScreenTitleRef = { ref: string; kind: KinoScreenKind; id?: string; titl
  * may clear it; a plugin without `search` gets it refused). apiVersion 17: `scope: "all"` opens Kino's normal search on EVERY
  * source instead (no source is named, the plugin needs no `search`, the 18+ gate works as in Kino's search); you get nothing
  * back, no results and no list of sources, and it opens only from the person's own tap or submit (dropped and logged from `open`,
- * a timer, a load-more or a change). A plugin below apiVersion 17 gets it refused and logged; any other `scope` drops the go; `browse` its "Ver más" list for that ref; `section` its section;
+ * a timer, a load-more or a change). apiVersion 35 (additive; `caps.includes("searchHere")`): `q` may be `""` (or absent): with no `scope`
+ * Kino's search opens with an empty box (keyboard in it) and ONLY this plugin as the source, so the person types and searches just here
+ * (not searchable: the normal search opens empty); with `scope: "all"` it is like `searchScreen`. A plugin below apiVersion 17 gets it refused and logged; any other `scope` drops the go; `browse` its "Ver más" list for that ref; `section` its section;
  * `categories` Kino's Categorías showing this plugin's group first (its own screen when `screen.replaces` names them;
  * refused and logged when the plugin has no Categorías tiles: the `categories` export, `browse`, usable). Kino's page opens
  * over the screen: Back returns to the screen with its state. At most one such page every 500 ms: a second go sent meanwhile
@@ -1476,7 +1478,7 @@ type KinoScreenTitleRef = { ref: string; kind: KinoScreenKind; id?: string; titl
 type KinoScreenGo =
   | { title: KinoScreenTitleRef }
   | { play: KinoScreenTitleRef }
-  | { search: { q: string; scope?: "all" } }
+  | { search: { q?: string; scope?: "all" } }
   | { browse: { ref: string; title?: string; titleEn?: string } }
   | { section: true }
   | { categories: true }
@@ -2303,14 +2305,14 @@ type KinoScreenFn = (arg: {
   installed: KinoScreenInstalled;
   /** apiVersion 35 (Kino 0.9.94, additive): the safe area in whole dp a screen drawn edge to edge keeps clear of (the status bar, the notch, the gesture bar); all 0 on a TV. Missing on an older Kino. A change calls `screen` again. */
   insets?: KinoScreenInsets;
-  /** apiVersion 35 (Kino 0.9.94, additive): what this Kino draws, `"immersive"` (the root Scaffold's `immersive`) and `"focusDetails"` (`focusData`/`focusSlot`), in that order; missing on an older Kino, so feature-detect with `caps?.includes("immersive")`. */
+  /** apiVersion 35 (Kino 0.9.94, additive): what this Kino draws, `"immersive"` (the root Scaffold's `immersive`) `"focusDetails"` (`focusData`/`focusSlot`) and `"searchHere"` (`go.search` with an empty `q`), in that order; missing on an older Kino, so feature-detect with `caps?.includes("immersive")`. */
   caps?: KinoScreenCap[];
 }) => Promise<KinoScreenRoot>;
 
 /** apiVersion 35: the safe area in whole dp, 0 on a TV (the screen context's `insets`). */
 type KinoScreenInsets = { top: number; bottom: number; left: number; right: number };
 /** apiVersion 35: what this Kino draws (the screen context's `caps`). */
-type KinoScreenCap = "immersive" | "focusDetails";
+type KinoScreenCap = "immersive" | "focusDetails" | "searchHere";
 
 /**
  * apiVersion 14, capability "schedule" (Task 8q): what `job(ctx)` receives. `id` is the manifest job's id; `reason` is
