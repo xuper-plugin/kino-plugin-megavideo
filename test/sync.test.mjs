@@ -128,7 +128,9 @@ test("a new install reaches done in steps: every title and server, seq = head, l
   assert.equal(s1.importing, true);
   assert.equal(s1.ready, false);
   assert.equal(s1.total, 12);
-  assert.ok(s1.cursor >= 1);
+  assert.equal(s1.cursor, 0); // the first step only downloads and keeps the part
+  assert.deepEqual(rel.fetches, { "index.json": 1, [p0.name]: 1 });
+  assert.equal(await k.catalog.count(), 0);
   const steps = 1 + (await untilDone());
   assert.ok(steps >= 12, "a part takes several steps: " + steps);
   assert.equal(k.storage.get("seq"), "17");
@@ -265,6 +267,122 @@ test("a chunk with a wrong sha256 is not applied; the next step downloads it aga
   assert.equal(rel.fetches[c3.name], 2);
   assert.equal(k.storage.get("seq"), "19");
   assert.equal((await servers(k, "v:9:0")).s.length, 1);
+});
+
+test("behind with a newer base out: keeps applying chunks, never downloads the new base", async () => {
+  const { rel, c1, c2 } = published();
+  const k = kinoFor(rel);
+  await untilDone();
+  const q0 = rel.put("base-2-part-00.json.gz.enc", partDoc(2, 0, 1, 18, ids(1, 12)), { titles: 12 });
+  const c3 = rel.put("chunk-3-18-19.json.gz.enc", {
+    v: 1, type: "chunk", n: 3, from: 18, to: 19, pre: PRE, img: IMG, titles: [meta(9)], servers: [["9", null, null, 0, "m9a.m3u8", "L8", 0]],
+  }, { n: 3, from: 18, to: 19, sealed: false });
+  rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 19, base: { id: 2, seq: 18, parts: [q0] }, chunks: [c1, { ...c2, sealed: true }, c3], oldest: 9 });
+  rel.reset();
+  await ensureFresh({ force: true });
+  await untilDone();
+  assert.deepEqual(rel.fetches, { "index.json": 1, [c3.name]: 1 });
+  assert.equal(k.storage.get("baseId"), "1");
+  assert.equal(k.storage.get("seq"), "19");
+});
+
+test("a release whose oldest change is past its own base (oldest > base.seq + 1) installs once, never in a loop", async () => {
+  const rel = release();
+  const p0 = rel.put("base-1-part-00.json.gz.enc", partDoc(1, 0, 1, 10, ids(1, 4)), { titles: 4 });
+  const c = rel.put("chunk-5-20-22.json.gz.enc", {
+    v: 1, type: "chunk", n: 5, from: 20, to: 22, pre: PRE, img: IMG, titles: [meta(1)], servers: [["1", null, null, 0, "m1c.m3u8", "L8", 1]],
+  }, { n: 5, from: 20, to: 22, sealed: true });
+  rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 22, base: { id: 1, seq: 10, parts: [p0] }, chunks: [c], oldest: 20 });
+  const k = kinoFor(rel);
+  await untilDone(SMALL, 40);
+  assert.equal(k.storage.get("seq"), "22");
+  assert.equal((await step(SMALL)).done, true);
+  assert.deepEqual(rel.fetches, { "index.json": 1, [p0.name]: 1, [c.name]: 1 });
+  assert.equal((await servers(k, "v:1:0")).s.length, 3);
+});
+
+/** Base 1 (seq 10) with a series of 75 servers on 1.1 and ten more titles; a chunk that moves servers across blocks. */
+function bigChunk() {
+  const rel = release();
+  const long = (n) => `${"r".repeat(40)}-${n}.m3u8`;
+  const big = { i: "50", k: "s", t: "Serie 50", y: 2050, g: "Drama", e: [[1, 1, Array.from({ length: 75 }, (_, n) => [0, long(n), "L8"])], [1, 2, [[0, "s50e2.m3u8", "L8"]]]] };
+  const p0 = rel.put("base-1-part-00.json.gz.enc", { ...partDoc(1, 0, 1, 10, ids(51, 60)), titles: [big, ...ids(51, 60).map(title)] }, { titles: 11 });
+  const index = { schema: 1, cipher: "aes-256-gcm", head: 10, base: { id: 1, seq: 10, parts: [p0] }, chunks: [], oldest: 1 };
+  rel.setIndex(index);
+  const c = rel.put("chunk-1-11-12.json.gz.enc", {
+    v: 1, type: "chunk", n: 1, from: 11, to: 12, pre: PRE, img: IMG,
+    titles: [{ i: "50", k: "s", t: "Serie 50", y: 2050, g: "Drama" }, ...ids(51, 60).map(meta), { i: "61", k: "s", t: "Serie 61", y: 2061, g: "Drama" }],
+    servers: [
+      ...Array.from({ length: 10 }, (_, n) => ["50", 1, 1, 0, `new-${n}.m3u8`, "E8", 1]),
+      ...ids(51, 60).filter((i) => i % 2).map((i) => [String(i), null, null, 0, `m${i}c.m3u8`, "L4", 1]),
+      ["52", 1, 1, 0, "s52e1.m3u8", "L8", 0], ["52", 1, 2, 0, "s52e2.m3u8", "S4", 0],
+      ["54", 1, 3, 0, "s54e3.m3u8", "L8", 1],
+      ["61", 2, 1, 0, "s61.m3u8", "L8", 1],
+    ],
+  }, { n: 1, from: 11, to: 12, sealed: true });
+  return { rel, publish: () => rel.setIndex({ ...index, head: 12, chunks: [c] }) };
+}
+
+/** kino.catalog that counts upsert/remove calls and fails the `at`-th one, before or after it is done (a cut). */
+function cutting(real, at, after) {
+  let n = 0;
+  const wrap = (op) => async (x) => {
+    n++;
+    if (n === at && !after) throw Object.assign(new Error("cut"), { code: "cut" });
+    const r = await real[op](x);
+    if (n === at && after) throw Object.assign(new Error("cut"), { code: "cut" });
+    return r;
+  };
+  return { ...real, upsert: wrap("upsert"), remove: wrap("remove"), calls: () => n };
+}
+
+const CHUNK = { key, batch: 3, batches: 100 };
+
+test("a chunk is applied in bounded steps of whole titles", async () => {
+  const { rel, publish } = bigChunk();
+  const k = kinoFor(rel);
+  await untilDone({ key });
+  publish();
+  await ensureFresh({ force: true });
+  assert.equal((await step({ key, batch: 3, batches: 1 })).done, false); // the download step
+  assert.equal((await step({ key, batch: 3, batches: 1 })).done, false);
+  assert.equal(k.storage.get("seq"), "10");
+  assert.ok(Number(k.storage.get("chunkCursor")) > 0);
+  await untilDone({ key, batch: 3, batches: 1 });
+  assert.equal(k.storage.get("seq"), "12");
+  assert.equal(k.storage.get("chunkCursor"), null);
+});
+
+test("a cut anywhere while a chunk is written: the next steps end with the same catalog as a clean apply", async () => {
+  const clean = bigChunk();
+  const ck = kinoFor(clean.rel);
+  await untilDone({ key });
+  clean.publish();
+  await ensureFresh({ force: true });
+  const counter = cutting(ck.catalog, Infinity, false);
+  globalThis.kino = { ...ck, catalog: counter };
+  await untilDone(CHUNK);
+  const calls = counter.calls();
+  assert.ok(calls >= 5, "calls " + calls);
+  const want = await dump(ck);
+  const wantLists = lists(ck);
+  const e50 = want.filter((x) => x.id.startsWith("e:50:")).flatMap((x) => x.data["1.1"] || []);
+  assert.equal(e50.length, 85);
+  for (const after of [false, true]) {
+    for (let at = 1; at <= calls; at++) {
+      const { rel, publish } = bigChunk();
+      const k = kinoFor(rel);
+      await untilDone({ key });
+      publish();
+      await ensureFresh({ force: true });
+      globalThis.kino = { ...k, catalog: cutting(k.catalog, at, after) };
+      await assert.rejects(untilDone(CHUNK), (e) => e.code === "cut");
+      globalThis.kino = k;
+      await untilDone(CHUNK);
+      assert.deepEqual(await dump(k), want, `cut ${after ? "after" : "before"} call ${at}`);
+      assert.deepEqual(lists(k), wantLists);
+    }
+  }
 });
 
 test("ensureFresh reads the index at most once every 6 hours, unless forced", async () => {

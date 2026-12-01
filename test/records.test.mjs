@@ -184,6 +184,24 @@ test("applyServers: a chunk applied again after a cut adds nothing twice", () =>
   assert.equal(again.write.flatMap((x) => x.data.s).length, 90);
 });
 
+test("titleRecord keeps a year only when it is a number or a short text", () => {
+  const ok = titleRecord({ i: "1", k: "m", t: "X", y: 2020 }, { vb: 1 }).records[0];
+  assert.equal(ok.data.y, 2020);
+  assert.equal(titleRecord({ i: "1", k: "m", t: "X", y: "2020" }, { vb: 1 }).records[0].data.y, "2020");
+  const bad = titleRecord({ i: "1", k: "m", t: "X", y: "y".repeat(5000) }, { vb: 1 }).records[0];
+  assert.equal(bad.data.y, undefined);
+  assert.equal(bad.title, "X");
+  assert.equal(titleRecord({ i: "1", k: "m", t: "X", y: { a: 1 } }, { vb: 1 }).records[0].data.y, undefined);
+});
+
+test("applyServers takes a new title's kind from `kinds`, not from its first change", () => {
+  const sv = (season, episode, url) => ({ titleId: "900", season, episode, url, lang: "L", qmask: 8, kbps: null, referer: null, host: "cdn.a.test", alive: 1 });
+  const r = applyServers([], { titles: [], servers: [sv(null, null, "https://cdn.a.test/m"), sv(1, 1, "https://cdn.a.test/e")] }, { 900: "s" });
+  assert.deepEqual(r.write.map((x) => x.id), ["e:900:0"]);
+  assert.deepEqual(r.keys["900"], ["1.1"]);
+  assert.equal(r.skipped, 1);
+});
+
 function sealed(doc, key) {
   const iv = randomBytes(12);
   const c = createCipheriv("aes-256-gcm", key, iv);

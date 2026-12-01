@@ -132,6 +132,8 @@ export function titleRecord(meta, { vb = 0, eb = 0, keys = [], pages = 0 } = {})
   const series = meta.k === "s";
   const data = { k: series ? "s" : "m", t: cut(meta.t == null ? "" : meta.t, MAX_TITLE) };
   for (const f of [...META, "p", "b"]) if (has(meta[f])) data[f] = meta[f];
+  // a year is a number or a short text (a bad one would get the whole upsert call refused)
+  if (!((typeof data.y === "number" && Number.isFinite(data.y)) || (typeof data.y === "string" && data.y.length <= 10))) delete data.y;
   const extra = [];
   const toPages = () => {
     delete data.e;
@@ -148,7 +150,7 @@ export function titleRecord(meta, { vb = 0, eb = 0, keys = [], pages = 0 } = {})
   const fits = () => utf8Len(JSON.stringify(data)) <= LIMIT;
   if (!fits() && data.e) toPages();
   for (const f of ["b", "o", "p", "g", "im", "tm"]) { if (fits()) break; delete data[f]; }
-  const words = [data.t, meta.o && meta.o !== meta.t ? meta.o : null, meta.y].filter(has).map(String);
+  const words = [data.t, meta.o && meta.o !== meta.t ? meta.o : null, data.y].filter(has).map(String);
   const remove = [];
   for (let j = data.n || 0; j < pages; j++) remove.push(`t:${id}:k${j}`);
   return { records: [{ id: `t:${id}`, title: cut(words.join(" "), MAX_TITLE), sort, data }, ...extra], remove };
@@ -206,6 +208,8 @@ export function chunkChanges(doc) {
 const ID = /^([ve]):(.+):(\d+)$/;
 
 /**
+ * kinds (optional): { titleId: "m" | "s" }, the kind of a title with no stored block yet (else guessed from its first
+ * change); a change of the other kind is skipped.
  * blocks: EVERY stored v:/e: record ({ id, data }) of the titles the changes touch (others are ignored); a block left
  * out would be lost. Adds/updates servers by URL inside their title and episode, drops the `alive 0`, repacks each
  * touched title.
@@ -215,7 +219,7 @@ const ID = /^([ve]):(.+):(\d+)$/;
  *   vb/eb; 0 when it has no server left); keys: the "S.E" list of each touched series; dropped: servers too big for a
  *   block; skipped: changes whose kind is not the title's (an episode server for a movie, say).
  */
-export function applyServers(blocks, changes) {
+export function applyServers(blocks, changes, kinds = {}) {
   const stats = { dropped: 0, skipped: 0 };
   const byTitle = new Map(); // titleId -> { prefix, old: [{id,n,data}] }
   for (const b of blocks || []) {
@@ -234,7 +238,8 @@ export function applyServers(blocks, changes) {
   }
   const write = [], remove = [], counts = {}, keys = {};
   for (const [tid, list] of touched) {
-    const g = byTitle.get(tid) || { prefix: list[0].season == null ? "v" : "e", old: [] };
+    const kind = kinds[tid] === "s" ? "e" : kinds[tid] === "m" ? "v" : list[0].season == null ? "v" : "e";
+    const g = byTitle.get(tid) || { prefix: kind, old: [] };
     g.old.sort((a, b) => a.n - b.n);
     // once per URL inside its key: a chunk applied again after a cut (some blocks written, others not) adds nothing twice
     const entries = [], seen = new Set();

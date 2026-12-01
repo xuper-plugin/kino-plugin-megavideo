@@ -26,6 +26,11 @@ export async function fetchFile(file) {
   return r.base64();
 }
 
+/** Throws `bad_hash` when a sealed body (base64) is not the one the index names for `file`. */
+export function checkFile(file, body) {
+  if (kino.crypto.hash("sha256", body, { inputEncoding: "base64" }) !== file.sha256) throw fail("bad_hash");
+}
+
 /**
  * Verify, decrypt and unzip the sealed body (base64) of `file`; a body that is not the one the index names is
  * `bad_hash`, and is never decrypted.
@@ -34,7 +39,7 @@ export async function fetchFile(file) {
  * @param {{key?:string}} [opts] key: hex AES-256 key (tests); the plugin leaves it out and the sealed secret is used.
  */
 export function openFile(file, body, { key } = {}) {
-  if (kino.crypto.hash("sha256", body, { inputEncoding: "base64" }) !== file.sha256) throw fail("bad_hash");
+  checkFile(file, body);
   const gz = kino.crypto.decrypt("aes-256-gcm", {
     key: key === undefined ? kino.secret("catalogKey") : key,
     keyEncoding: "hex", iv: file.iv, ivEncoding: "hex", data: body, outputEncoding: "base64",
