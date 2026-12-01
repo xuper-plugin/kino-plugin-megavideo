@@ -189,7 +189,8 @@ export async function dress(specs, candidates = []) {
     return { ...r, items, need: min || 1 };
   }).filter((r) => r.items.length >= r.need).map(({ need, ...r }) => r);
   // a title that left the catalog leaves the history too
-  if (status().ready && specs.some((s) => s.id === "seen")) { // not while a base is coming in: the titles may just not be there yet
+  // not while a base is coming in (the titles may just not be there yet), nor when no title at all was found (Kino emptied the catalog)
+  if (status().ready && byId.size > 0 && specs.some((s) => s.id === "seen")) {
     const seen = seenList();
     const kept = seen.filter((x) => byId.has(x.id) || !specs.find((s) => s.id === "seen").ids.includes(x.id));
     if (kept.length !== seen.length) { try { kino.storage.set(SEEN_KEY, JSON.stringify(kept)); } catch { /* no storage */ } }

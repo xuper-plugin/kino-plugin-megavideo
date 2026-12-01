@@ -133,3 +133,12 @@ test("the history is not pruned while a base is coming in (its titles may just n
   await plugin.home();
   assert.deepEqual(seen(kino).map((x) => x.id), ["1"]);
 });
+
+test("the history is not pruned when Kino emptied the catalog (no title is found at all)", async () => {
+  const { plugin, kino } = await setup();
+  await plugin.resolve("m:1");
+  await plugin.resolve("m:2");
+  await kino.catalog.clear(); // the lists still say ready: the catalog was reset under them
+  await plugin.home();
+  assert.deepEqual(seen(kino).map((x) => x.id), ["2", "1"], "the history waits for the catalog to come back");
+});

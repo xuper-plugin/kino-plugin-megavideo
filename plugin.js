@@ -2468,7 +2468,7 @@ async function dress(specs, candidates = []) {
     });
     return { ...r, items, need: min || 1 };
   }).filter((r) => r.items.length >= r.need).map(({ need, ...r }) => r);
-  if (status().ready && specs.some((s) => s.id === "seen")) {
+  if (status().ready && byId.size > 0 && specs.some((s) => s.id === "seen")) {
     const seen = seenList();
     const kept = seen.filter((x) => byId.has(x.id) || !specs.find((s) => s.id === "seen").ids.includes(x.id));
     if (kept.length !== seen.length) {
