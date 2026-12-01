@@ -21,13 +21,14 @@ const titleGo = (s) => ({ ref: s.ref, kind: s.kind, id: s.id, title: s.title });
  * What Kino shows when [card] has the focus: its backdrop, title, line (type, year, genre, languages) and what its play button
  * opens: the card's own ref, kind and id (a series' own `s:<id>`: its page offers to go on from the history).
  */
-export function focusDataOf(data, card) {
+export function focusDataOf(data, card, withLogo = false) {
   const l = lineOf(data, card);
   return {
     ...(card.backdrop ? { backdrop: card.backdrop } : {}),
     title: card.title, titleEn: card.title,
     subtitle: [l.sub, l.langs].filter(Boolean).join(" · "), subtitleEn: [l.subEn, l.langsEn].filter(Boolean).join(" · "),
     ref: card.ref, kind: card.kind, id: card.id,
+    ...(withLogo && data && data.logo && data.logo[card.id] ? { logo: data.logo[card.id] } : {}), // the title's logo (caps focusLogo)
   };
 }
 
@@ -41,7 +42,9 @@ export function tvHomeView(ctx, data, { section = "home", kind } = {}) {
 
   let first = null; // the first card that took part: what Kino shows before anything has the focus
   let firstBackdrop = ""; // the first backdrop of any card: the slot's picture when the first card has none
-  const focus = (card) => { const f = focusDataOf(data, card); if (!first) first = { card, f }; if (!firstBackdrop && f.backdrop) firstBackdrop = f.backdrop; return f; };
+  const fl = fd && c.focusLogo;
+  let firstLogo = "";
+  const focus = (card) => { const f = focusDataOf(data, card, fl); if (!first) first = { card, f }; if (!firstBackdrop && f.backdrop) firstBackdrop = f.backdrop; if (!firstLogo && f.logo) firstLogo = f.logo; return f; };
   const rows = homeRows(data, kind, { topH: POSTER_H, moodsRow: true, ...(fd ? { focus } : {}) });
 
   // what the slots hold at first (Kino reads the first focusData itself; the same here keeps the screen right until it does)
@@ -67,6 +70,9 @@ export function tvHomeView(ctx, data, { section = "home", kind } = {}) {
     { type: "Spacer", key: "tvHeadTop", h: NAV_CLEAR },
     ...(lead ? [{ type: "Column", key: "tvHeadText", w: 560, gap: 8, children: [
       // the title's logo where no slot drives the title (Kino's title slot is text only)
+      // with focusLogo: a logo slot (Kino shows it and hides the title text while the focused title has one); the picture at first is the
+      // first card's logo, else the first any card has
+      ...(fl && (first && first.f.logo || firstLogo) ? [{ type: "Image", key: "tvLogoSlot", url: (first && first.f.logo) || firstLogo, fit: "contain", w: 320, h: 120, alignSelf: "start", alt: lead.title, altEn: lead.title, focusSlot: "logo" }] : []),
       !fd && lead.slide && lead.slide.logo ? { type: "Image", key: "tvLogo", url: lead.slide.logo, aspect: "3:1", fit: "contain", h: 120, alignSelf: "start", alt: lead.title, altEn: lead.title }
         : { type: "Text", key: "tvTitle", style: "h1", bold: true, maxLines: 1, text: lead.title, textEn: lead.title, ...slot("title") },
       { type: "Text", key: "tvSub", style: "caption", color: "muted", maxLines: 2, text: lead.sub, textEn: lead.subEn, ...slot("subtitle") },

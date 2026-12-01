@@ -852,6 +852,11 @@ class Reader {
       if (url) out.backdrop = url;
       else this.log(`screen: ${type} focusData backdrop is not a picture address, dropped`);
     }
+    if (!absent(raw.logo)) {
+      const url = screenPicture(raw.logo);
+      if (url) out.logo = url;
+      else this.log(`screen: ${type} focusData logo is not a picture address, dropped`);
+    }
     const text = (name, max) => {
       const v = raw[name];
       if (absent(v)) return;

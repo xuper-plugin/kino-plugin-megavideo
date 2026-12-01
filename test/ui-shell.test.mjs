@@ -37,14 +37,14 @@ const tvCtx = (on) => ({ device: "tv", ...(on ? { caps: ["immersive", "focusDeta
 const pos = (n) => (n.positioned && n.positioned.compact ? n.positioned.compact : n.positioned);
 
 test("caps: a Kino without them is all false and zeros", () => {
-  assert.deepEqual(caps({}), { immersive: false, focusDetails: false, searchHere: false, insets: { top: 0, bottom: 0, left: 0, right: 0 } });
+  assert.deepEqual(caps({}), { immersive: false, focusDetails: false, searchHere: false, focusLogo: false, insets: { top: 0, bottom: 0, left: 0, right: 0 } });
   assert.deepEqual(caps(undefined).insets, { top: 0, bottom: 0, left: 0, right: 0 });
   assert.equal(caps({ caps: "immersive" }).immersive, false);
 });
 
 test("caps: reads the names and the insets (whole dp, never negative)", () => {
   assert.deepEqual(caps({ caps: ["immersive"], insets: { top: 37, bottom: 24, left: 0, right: 0 } }),
-    { immersive: true, focusDetails: false, searchHere: false, insets: { top: 37, bottom: 24, left: 0, right: 0 } });
+    { immersive: true, focusDetails: false, searchHere: false, focusLogo: false, insets: { top: 37, bottom: 24, left: 0, right: 0 } });
   const c = caps({ caps: ["focusDetails", "other"], insets: { top: 36.6, bottom: -4, left: "x", right: 8 } });
   assert.equal(c.focusDetails, true);
   assert.equal(c.immersive, false);

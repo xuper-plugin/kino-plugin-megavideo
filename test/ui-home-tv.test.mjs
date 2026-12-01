@@ -312,3 +312,28 @@ test("TV: the lead title's logo replaces the text only where no slot drives the 
   assert.ok(!on.some((n) => n.key === "tvLogo") && on.some((n) => n.key === "tvTitle" && n.focusSlot === "title"));
   assert.deepEqual(check(tvHomeView(ctx(null), d)).dropped, []);
 });
+
+test("focusLogo: a logo slot Image in the head and focusData.logo on each card that has one; the title text slot stays; without the cap nothing changes", () => {
+  const L = (i) => `https://image.tmdb.org/t/p/w500/l${i}.png`;
+  const d = { ...full(), logo: { m1: L(1), s30: L(30), m51: L(51) } };
+  const withCap = (caps) => ({ device: "tv", state: {}, caps, insets: ZERO });
+  const FL = [...ON, "focusLogo"];
+  const tree = tvHomeView(withCap(FL), d);
+  const all = nodes(tree);
+  const slot = all.filter((n) => n.focusSlot === "logo");
+  assert.equal(slot.length, 1);
+  assert.equal(slot[0].type, "Image");
+  assert.equal(slot[0].url, L(30), "the first card's logo (Seguir viendo's)");
+  assert.ok(slot[0].h === 120 && slot[0].fit === "contain");
+  assert.equal(all.filter((n) => n.focusSlot === "title").length, 1, "the title slot stays");
+  const logos = [...all.filter((n) => n.type === "titleCard"), ...all.filter((n) => n.key && n.key.startsWith("top-"))].filter((n) => n.focusData && n.focusData.logo);
+  assert.ok(logos.length >= 3 && logos.every((n) => /^https:\/\/image\.tmdb\.org\/t\/p\/w500\//.test(n.focusData.logo)));
+  assert.ok(!all.filter((n) => n.focusData && !d.logo[n.focusData.id]).some((n) => n.focusData.logo), "none for a title without one");
+  assert.deepEqual(check(tree).dropped, [], "valid with the synced checker");
+  assert.ok(JSON.stringify(check(tree).tree).includes("focusSlot") && JSON.stringify(check(tree).tree).includes('"logo"'));
+  // without the cap: today's slots, no logo anywhere
+  const plain = nodes(tvHomeView(withCap(ON), d));
+  assert.ok(!plain.some((n) => n.focusSlot === "logo" || (n.focusData && n.focusData.logo)));
+  // no logo for any card: no slot
+  assert.ok(!nodes(tvHomeView(withCap(FL), full())).some((n) => n.focusSlot === "logo"));
+});

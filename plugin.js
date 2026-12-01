@@ -1102,6 +1102,7 @@ function caps(ctx) {
     immersive: list.includes("immersive"),
     focusDetails: list.includes("focusDetails"),
     searchHere: list.includes("searchHere"),
+    focusLogo: list.includes("focusLogo"),
     insets: { top: dp(i.top), bottom: dp(i.bottom), left: dp(i.left), right: dp(i.right) }
   };
 }
@@ -2410,7 +2411,7 @@ var POSTER_H = 160;
 var FILL2 = { top: 0, left: 0, right: 0, bottom: 0 };
 var twin5 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
 var titleGo3 = (s) => ({ ref: s.ref, kind: s.kind, id: s.id, title: s.title });
-function focusDataOf(data, card2) {
+function focusDataOf(data, card2, withLogo = false) {
   const l = lineOf(data, card2);
   return {
     ...card2.backdrop ? { backdrop: card2.backdrop } : {},
@@ -2420,7 +2421,9 @@ function focusDataOf(data, card2) {
     subtitleEn: [l.subEn, l.langsEn].filter(Boolean).join(" \xB7 "),
     ref: card2.ref,
     kind: card2.kind,
-    id: card2.id
+    id: card2.id,
+    ...withLogo && data && data.logo && data.logo[card2.id] ? { logo: data.logo[card2.id] } : {}
+    // the title's logo (caps focusLogo)
   };
 }
 function tvHomeView(ctx, data, { section: section2 = "home", kind } = {}) {
@@ -2431,10 +2434,13 @@ function tvHomeView(ctx, data, { section: section2 = "home", kind } = {}) {
   const slides = heroSlides(data, kind);
   let first = null;
   let firstBackdrop = "";
+  const fl = fd && c.focusLogo;
+  let firstLogo = "";
   const focus = (card2) => {
-    const f = focusDataOf(data, card2);
+    const f = focusDataOf(data, card2, fl);
     if (!first) first = { card: card2, f };
     if (!firstBackdrop && f.backdrop) firstBackdrop = f.backdrop;
+    if (!firstLogo && f.logo) firstLogo = f.logo;
     return f;
   };
   const rows = homeRows(data, kind, { topH: POSTER_H, moodsRow: true, ...fd ? { focus } : {} });
@@ -2454,6 +2460,9 @@ function tvHomeView(ctx, data, { section: section2 = "home", kind } = {}) {
     { type: "Spacer", key: "tvHeadTop", h: NAV_CLEAR },
     ...lead ? [{ type: "Column", key: "tvHeadText", w: 560, gap: 8, children: [
       // the title's logo where no slot drives the title (Kino's title slot is text only)
+      // with focusLogo: a logo slot (Kino shows it and hides the title text while the focused title has one); the picture at first is the
+      // first card's logo, else the first any card has
+      ...fl && (first && first.f.logo || firstLogo) ? [{ type: "Image", key: "tvLogoSlot", url: first && first.f.logo || firstLogo, fit: "contain", w: 320, h: 120, alignSelf: "start", alt: lead.title, altEn: lead.title, focusSlot: "logo" }] : [],
       !fd && lead.slide && lead.slide.logo ? { type: "Image", key: "tvLogo", url: lead.slide.logo, aspect: "3:1", fit: "contain", h: 120, alignSelf: "start", alt: lead.title, altEn: lead.title } : { type: "Text", key: "tvTitle", style: "h1", bold: true, maxLines: 1, text: lead.title, textEn: lead.title, ...slot("title") },
       { type: "Text", key: "tvSub", style: "caption", color: "muted", maxLines: 2, text: lead.sub, textEn: lead.subEn, ...slot("subtitle") },
       { type: "Row", key: "tvButtons", gap: 8, crossAxisAlignment: "center", children: buttons }

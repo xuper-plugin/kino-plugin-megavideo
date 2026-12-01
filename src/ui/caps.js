@@ -3,7 +3,7 @@
 // static backdrop, no safe-area padding).
 const dp = (v) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(n, 400) : 0; };
 
-/** `{ immersive, focusDetails, searchHere, insets: { top, bottom, left, right } }` of a screen context; missing or bad = false / 0. */
+/** `{ immersive, focusDetails, searchHere, focusLogo, insets: { top, bottom, left, right } }` of a screen context; missing or bad = false / 0. */
 export function caps(ctx) {
   const c = ctx && typeof ctx === "object" ? ctx : {};
   const list = Array.isArray(c.caps) ? c.caps : [];
@@ -12,6 +12,7 @@ export function caps(ctx) {
     immersive: list.includes("immersive"),
     focusDetails: list.includes("focusDetails"),
     searchHere: list.includes("searchHere"),
+    focusLogo: list.includes("focusLogo"),
     insets: { top: dp(i.top), bottom: dp(i.bottom), left: dp(i.left), right: dp(i.right) },
   };
 }
