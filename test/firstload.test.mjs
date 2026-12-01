@@ -138,24 +138,64 @@ test("opening the screen on a partial catalog shows the rows at once with the im
   assert.equal(o.state.importing, true);
 });
 
-test("setupStatus / setupRun stay coherent: not ready until the whole base is in, then done", async () => {
+test("Kino's setup says ready as soon as the catalog is usable (it holds every call until then); the rest comes in behind the rows", async () => {
   fresh({ parts: 3, per: 6 });
-  for (let n = 0; n < 50 && !status().usable; n++) await step({ key });
-  const s = await setupStatus();
-  assert.equal(s.ready, false, "Kino's setup waits for the whole base");
-  assert.ok(typeof s.progress === "number" && s.progress > 0 && s.progress < 1);
+  assert.equal((await setupStatus()).ready, false);
   let r;
   for (let n = 0; n < 50; n++) { r = await setupRun(); if (r.done) break; assert.ok(r.progress < 1); }
   assert.equal(r.done, true);
+  assert.equal(status().ready, false, "the base is not whole");
+  assert.equal(status().usable, true);
   assert.deepEqual(await setupStatus(), { ready: true });
+  // the screen's catch-up finishes it
+  let state = (await screenEvent(ev("open", {}))).state;
+  for (let n = 0; n < 60 && state.catchUp; n++) state = { ...state, ...(await screenEvent(ev("catchUp", state))).state };
+  assert.equal(status().ready, true);
 });
 
-test("a catch-up tick that starts with a download goes on to import in the same event", async () => {
+test("a gate tick that starts with a download goes on to import in the same event; a catch-up tick is one short step", async () => {
   fresh({ parts: 3, per: 6 });
-  for (let n = 0; n < 50 && !status().usable; n++) await step({ key });
-  const before = status().cursor;
-  const o = await screenEvent(ev("open", {}));
-  const t = await screenEvent(ev("catchUp", { ...o.state }));
-  assert.ok(status().cursor > before || status().ready, "one tick: download and import (" + before + " -> " + status().cursor + ")");
+  let state = (await screenEvent(ev("open", {}))).state;
+  const t = await screenEvent(ev("syncTick", state));
+  assert.ok(status().cursor > 0 || status().usable, "one gate tick: download and import (" + status().cursor + ")");
   assert.ok(t.state);
+  for (let n = 0; n < 20 && !status().usable; n++) await step({ key });
+  const before = status().cursor;
+  const spy = { n: 0 };
+  const real = globalThis.kino.fetch;
+  globalThis.kino = { ...globalThis.kino, fetch: (...a) => { spy.n++; return real(...a); } };
+  await screenEvent(ev("catchUp", (await screenEvent(ev("open", {}))).state));
+  assert.equal(spy.n, 1, "a catch-up tick downloaded the next part and stopped (no chained step)");
+  assert.equal(status().cursor, before);
+});
+
+test("a failing catch-up step while the base comes in keeps the timer going, with a backoff, and the flags", async () => {
+  fresh({ parts: 3, per: 6 });
+  for (let n = 0; n < 20 && !status().usable; n++) await step({ key });
+  let state = (await screenEvent(ev("open", {}))).state;
+  const good = globalThis.kino.fetch;
+  globalThis.kino = { ...globalThis.kino, fetch: async () => { throw Object.assign(new Error("off"), { code: "network" }); } };
+  state = { ...state, ...(await screenEvent(ev("catchUp", state))).state };
+  assert.equal(state.catchUp, true);
+  assert.equal(state.importing, true);
+  assert.ok(Number.isFinite(state.importPct));
+  assert.equal(state.retry, 1);
+  assert.equal(state.wait, 1);
+  state = { ...state, ...(await screenEvent(ev("catchUp", state))).state }; // waits one tick
+  assert.equal(state.wait, 0);
+  assert.equal(state.retry, 1);
+  globalThis.kino = { ...globalThis.kino, fetch: good };
+  for (let n = 0; n < 60 && state.catchUp; n++) state = { ...state, ...(await screenEvent(ev("catchUp", state))).state };
+  assert.equal(status().ready, true, "back online: it finished");
+  assert.equal(state.importing, false);
+});
+
+test("a gate tick whose step fails once the rows can be drawn answers the tabs, not the failed gate", async () => {
+  fresh({ parts: 3, per: 6 });
+  for (let n = 0; n < 20 && !status().usable; n++) await step({ key });
+  globalThis.kino = { ...globalThis.kino, fetch: async () => { throw Object.assign(new Error("off"), { code: "network" }); } };
+  const r = await screenEvent(ev("syncTick", { ready: true, syncing: true }));
+  assert.equal(r.state.syncing, false);
+  assert.ok(!r.state.syncFailed);
+  assert.equal(r.state.catchUp, true);
 });

@@ -60,10 +60,13 @@ upstream kit still says 5 MB.
   base 36 (1 = 360, 2 = 480, 4 = 720, 8 = 1080, 16 = 2160; 0 unknown). `"L8"` = latino 1080p.
 - **Title**: `{ i: id, k: "m"|"s", t: name, o?: original name, y?: year, tm?: TMDB id, im?: IMDb id, g?: genres, ok?: 1,
   p?: poster, b?: backdrop, s?: [server] (movie), e?: [[season, episode, [server]]] (series) }`. `s` and `e` only in a base.
-- `g`: display-ready text, comma separated, the category of origin first (`Anime`, `Dorama`, `Documental`, `Animados`,
-  `Donghua`), then TMDB's genres in Spanish ("Anime, Acción, Aventura"). `ok`: 1 when the title has a server verified in
-  the last 30 days, absent otherwise; a change of `ok` or `g` is a change of the title (it comes in a chunk). A base is
-  ordered `ok` first, then newest (highest id) first, so part 1 holds what is verified and the newest.
+- `g`: a JSON array of integer genre codes (at most 5, the category first) from a fixed table the plugin carries
+  (`src/genres.js`, ES and EN names): 1 Anime, 2 Doramas, 3 Documentales, 4 Animados, 5 Donghua (the categories), then TMDB's
+  genres from 10 (Acción 10 ... Política 32). Codes are never renumbered; a `g` that is still text (older data) is ignored.
+  `ok`: 1 when the title has a server verified in the last 30 days, absent otherwise. `l`: the languages with an active
+  server, letters in the fixed order `LES` (L latino, E castellano, S subtitulado), absent when unknown. A change of `ok`,
+  `g` or `l` is a change of the title (it comes in a chunk). A base is ordered `ok` first, then newest (highest id) first,
+  so part 1 holds what is verified and the newest.
 - **Base**: `{ v: 1, type: "base", base, part, parts, seq, pre, img, titles }`.
 - **Chunk**: `{ v: 1, type: "chunk", n, from, to, pre, img, titles, servers }`; `titles` has the metadata of every title the
   chunk touches, and `servers` is `[[titleId, season|null, episode|null, preIndex, rest, flags, alive, kbps?]]`. A server
@@ -90,22 +93,33 @@ and ~120 days of chunks stay in the release.
 ### What the screen shows
 
 - **Tabs**: Películas, Series, Anime, Doramas, Documentales, Animados (a tab with no titles is not shown; Donghua is a row
-  inside Anime). Each has a slider (titles with a backdrop, `ok` first; std shows at most its `MAX_SLIDES`) and rows of at
+  inside Anime, and the Anime tab shows when Anime or Donghua has titles). Each has a slider (titles with a backdrop, `ok` first; std shows at most its `MAX_SLIDES`) and rows of at
   most 12: the newest, then a genre per row, the most populated first. A category tab has Películas and Series of that
-  category, then its genres. Refs: `browse:genre:m|s:<name>` (one kind), `browse:genre:c:<Category>:<name>` (inside a
-  category), `browse:genre:<name>` (Kino's home, both kinds).
+  category, then its genres. Refs: `browse:g:<m|s|a|c<cat>>:<code>` (one kind, both kinds, or a genre inside a category tab); the first
+  refs with names (`browse:genre:...`) still answer.
 - **Only what plays**: a row shows the `ok` titles first, and only them when there are 6 or more; with fewer it is
   completed with the newest unverified. A movie whose copies ALL failed on this phone (not for lack of time) is hidden for
   7 days (`noCopy` in `kino.storage`, at most 500, cleared when it plays). That error carries
   `tried: [{ url, referer, state: "dead" | "failed" | "timeout" }]` (at most 12) for Kino to report.
 - **Lists** (`src/catalog/lists.js`): besides `recentM`, `recentS` and `genres`, sync keeps `buckets` (`{ key: [okIds,
-  restIds] }`, each part newest first and cut to 150) and `cats` (counts, to know the tabs). "Ver todo" of a genre of a
-  kind or category goes through its bucket first, then the (2000-id) genre list.
-- **First load**: the gate ends as soon as part 1 of the base is imported (`status().usable`). The rest imports behind the
-  rows through the catch-up timer (5 s steps) with the label "Importando catálogo… N %"; search and rows work on what is in.
-  A part is opened once: the parsed file is kept in memory between steps (Kino keeps a plugin's runtime between calls, 5
-  minutes idle) and re-opened from the stored copy when the runtime was discarded. Steps log `[mv] open …` and `[mv] step …`
-  timing lines (download, open, build, upsert, lists) through `kino.log` when they take 300 ms or more.
+  restIds] }`, each part newest first and cut to 150: a row never needs more, and "ver todo" of a genre inside a category
+  tab pages at most 300) and `cats` (counts, to know the tabs). "Ver todo" of a genre of a kind goes through its bucket
+  first, then the (2000-id) genre list. Lists are keyed by genre code. `listsV` marks the format: a catalog made by an
+  older plugin is installed again (the base is fast to install now).
+- **Explorar**: a button in each tab's bar opens the route `explore`: Tipo, Categoría, Género, Año (the last 8 years and
+  decades), Idioma, Solo verificados, Orden (más nuevos with the verified first, año, A-Z) and "Limpiar filtros", with a
+  count and a `titleGrid` of 60 per page that grows by scrolling. The lists are `facets` (kind, year and language buckets,
+  600 ids per part) and `genres`, intersected; the titles are read to check every filter and sorted in memory (A-Z is a
+  sort of what passed, not Kino's catalog order). It reaches the newest titles of each list, not the whole catalog.
+- **First load**: Kino holds every call to the plugin until `setupStatus` says ready, so the plugin says it as soon as the
+  catalog is usable (part 1 of the base is in: `status().usable`); `setupRun` is done then too. The rest imports behind the
+  screen's rows through the catch-up timer (1 s timer, 3 s steps, with a backoff when a step fails) with the label
+  "Importando catálogo… N %"; search and rows work on what is in. A background `job` cannot do it: jobs may not use
+  `kino.catalog`. A part is opened once: the parsed file is kept in memory between steps (Kino keeps a plugin's runtime
+  between calls, 5 minutes idle) and re-opened from the stored copy when the runtime was discarded. The gate's tick chains a
+  second step after a quick download only when the event still has time for a whole download (steps take an event
+  `deadline`). Steps log `[mv] open …` and `[mv] step …` timing lines (download, open, build, upsert, lists) through
+  `kino.log` when they take 300 ms or more.
 
 ## Develop
 

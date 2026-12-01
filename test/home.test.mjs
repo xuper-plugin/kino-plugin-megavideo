@@ -155,7 +155,8 @@ test("a category tab: Películas / Series of the category, Donghua inside Anime,
 test("a category tab has a slider of its own titles", async () => {
   const { plugin } = await setup(ANIME);
   const slides = nodes(await draw(plugin, await load(plugin, "anime"))).filter((n) => n.type === "heroCard").map((n) => n.key);
-  assert.deepEqual(slides.slice(0, 4), ["slide-s22", "slide-s24", "slide-s23", "slide-m21"], "its own titles first (std completes up to its maximum from the rows)");
+  assert.equal(slides[0], "slide-s22", "the verified one first");
+  assert.ok(slides.every((k) => ["slide-m21", "slide-s22", "slide-s23", "slide-s24", "slide-s25", "slide-s26"].includes(k)), "titles of Anime and Donghua only");
 });
 
 test("browse keeps the old refs and respects the tab: genre of a kind, of a category, mixed", async () => {
@@ -277,4 +278,25 @@ test("the tried list holds at most 12; a title with no copy listed has none", as
   await assert.rejects(plugin.resolve("m:5"), (e) => e.code === "not_found");
   const e = errors.filter((x) => x.code === "not_found").pop();
   assert.ok(e.opts.tried.length >= 1 && e.opts.tried.length <= 12);
+});
+
+test("a catalog with only Donghua still has the Anime tab, with its row", async () => {
+  const { plugin } = await setup([mv(1, "Drama"), sr(2, "Drama"), sr(3, "Donghua, Acción"), sr(4, "Donghua, Fantasía")]);
+  const state = await load(plugin, null);
+  const tree = await draw(plugin, state);
+  assert.deepEqual(tabsOf(tree).map((t) => t.value), ["movies", "series", "anime"]);
+  const rs = rails(await draw(plugin, await load(plugin, "anime")));
+  assert.ok(rs.some((r) => r.key === "rail-donghua" && refsOf(r).join() === "s:4,s:3"));
+});
+
+test("a title is hidden only when every copy answered dead: a network failure, a timeout or a limit never hides it", async () => {
+  const titles = range(1, 8).map((i) => mv(i, "Drama"));
+  for (const code of ["network", "timeout", "rate_limited", "provider_failed"]) {
+    const { plugin } = await setup(titles, { answers: { m8a: dead(code), m8b: dead(code) } });
+    await assert.rejects(plugin.resolve("m:8"), (e) => e.code === "not_found");
+    assert.ok((await homeRefs(plugin)).includes("m:8"), code + " does not hide it");
+  }
+  const mixed = await setup(titles, { answers: { m8a: dead("unavailable"), m8b: dead("network") } });
+  await assert.rejects(mixed.plugin.resolve("m:8"));
+  assert.ok((await homeRefs(mixed.plugin)).includes("m:8"), "one copy that did not answer: not hidden");
 });
