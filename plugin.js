@@ -2142,6 +2142,26 @@ function curatedSpecs(hidden, kind) {
   }
   return specs;
 }
+var SEEN_KEY = "seen1";
+var SEEN_MAX = 40;
+var seenList = () => {
+  const l = stored(SEEN_KEY, []);
+  return Array.isArray(l) ? l.filter((x) => x && typeof x.id === "string") : [];
+};
+function noteSeen(p) {
+  try {
+    const [s, e] = p.kind === "s" ? p.key.split(".").map(Number) : [];
+    const entry = { id: p.id, kind: p.kind, ...p.kind === "s" && Number.isFinite(s) && Number.isFinite(e) ? { s, e } : {}, at: Date.now() };
+    kino.storage.set(SEEN_KEY, JSON.stringify([entry, ...seenList().filter((x) => x.id !== p.id)].slice(0, SEEN_MAX)));
+  } catch {
+  }
+}
+function seenSpec(hidden, kind, cats) {
+  const list = seenList().filter((x) => !hidden.has(x.id));
+  const badges = {};
+  for (const x of list) if (x.kind === "s" && x.s != null && x.e != null) badges[x.id] = (isEs() ? "T" : "S") + `${x.s} \xB7 E${x.e}`;
+  return { id: "seen", title: "Seguir viendo", titleEn: "Continue watching", ids: list.map((x) => x.id), only: kind || "", has: cats || null, min: 1, badges };
+}
 var rowIds = (bucket, hidden) => pick(bucket, hidden, HOME_ROW, MIN_OK);
 function genreNames(B, prefix, min = MIN_GENRE) {
   const size = (code) => {
@@ -2157,7 +2177,25 @@ async function dress(specs, candidates = []) {
   const all = unique([...specs.flatMap((r) => r.ids), ...candidates]);
   const byId = new Map((await titles(all)).map((m) => [m.i, m]));
   const cardsOf = (ids) => ids.map((i) => byId.get(i)).filter(Boolean).map(card);
-  const rows = specs.map(({ ids, only, min, ...r }) => ({ ...r, items: cardsOf(only ? ids.filter((i) => byId.get(i) && byId.get(i).k === only) : ids).slice(0, HOME_ROW), need: min || 1 })).filter((r) => r.items.length >= r.need).map(({ need, ...r }) => r);
+  const fits = (spec, i) => {
+    const m = byId.get(i);
+    return !!m && (!spec.only || m.k === spec.only) && (!spec.has || codesOf(m.g).some((c) => spec.has.includes(c)));
+  };
+  const rows = specs.map(({ ids, only, has: has2, min, badges, ...r }) => {
+    const spec = { only, has: has2 };
+    const items = ids.filter((i) => fits(spec, i)).slice(0, HOME_ROW).map((i) => badges && badges[i] ? { ...card(byId.get(i)), badges: [badges[i]] } : card(byId.get(i)));
+    return { ...r, items, need: min || 1 };
+  }).filter((r) => r.items.length >= r.need).map(({ need, ...r }) => r);
+  if (specs.some((s) => s.id === "seen")) {
+    const seen = seenList();
+    const kept = seen.filter((x) => byId.has(x.id) || !specs.find((s) => s.id === "seen").ids.includes(x.id));
+    if (kept.length !== seen.length) {
+      try {
+        kino.storage.set(SEEN_KEY, JSON.stringify(kept));
+      } catch {
+      }
+    }
+  }
   const slides = candidates.map((i) => byId.get(i)).filter((m) => m && m.b).slice(0, SLIDES).map(card);
   return { rows, slides };
 }
@@ -2172,6 +2210,7 @@ async function home() {
   if (!M[0].length && !M[1].length && !S[0].length && !S[1].length) return [];
   const hidden = hiddenSet();
   const specs = [
+    seenSpec(hidden, "", null),
     ...curatedSpecs(hidden, null),
     { id: "recent", title: T2.es.recent, titleEn: T2.en.recent, ref: "browse:recent", ids: rowIds(M, hidden), genre: (
       /** @type {"peliculas"} */
@@ -2445,6 +2484,7 @@ async function resolve(ref) {
     try {
       const stream = await play(sv);
       if (p.kind === "m") forgetFailed(p.id);
+      noteSeen(p);
       return stream;
     } catch (e) {
       if (missing(e)) throw e;
@@ -2464,6 +2504,7 @@ async function resolve(ref) {
       continue;
     }
     if (p.kind === "m") forgetFailed(p.id);
+    noteSeen(p);
     const rest = list.filter((_, j) => j !== i);
     const order = [...rest.filter((sv) => !failed.has(sv)), ...rest.filter((sv) => failed.has(sv))];
     return { ...r.stream, alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
@@ -2506,7 +2547,7 @@ async function loadTab(tab) {
   const def = TABS.find((x) => x.id === tab) || TABS[0];
   const B = stored("buckets", {});
   const hidden = hiddenSet();
-  const specs = def.cat ? catSpecs(B, def.cat, hidden) : [...curatedSpecs(hidden, def.kind), ...kindSpecs(B, def.kind, hidden)];
+  const specs = def.cat ? [seenSpec(hidden, "", def.cat === 1 ? [1, 5] : [def.cat]), ...catSpecs(B, def.cat, hidden)] : [seenSpec(hidden, def.kind, null), ...curatedSpecs(hidden, def.kind), ...kindSpecs(B, def.kind, hidden)];
   const catMix = (c) => merge(bucketOf(B, c + ":m"), bucketOf(B, c + ":s"));
   const mainBucket = def.cat === 1 ? merge(catMix(1), catMix(5)) : def.cat ? catMix(def.cat) : recentBucket(B, def.kind);
   const { rows, slides } = await dress(specs, slideIds(mainBucket, hidden));

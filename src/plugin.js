@@ -210,6 +210,29 @@ function curatedSpecs(hidden, kind) {
   return specs;
 }
 
+// ---- "Seguir viendo": the plugin's own history (no library permission) ----
+
+const SEEN_KEY = "seen1"; // [{ id, kind: "m" | "s", s?, e?, at }]: what played, newest first, a series by its latest episode
+const SEEN_MAX = 40;
+const seenList = () => { const l = stored(SEEN_KEY, []); return Array.isArray(l) ? l.filter((x) => x && typeof x.id === "string") : []; };
+
+/** A play that gave a stream: the title goes first (a series with the episode that played; Kino may preload the next one). */
+function noteSeen(p) {
+  try {
+    const [s, e] = p.kind === "s" ? p.key.split(".").map(Number) : [];
+    const entry = { id: p.id, kind: p.kind, ...(p.kind === "s" && Number.isFinite(s) && Number.isFinite(e) ? { s, e } : {}), at: Date.now() };
+    kino.storage.set(SEEN_KEY, JSON.stringify([entry, ...seenList().filter((x) => x.id !== p.id)].slice(0, SEEN_MAX)));
+  } catch { /* storage refused: the row just misses it */ }
+}
+
+/** The "Seguir viendo" row's spec: the titles of `kind` (a tab's) and of `cats` (a category tab's), a series with its episode as a badge. */
+function seenSpec(hidden, kind, cats) {
+  const list = seenList().filter((x) => !hidden.has(x.id));
+  const badges = {};
+  for (const x of list) if (x.kind === "s" && x.s != null && x.e != null) badges[x.id] = (isEs() ? "T" : "S") + `${x.s} · E${x.e}`;
+  return { id: "seen", title: "Seguir viendo", titleEn: "Continue watching", ids: list.map((x) => x.id), only: kind || "", has: cats || null, min: 1, badges };
+}
+
 /** A row's ids, of a bucket: the ok ones first, completed with the newest when there are few; never a title that failed here. */
 const rowIds = (bucket, hidden) => pick(bucket, hidden, HOME_ROW, MIN_OK);
 
@@ -231,8 +254,18 @@ async function dress(specs, candidates = []) {
   const all = unique([...specs.flatMap((r) => r.ids), ...candidates]);
   const byId = new Map((await titles(all)).map((m) => [m.i, m]));
   const cardsOf = (ids) => ids.map((i) => byId.get(i)).filter(Boolean).map(card);
-  const rows = specs.map(({ ids, only, min, ...r }) => ({ ...r, items: cardsOf(only ? ids.filter((i) => byId.get(i) && byId.get(i).k === only) : ids).slice(0, HOME_ROW), need: min || 1 }))
-    .filter((r) => r.items.length >= r.need).map(({ need, ...r }) => r);
+  const fits = (spec, i) => { const m = byId.get(i); return !!m && (!spec.only || m.k === spec.only) && (!spec.has || codesOf(m.g).some((c) => spec.has.includes(c))); };
+  const rows = specs.map(({ ids, only, has, min, badges, ...r }) => {
+    const spec = { only, has };
+    const items = ids.filter((i) => fits(spec, i)).slice(0, HOME_ROW).map((i) => (badges && badges[i] ? { ...card(byId.get(i)), badges: [badges[i]] } : card(byId.get(i))));
+    return { ...r, items, need: min || 1 };
+  }).filter((r) => r.items.length >= r.need).map(({ need, ...r }) => r);
+  // a title that left the catalog leaves the history too
+  if (specs.some((s) => s.id === "seen")) {
+    const seen = seenList();
+    const kept = seen.filter((x) => byId.has(x.id) || !specs.find((s) => s.id === "seen").ids.includes(x.id));
+    if (kept.length !== seen.length) { try { kino.storage.set(SEEN_KEY, JSON.stringify(kept)); } catch { /* no storage */ } }
+  }
   const slides = candidates.map((i) => byId.get(i)).filter((m) => m && m.b).slice(0, SLIDES).map(card);
   return { rows, slides };
 }
@@ -250,6 +283,7 @@ export async function home() {
   if (!M[0].length && !M[1].length && !S[0].length && !S[1].length) return [];
   const hidden = hiddenSet();
   const specs = [
+    seenSpec(hidden, "", null),
     ...curatedSpecs(hidden, null),
     { id: "recent", title: T.es.recent, titleEn: T.en.recent, ref: "browse:recent", ids: rowIds(M, hidden), genre: /** @type {"peliculas"} */ ("peliculas") },
     { id: "recentTv", title: T.es.recentTv, titleEn: T.en.recentTv, ref: "browse:recentTv", ids: rowIds(S, hidden), genre: /** @type {"series"} */ ("series") },
@@ -544,7 +578,7 @@ export async function resolve(ref) {
   if (p.copy) {
     const sv = all.find((x) => hash(x[0]) === p.copy);
     if (!sv) throw kino.error("not_found", "copy gone: " + s, { userMessage: t("notFound") });
-    try { const stream = await play(sv); if (p.kind === "m") forgetFailed(p.id); return stream; } catch (e) {
+    try { const stream = await play(sv); if (p.kind === "m") forgetFailed(p.id); noteSeen(p); return stream; } catch (e) {
       if (missing(e)) throw e;
       throw kino.error("unavailable", "copy failed", { userMessage: t("noStreams") });
     }
@@ -558,6 +592,7 @@ export async function resolve(ref) {
     const r = await tryCopy(list[i]);
     if (!r.stream) { failed.add(list[i]); tried.push({ url: list[i][0], referer: list[i][4] || null, state: r.state }); continue; }
     if (p.kind === "m") forgetFailed(p.id);
+    noteSeen(p);
     // the copies that failed here go last, so Kino does not try known-dead ones first
     const rest = list.filter((_, j) => j !== i);
     const order = [...rest.filter((sv) => !failed.has(sv)), ...rest.filter((sv) => failed.has(sv))];
@@ -618,7 +653,7 @@ async function loadTab(tab) {
   const def = TABS.find((x) => x.id === tab) || TABS[0];
   const B = stored("buckets", {});
   const hidden = hiddenSet();
-  const specs = def.cat ? catSpecs(B, def.cat, hidden) : [...curatedSpecs(hidden, def.kind), ...kindSpecs(B, def.kind, hidden)];
+  const specs = def.cat ? [seenSpec(hidden, "", def.cat === 1 ? [1, 5] : [def.cat]), ...catSpecs(B, def.cat, hidden)] : [seenSpec(hidden, def.kind, null), ...curatedSpecs(hidden, def.kind), ...kindSpecs(B, def.kind, hidden)];
   const catMix = (c) => merge(bucketOf(B, c + ":m"), bucketOf(B, c + ":s"));
   const mainBucket = def.cat === 1 ? merge(catMix(1), catMix(5)) : def.cat ? catMix(def.cat) : recentBucket(B, def.kind);
   const { rows, slides } = await dress(specs, slideIds(mainBucket, hidden));

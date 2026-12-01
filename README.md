@@ -121,6 +121,17 @@ and ~120 days of chunks stay in the release.
   `deadline`). Steps log `[mv] open …` and `[mv] step …` timing lines (download, open, build, upsert, lists) through
   `kino.log` when they take 300 ms or more.
 
+- **Curated rows** (`index.home`, a small sealed file read with the index and kept in `kino.storage` under `home`, at most 50 KB):
+  `{ v: 1, at, rows: [{ r, ids }] }`, row codes 1 Tendencias, 2 Películas en tendencia, 3 Series en tendencia, 4 Nuevos
+  capítulos este mes, 5 Estrenos, 6 Series estrenadas este mes, 7 y 8 Las más vistas (películas, series), at most 40 ids each.
+  They come first on Kino's home and on the Películas / Series tabs (the rows of the tab's kind, and the mixed row cut to
+  it): only titles that are imported and not hidden, and only rows with 4 or more. "Ver todo": `browse:h:<m|s|a>:<row>`.
+  An index without `home`, a download that fails or a file that does not match keeps the last rows.
+- **Seguir viendo**: the plugin's own history (no `library` permission): a `resolve` that gives a stream stores
+  `{ id, kind, s?, e?, at }` in `kino.storage` (`seen1`, 40 titles, newest first, a series by its latest episode; Kino
+  sometimes preloads the next one, which counts). First row on home() and on the kind's tab (and the category's), a series
+  card with the badge "T1 · E5" ("S1 · E5"). A card cannot carry an episode ref (it opens the title's page).
+
 ## Develop
 
 The code lives in `src/` (`src/catalog/`: `release.js` reads and opens the sealed files, `records.js` turns them into
