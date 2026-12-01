@@ -1353,12 +1353,14 @@ function railNode(row, { wide = false, focus } = {}) {
 var titleGo2 = (c) => ({ ref: c.ref, kind: c.kind, id: c.id, title: c.title });
 function top10Node(items, { h = 160, focus } = {}) {
   const numH = snap(h * 0.75);
+  const posterW = Math.round(h * 2 / 3);
   const cell = (c, i) => {
     const art = numberArt(i + 1);
-    return { type: "Row", key: "top-" + c.id, gap: 0, crossAxisAlignment: "end", onTap: { go: { title: titleGo2(c) } }, ...focus ? { focusData: focus(c) } : {}, children: [
-      art ? { type: "Image", key: "topN-" + c.id, url: art.url, aspect: art.aspect, fit: "contain", h: numH, alt: String(i + 1), altEn: String(i + 1) } : { type: "Text", key: "topN-" + c.id, style: "hero", bold: true, color: "muted", text: String(i + 1), textEn: String(i + 1) },
-      ...c.poster || c.backdrop ? [{ type: "Image", key: "topPoster-" + c.id, url: c.poster || c.backdrop, aspect: "2:3", fit: "cover", h, radius: "medium", alt: c.title, altEn: c.title }] : []
-    ] };
+    const numW = art ? Math.round(numH * art.aspect.split(":")[0] / art.aspect.split(":")[1]) : numH;
+    const lap = Math.round(numW * 0.45);
+    const num3 = art ? { type: "Image", key: "topN-" + c.id, url: art.url, aspect: art.aspect, fit: "contain", h: numH, w: snap(numW), alt: String(i + 1), altEn: String(i + 1), positioned: { left: 0, bottom: 0 } } : { type: "Text", key: "topN-" + c.id, style: "hero", bold: true, color: "muted", text: String(i + 1), textEn: String(i + 1), positioned: { left: 0, bottom: 0 } };
+    const poster = c.poster || c.backdrop ? [{ type: "Image", key: "topPoster-" + c.id, url: c.poster || c.backdrop, aspect: "2:3", fit: "cover", h, w: snap(posterW), radius: "medium", alt: c.title, altEn: c.title, positioned: { left: numW - lap, top: 0 } }] : [];
+    return { type: "Stack", key: "top-" + c.id, w: snap(numW - lap + posterW), h, onTap: { go: { title: titleGo2(c) } }, ...focus ? { focusData: focus(c) } : {}, children: [...poster, num3] };
   };
   return { type: "Column", key: "top10", gap: 8, children: [
     heading("top10Title", "Top 10 de la semana", "This week's Top 10"),

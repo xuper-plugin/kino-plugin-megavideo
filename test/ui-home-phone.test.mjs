@@ -337,3 +337,19 @@ test("isHomeTick: homeTick and homeTick.<n> only (the names homeTickEvent gives)
   for (const n of ["homeTick-1", "homeTick.", "homeTick.x", "homeTicks", "xhomeTick", "tick", undefined, 7]) assert.equal(isHomeTick(n), false, String(n));
   assert.equal(isHomeTick(homeTickEvent({ homeGen: 3 })), true);
 });
+
+test("Top 10: each number overlaps its poster (a stack: the poster first, the outlined digit over its left edge), the cell has no fill of its own", () => {
+  const top = nodes(homeView(ctx(true), full())).find((n) => n.key === "top10");
+  const cells = nodes(top).filter((n) => n.key && n.key.startsWith("top-") && n.onTap);
+  assert.equal(cells.length, 10);
+  for (const c of cells) {
+    assert.equal(c.type, "Stack");
+    assert.ok(!c.background && !c.fill, "no surface behind the digit");
+    const [poster, num] = c.children;
+    assert.ok(poster.key.startsWith("topPoster-") && num.key.startsWith("topN-"), "the digit is drawn over the poster");
+    assert.equal(num.positioned.left, 0);
+    assert.ok(poster.positioned.left > 0 && poster.positioned.left < num.w, "the poster starts under the digit's right part");
+    assert.ok(c.w > poster.positioned.left && c.h >= poster.h, "the cell holds both");
+  }
+  assert.deepEqual(check(homeView(ctx(true), full())).dropped, []);
+});

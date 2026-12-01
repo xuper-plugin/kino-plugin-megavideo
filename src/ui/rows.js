@@ -53,18 +53,22 @@ export function railNode(row, { wide = false, focus } = {}) {
 const titleGo = (c) => ({ ref: c.ref, kind: c.kind, id: c.id, title: c.title });
 
 /**
- * The Top 10 row: a giant outlined number (a picture: src/ui/art.js) and the poster of each title, in a sideways scroll.
- * `h` is the poster's height (the number is three quarters of it); `focus(card)` gives each cell its `focusData` (the TV).
+ * The Top 10 row: a giant outlined number (a picture: src/ui/art.js) over the left edge of the poster of each title, in a sideways
+ * scroll. `h` is the poster's height (the number is three quarters of it); `focus(card)` gives each cell its `focusData` (the TV).
+ * Each cell is a Stack (the poster, then the digit over it): the digit's transparent pixels let the poster and the page show.
  */
 export function top10Node(items, { h = 160, focus } = {}) {
   const numH = snap(h * 0.75);
+  const posterW = Math.round((h * 2) / 3);
   const cell = (c, i) => {
     const art = numberArt(i + 1);
-    return { type: "Row", key: "top-" + c.id, gap: 0, crossAxisAlignment: "end", onTap: { go: { title: titleGo(c) } }, ...(focus ? { focusData: focus(c) } : {}), children: [
-      art ? { type: "Image", key: "topN-" + c.id, url: art.url, aspect: art.aspect, fit: "contain", h: numH, alt: String(i + 1), altEn: String(i + 1) }
-        : { type: "Text", key: "topN-" + c.id, style: "hero", bold: true, color: "muted", text: String(i + 1), textEn: String(i + 1) },
-      ...(c.poster || c.backdrop ? [{ type: "Image", key: "topPoster-" + c.id, url: c.poster || c.backdrop, aspect: "2:3", fit: "cover", h, radius: "medium", alt: c.title, altEn: c.title }] : []),
-    ] };
+    const numW = art ? Math.round((numH * art.aspect.split(":")[0]) / art.aspect.split(":")[1]) : numH;
+    const lap = Math.round(numW * 0.45); // how far the digit reaches over the poster
+    const num = art ? { type: "Image", key: "topN-" + c.id, url: art.url, aspect: art.aspect, fit: "contain", h: numH, w: snap(numW), alt: String(i + 1), altEn: String(i + 1), positioned: { left: 0, bottom: 0 } }
+      : { type: "Text", key: "topN-" + c.id, style: "hero", bold: true, color: "muted", text: String(i + 1), textEn: String(i + 1), positioned: { left: 0, bottom: 0 } };
+    const poster = c.poster || c.backdrop
+      ? [{ type: "Image", key: "topPoster-" + c.id, url: c.poster || c.backdrop, aspect: "2:3", fit: "cover", h, w: snap(posterW), radius: "medium", alt: c.title, altEn: c.title, positioned: { left: numW - lap, top: 0 } }] : [];
+    return { type: "Stack", key: "top-" + c.id, w: snap(numW - lap + posterW), h, onTap: { go: { title: titleGo(c) } }, ...(focus ? { focusData: focus(c) } : {}), children: [...poster, num] };
   };
   // one level less than a Row inside the scroll: a sideways scroll lays its children out in a row by itself (Kino's depth limit is 10)
   return { type: "Column", key: "top10", gap: 8, children: [
