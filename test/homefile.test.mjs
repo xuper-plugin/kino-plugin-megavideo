@@ -191,3 +191,20 @@ test("section()'s hero comes from the curated trending row, not from Seguir vien
   const sec = await plugin.section();
   assert.equal(sec.hero.title, "Serie 21");
 });
+
+test("a file that matches its sha but is not a curated file is remembered by its sha: not downloaded again every minute", async () => {
+  const { kino, rel, publish } = await setup(doc([{ r: 2, ids: ["1", "2", "3", "4"] }]));
+  publish({ v: 2, rows: "nope" });
+  await ensureFresh({ force: true, key });
+  assert.equal(rel.fetches["home.json.gz.enc"], 2, "downloaded once for the new sha");
+  assert.deepEqual(stored(kino).rows, [{ r: 2, ids: ["1", "2", "3", "4"] }], "the last rows stay");
+  assert.equal(stored(kino).sha, rel.index.home.sha256, "the bad file's sha is kept");
+  rel.reset();
+  kino.storage.remove("homeTry");
+  await ensureFresh({ force: true, key });
+  await ensureFresh({ key });
+  assert.equal(rel.fetches["home.json.gz.enc"], undefined, "same sha: no new download");
+  publish(doc([{ r: 3, ids: ["21"] }], 9));
+  await ensureFresh({ force: true, key });
+  assert.equal(stored(kino).rows[0].r, 3, "a good file after it is read");
+});

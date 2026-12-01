@@ -110,8 +110,11 @@ async function readHome(ix, key, deadline = 0) {
     sSet(K.homeTry, Date.now());
     const doc = openFile(h, { body: await fetchFile(h, { timeoutMs: Math.min(HOME_TIMEOUT_MS, room) }) }, { key });
     const rows = cleanHome(doc);
-    // a valid file with no usable row is stored too (it says "none today"); a file that is not one leaves the last rows
-    if (rows) { sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows })); sDel(K.homeTry); }
+    // a valid file with no usable row is stored too (it says "none today"); a file that matches its sha but is not a curated
+    // file keeps the last rows and is remembered by its sha, so it is not downloaded again every minute
+    if (rows) sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows }));
+    else sSet(K.home, JSON.stringify({ sha: h.sha256, at: have && have.at ? have.at : Date.now(), rows: have && Array.isArray(have.rows) ? have.rows : [] }));
+    sDel(K.homeTry);
   } catch { /* the last ones stay; the next ensureFresh or step tries again */ }
 }
 

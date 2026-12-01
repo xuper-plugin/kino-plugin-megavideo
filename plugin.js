@@ -561,10 +561,9 @@ async function readHome(ix, key, deadline = 0) {
     sSet(K.homeTry, Date.now());
     const doc = openFile(h, { body: await fetchFile(h, { timeoutMs: Math.min(HOME_TIMEOUT_MS, room) }) }, { key });
     const rows = cleanHome(doc);
-    if (rows) {
-      sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows }));
-      sDel(K.homeTry);
-    }
+    if (rows) sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows }));
+    else sSet(K.home, JSON.stringify({ sha: h.sha256, at: have && have.at ? have.at : Date.now(), rows: have && Array.isArray(have.rows) ? have.rows : [] }));
+    sDel(K.homeTry);
   } catch {
   }
 }
