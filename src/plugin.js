@@ -12,6 +12,7 @@
 
 import { ensureFresh, step, status, markRefreshDue } from "./catalog/sync.js";
 import { CATS, kindKey, merge, pick } from "./catalog/lists.js";
+import { exOf, sigOf, isOpen, matches, sorted, exploreTree, DEFAULT as EX_DEFAULT } from "./explore.js";
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
@@ -577,7 +578,8 @@ function standard() {
     kino, name: "MegaVideo", logo: LOGO, logoAspect: LOGO_ASPECT, needsResolver: true, hasSettings: true,
     tabs: tabs.map(({ id, label, labelEn }) => ({ id, label, labelEn })),
     loadTab: async (tab) => loadTab(tab),
-    extras: { top: (ctx) => (ctx && ctx.state && ctx.state.importing
+    extras: { actions: () => [{ type: "IconButton", key: "exploreButton", icon: "filter_list", labelText: "Explorar", labelTextEn: "Explore", tooltip: "Explorar con filtros", tooltipEn: "Explore with filters", onPressed: "explore" }],
+      top: (ctx) => (ctx && ctx.state && ctx.state.importing
       ? [{ type: "Text", key: "importing", color: "muted", text: T.es.importing(int(ctx.state.importPct)), textEn: T.en.importing(int(ctx.state.importPct)) }] : []) },
   }));
 }
@@ -634,6 +636,7 @@ export async function screen(arg) {
     if (state.syncing) return gateView(state, device, "syncing");
     if (state.syncFailed) return gateView(state, device, "failed");
   }
+  if (c.route && c.route.name === "explore" && (!c.installed || c.installed[RESOLVER_REPO]) && !state.syncing && !state.syncFailed) return exView(c);
   const tree = await standard().screen(c);
   // A usable catalog with changes still to apply: the rows are on show and a timer applies them, one step at a time.
   if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && !settings && tree && typeof tree === "object") {
@@ -654,6 +657,65 @@ async function stepChain(opts) {
   if (!r.done && Date.now() - t < CHAIN_MS && status().importing) r = await step(opts);
   return r;
 }
+// ---- Explorar ----
+
+const EX_CANDIDATES = 3000; // titles read at most to answer one set of filters
+const EX_UNFILTERED = 1500; // newest of each kind when nothing narrows the list
+let exMemo = null; // { sig, cards, total }: the results of the filters on show
+
+const exGenres = () => { const g = stored("gnames", []); return Array.isArray(g) ? g.filter((x) => typeof x === "string") : []; };
+const exState = (state) => exOf(state && state.ex, exGenres());
+
+/** The ids that may pass `ex`: the lists the filters name, intersected (each list is cut to its newest, so this is the newest that pass). */
+function exCandidates(ex) {
+  const kinds = ex.k === "all" ? ["m", "s"] : [ex.k];
+  const lists = [];
+  const F = stored("facets", {});
+  const fromFacets = (make, onlyOk) => kinds.flatMap((k) => { const b = F[make(k)]; return Array.isArray(b) && b.length === 2 ? (onlyOk ? b[0] : [...b[0], ...b[1]]) : []; });
+  if (ex.y) lists.push(fromFacets((k) => `y:${k}:${ex.y}`));
+  if (ex.l) lists.push(fromFacets((k) => `l:${k}:${ex.l}`));
+  if (ex.c || ex.g) { const G = stored("genres", {}); for (const name of [ex.c, ex.g]) if (name) lists.push(Array.isArray(G[name]) ? G[name] : []); }
+  if (!lists.length && ex.v) lists.push(fromFacets((k) => `k:${k}`, true));
+  if (!lists.length) lists.push(kinds.flatMap((k) => stored(k === "s" ? "recentS" : "recentM", []).slice(0, EX_UNFILTERED)));
+  lists.sort((a, b) => a.length - b.length);
+  const sets = lists.slice(1).map((l) => new Set(l));
+  return unique(lists[0]).filter((id) => sets.every((s) => s.has(id))).slice(0, EX_CANDIDATES);
+}
+
+/** The results of `ex`: read once and kept (by its filters) while the screen is on it. */
+async function exRun(ex) {
+  const sig = sigOf(ex);
+  if (exMemo && exMemo.sig === sig) return exMemo;
+  const hidden = hiddenSet();
+  const ids = exCandidates(ex).filter((i) => !hidden.has(i));
+  const recs = (await titles(ids)).filter((m) => matches(m, ex));
+  const list = sorted(recs, ex.o);
+  // nothing narrows the list: the count is the whole catalog's, the list is its newest part
+  const cats = stored("cats", {});
+  const whole = isOpen(ex) ? (ex.k === "all" ? int(cats.m) + int(cats.s) : int(cats[ex.k])) - hidden.size : 0;
+  return (exMemo = { sig, cards: list.map(card), total: Math.max(list.length, whole) });
+}
+
+/** The screen's state for the filters `ex` once their results are in. */
+async function exPatch(ex) {
+  await exRun(ex);
+  return { state: { ex, exSig: sigOf(ex) } };
+}
+
+async function exView(c) {
+  const state = c.state || {};
+  const ex = exState(state);
+  const have = exMemo && exMemo.sig === sigOf(ex);
+  return exploreTree({ ex, genres: exGenres(), items: have ? exMemo.cards : null, total: have ? exMemo.total : 0 });
+}
+
+/** The filter events: each sets one filter and starts the list over. */
+const EX_EVENTS = {
+  exKind: (ex, v) => ({ ...ex, k: v }), exCat: (ex, v) => ({ ...ex, c: v === "all" ? "" : v }), exGenre: (ex, v) => ({ ...ex, g: v === "all" ? "" : v }),
+  exYear: (ex, v) => ({ ...ex, y: v === "all" ? "" : v }), exLang: (ex, v) => ({ ...ex, l: v === "all" ? "" : v }), exOk: (ex, v) => ({ ...ex, v: v ? 1 : 0 }),
+  exOrder: (ex, v) => ({ ...ex, o: v }), exClear: (ex) => ({ ...EX_DEFAULT, o: ex.o }),
+};
+
 const progressNow = () => { const s = status(); return s.total ? Math.min(1, s.cursor / s.total) : 0; };
 
 /** The catalog is ready: std's own `open` (the tab to load) merged with this plugin's flags. */
@@ -709,9 +771,22 @@ export async function screenEvent(ev) {
         if (!r.done && !status().usable) return { state: { syncing: true, progress: r.progress, label: r.label } };
         return ready(ev, { syncing: false, syncFailed: false, progress: status().ready ? 1 : progressNow(), catchUp: !r.done, ...importFlags() });
       }
+      case "explore":
+        return { route: { push: "explore" }, ...(await exPatch(exState(ev && ev.state))) };
+      case "exLoad":
+        return exPatch(exState(ev && ev.state));
+      case "exMore": {
+        const ex = exState(ev && ev.state);
+        return { state: { ex: { ...ex, n: ex.n + 60 } } };
+      }
       case "close_screen":
         return { close: true };
       default:
+        if (typeof name === "string" && Object.hasOwn(EX_EVENTS, name)) {
+          const v = ev && ev.value !== undefined ? ev.value : ev && ev.arg;
+          const ex = exOf(EX_EVENTS[name](exState(ev && ev.state), typeof v === "boolean" ? v : String(v == null ? "all" : v)), exGenres());
+          return exPatch({ ...ex, n: 60 });
+        }
         return (await standard().screenEvent(ev)) || {};
     }
   } catch (e) {
