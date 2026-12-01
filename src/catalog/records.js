@@ -9,7 +9,7 @@
 // (kino.catalog's hard limit is 4096):
 //   - a server that alone does not fit in a block is dropped (counted in `stats.dropped` / the answer's `dropped`);
 //   - a t: record that does not fit is reduced, in this order: its episode keys move to key pages, then it loses its
-//     backdrop (b), original name (o), poster (p), genre (g), IMDb id (im) and TMDB id (tm), one at a time, until it
+//     backdrop (b), original name (o), poster (p), IMDb id (im) and TMDB id (tm), one at a time, until it
 //     fits. Its name (t) is always cut to 300 characters, as is the searchable title (kino.catalog's title limit).
 // A malformed title, row or server (a preIndex out of range, say) is skipped and counted in `stats.skipped` / `skipped`:
 // it never aborts its part or chunk. kino.catalog holds only titles with at least one server: a title left with none
@@ -161,7 +161,7 @@ export function titleRecord(meta, { vb = 0, eb = 0, keys = [], pages = 0 } = {})
   } else data.vb = vb;
   const fits = () => utf8Len(JSON.stringify(data)) <= LIMIT;
   if (!fits() && data.e) toPages();
-  for (const f of ["b", "o", "p", "g", "im", "tm"]) { if (fits()) break; delete data[f]; }
+  for (const f of ["b", "o", "p", "im", "tm"]) { if (fits()) break; delete data[f]; } // g (a few codes) stays: the lists are rebuilt from it
   const words = [data.t, meta.o && meta.o !== meta.t ? meta.o : null, data.y].filter(has).map(String);
   const remove = [];
   for (let j = data.n || 0; j < pages; j++) remove.push(`t:${id}:k${j}`);

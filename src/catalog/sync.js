@@ -6,7 +6,8 @@
 //   index, indexAt            the last index read and when (read at most every 6 h by ensureFresh, or when there is none)
 //   refreshDue                a read of the index owed (resolve had no time for it): the next ensureFresh or step reads it
 //   noSpace                   the last step was refused for low free space (catalogLarge needs 500 MiB free)
-//   importBase, importPart,   the base import in flight: its id, the part and the title (cursor) it is at, and how many
+//   listsV                    the lists' format the catalog was made with (LISTS_V)
+//   importBase, importPart,   the base import in flight: its id and its parts' hashes, the part and the title (cursor) it is at, and how many
 //   importCursor, importTotal titles the whole base has (for the progress)
 //   chunkSha, chunkCursor,    the chunk being applied: its sha256, the title (cursor) it is at, and the ids its titles
 //   chunkRemove               no longer need, kept before each write so a cut after the write still removes them
@@ -44,12 +45,15 @@ export const K = {
   importBase: "importBase", importPart: "importPart", importCursor: "importCursor", importTotal: "importTotal",
   chunkSha: "chunkSha", chunkCursor: "chunkCursor", chunkRemove: "chunkRemove",
   stash: "stash", recentM: "recentM", recentS: "recentS", genres: "genres", titles: "titles",
-  dropped: "dropped", skipped: "skipped", refreshDue: "refreshDue", noSpace: "noSpace", buckets: "buckets", cats: "cats", facets: "facets", gnames: "gnames",
+  dropped: "dropped", skipped: "skipped", refreshDue: "refreshDue", noSpace: "noSpace", buckets: "buckets", cats: "cats", facets: "facets", gnames: "gnames", listsV: "listsV",
 };
 
 const BATCH = 500; // kino.catalog's most per upsert / get / remove
 const BATCHES = 40; // upsert calls per step (the time budget usually ends it first)
 const BUDGET_MS = 10000; // the whole step, from its very start, opening the stored file included (Kino gives a setup step 20 s)
+// The lists' format: a catalog whose lists were made by an older plugin (no marker, or another number) is installed again.
+export const LISTS_V = 3;
+const SAFETY_MS = 2000; // a step's work ends this long before its deadline
 const STEP_LIMIT_MS = 17000; // a download ends (or fails) by this long after the step's start: inside Kino's 20 s
 const MIN_FILE_MS = 3000; // the least time a download is given
 const SLICE = 100; // chunk titles read from kino.catalog at a time
@@ -262,7 +266,7 @@ async function openKept(file, o) {
     try { return keep(openFile(file, kept, { key: o.key }), true); } catch (e) { if (!e || e.code !== "bad_hash") throw e; }
     dropStash();
   }
-  const left = STEP_LIMIT_MS - (Date.now() - o.t0);
+  const left = o.deadline - Date.now();
   const d0 = Date.now();
   const got = { body: await fetchFile(file, { timeoutMs: Math.max(MIN_FILE_MS, Math.min(FILE_TIMEOUT_MS, left)) }) };
   o.m.download += Date.now() - d0;
@@ -273,11 +277,15 @@ async function openKept(file, o) {
 
 // ---- the base ----
 
+/** What names the import in flight: the base's id and its parts' hashes (a base cut again under the same id is another import). */
+const baseKey = (ix) => `${ix.base.id}:${ix.base.parts.map((p) => String((p && p.sha256) || "").slice(0, 8)).join(".")}`;
+
 const titlesIn = (parts, upto) => parts.slice(0, upto).reduce((n, p) => n + int(p && p.titles), 0);
 
 async function needsBase(ix) {
   const seq = sGet(K.seq);
   if (seq == null) return true; // no catalog yet
+  if (sGet(K.listsV) !== String(LISTS_V)) return true; // its lists were made by an older plugin (0.2.x): the rows need them whole
   if (sGet(K.schema) !== String(ix.schema)) return true;
   // Too far behind, only when the current base is ahead of us: a release whose oldest change is past its own base
   // (oldest > base.seq + 1) cannot be caught up by installing that base again (it would reinstall forever), so the
@@ -294,12 +302,13 @@ async function startBase(ix) {
   sSet(K.importPart, 0);
   sSet(K.importCursor, 0);
   sSet(K.importTotal, titlesIn(ix.base.parts, ix.base.parts.length));
-  sSet(K.importBase, ix.base.id);
+  sSet(K.importBase, baseKey(ix));
 }
 
 function finishBase(ix) {
   sSet(K.seq, ix.base.seq);
   sSet(K.baseId, ix.base.id);
+  sSet(K.listsV, LISTS_V);
   sSet(K.schema, ix.schema);
   for (const k of [K.importBase, K.importPart, K.importCursor, K.importTotal]) sDel(k);
   dropStash();
@@ -340,7 +349,7 @@ async function importStep(ix, o) {
       savedAt = Date.now();
     };
     // the first group always runs (a slow open must not leave a step with no progress); then the step's own budget
-    for (let n = 0; cursor < titles.length && (n === 0 || (n < o.batches && Date.now() - o.t0 < o.budget));) {
+    for (let n = 0; cursor < titles.length && (n === 0 || (n < o.batches && Date.now() < o.end));) {
       const stats = {};
       const b0 = Date.now();
       const records = [], added = [];
@@ -475,7 +484,7 @@ async function chunkStep(ix, c, o) {
     saved = cursor;
     savedAt = Date.now();
   };
-  const more = () => calls === 0 || (calls < o.batches && Date.now() - o.t0 < o.budget);
+  const more = () => calls === 0 || (calls < o.batches && Date.now() < o.end);
   while (cursor < ids.length && more()) {
     const built = await buildTitles(ids.slice(cursor, cursor + SLICE), metaById, serversOf);
     tally(built.dropped, built.skipped);
@@ -524,7 +533,7 @@ async function chunkStep(ix, c, o) {
  * not the one named (bad_hash) or is gone (404) drops the index, so the next step reads it again. A download that only
  * failed (offline, timeout, a server error) keeps the index: what is already kept is still applied offline.
  * A step refused for low free space throws `no_space` (status().noSpace until a step works again).
- * @param {{key?:string, batch?:number, batches?:number, budgetMs?:number, indexTried?:boolean}} [opts] key: hex AES key
+ * @param {{key?:string, batch?:number, batches?:number, budgetMs?:number, indexTried?:boolean, deadline?:number}} [opts] key: hex AES key
  *   (tests); batch (≤ 500 records per upsert call) and batches (calls per step) bound the step, besides its time budget;
  *   budgetMs: a shorter budget than the usual 10 s (the screen's catch-up asks 3 s, so the person's taps never wait long);
  *   indexTried: the caller has just tried the index (ensureFresh), so this step never reads it again (one read per tick).
@@ -537,15 +546,20 @@ export async function step(opts = {}) {
     batch: Math.max(1, Math.min(BATCH, int(opts.batch) || BATCH)),
     batches: Math.max(1, int(opts.batches) || BATCHES),
     budget: Math.max(1, Math.min(BUDGET_MS, int(opts.budgetMs) || BUDGET_MS)),
+    deadline: 0, end: 0,
     m: { download: 0, open: 0, build: 0, upsert: 0, save: 0, calls: 0, records: 0 }, // where the step's time went (logged)
   };
+  // deadline: when the event this step runs in must be over (the caller's clock, so a chained step or a read of the index
+  // before it count): downloads and work end by it
+  o.deadline = int(opts.deadline) || o.t0 + STEP_LIMIT_MS;
+  o.end = Math.min(o.t0 + o.budget, o.deadline - SAFETY_MS);
   try {
     if (!opts.indexTried && sGet(K.refreshDue) != null) await readIndex(); // owed by resolve; offline, the stored index goes on
     const ix = storedIndex() || (opts.indexTried ? null : await readIndex());
     if (!ix) throw fail("unavailable", "catalog index unavailable");
     const importing = sGet(K.importBase);
     let r;
-    if (importing != null ? importing !== String(ix.base.id) : await needsBase(ix)) await startBase(ix);
+    if (importing != null ? importing !== baseKey(ix) : await needsBase(ix)) await startBase(ix);
     if (sGet(K.importBase) != null) r = await importStep(ix, o);
     else {
       const next = pending(ix)[0];
@@ -577,7 +591,7 @@ export function status() {
   if (importing) {
     total = int(sGet(K.importTotal));
     const ix = storedIndex();
-    const parts = ix && String(ix.base.id) === sGet(K.importBase) ? ix.base.parts : [];
+    const parts = ix && baseKey(ix) === sGet(K.importBase) ? ix.base.parts : [];
     cursor = Math.min(total, titlesIn(parts, int(sGet(K.importPart))) + int(sGet(K.importCursor)));
   }
   const ready = sGet(K.seq) != null && !importing;
