@@ -2247,14 +2247,22 @@ var railItems = (items, wide = false) => {
 };
 function railNode(row, { wide = false, focus } = {}) {
   const items = railItems(row.items, wide);
-  return {
-    type: "titleRail",
-    key: "rail-" + slug(row.id),
-    title: row.title,
-    titleEn: row.titleEn || row.title,
-    ...row.ref ? { ref: row.ref } : {},
-    items: focus ? items.map((it, i) => ({ ...it, focusData: focus(row.items[i]) })) : items
-  };
+  const key = "rail-" + slug(row.id);
+  const titleEn = row.titleEn || row.title;
+  if (!focus) return { type: "titleRail", key, title: row.title, titleEn, ...row.ref ? { ref: row.ref } : {}, items };
+  return { type: "Column", key, gap: 8, children: [
+    { type: "Row", key: key + "-head", gap: 8, crossAxisAlignment: "center", children: [
+      { type: "Text", key: key + "-title", style: "h5", bold: true, flex: 1, ...twin4(row.title, titleEn) },
+      ...row.ref ? [{ type: "TextButton", key: key + "-more", ...twin4("Ver todo", "See all", "labelText"), onPressed: { go: { browse: { ref: row.ref, title: row.title, titleEn } } } }] : []
+    ] },
+    { type: "SingleChildScrollView", key: key + "-row", direction: "horizontal", gap: 12, children: items.map((it, i) => ({
+      type: "titleCard",
+      key: `${key}-${it.id}`,
+      item: it,
+      size: wide ? "large" : "medium",
+      focusData: focus(row.items[i])
+    })) }
+  ] };
 }
 var titleGo2 = (c) => ({ ref: c.ref, kind: c.kind, id: c.id, title: c.title });
 function top10Node(items, { h = 160, focus } = {}) {

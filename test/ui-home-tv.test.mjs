@@ -34,7 +34,8 @@ const full = () => ({
 });
 const check = (tree) => checkScreenTree(tree, "es", undefined, { apiVersion: 35 });
 const SLOTS = ["backdrop", "title", "subtitle", "play"];
-const cards = (tree) => nodes(tree).filter((n) => n.type === "titleRail").flatMap((r) => r.items);
+/** The cards of a TV home: with focusDetails they are titleCard nodes (an item with the node's focusData), else a titleRail's items. */
+const cards = (tree) => [...nodes(tree).filter((n) => n.type === "titleCard").map((n) => ({ ...n.item, focusData: n.focusData })), ...nodes(tree).filter((n) => n.type === "titleRail").flatMap((r) => r.items)];
 
 for (const [label, caps] of [["caps on", ON], ["caps off", null], ["only focusDetails", ["focusDetails"]], ["only immersive", ["immersive"]]]) {
   test(`tvHomeView, ${label}: valid tree, no drops, within the limits and Kino's depth with room to spare`, () => {
@@ -59,16 +60,17 @@ test("focusDetails on: every card carries focusData with its backdrop, title, li
   assert.equal(all.find((n) => n.focusSlot === "title").type, "Text");
   assert.equal(all.find((n) => n.focusSlot === "subtitle").type, "Text");
   assert.ok(["ElevatedButton", "FilledButton"].includes(all.find((n) => n.focusSlot === "play").type));
-  const rails = all.filter((n) => n.type === "titleRail");
-  assert.ok(rails.length >= 5);
-  for (const it of rails.flatMap((r) => r.items)) {
+  assert.ok(!all.some((n) => n.type === "titleRail"), "no titleRail: its items are no nodes and Kino would ignore their focusData");
+  const rows = all.filter((n) => n.type === "SingleChildScrollView" && n.key && n.key.startsWith("rail-"));
+  assert.ok(rows.length >= 5);
+  for (const it of cards(tree)) {
     assert.ok(it.focusData, "focusData on " + it.id);
     assert.equal(it.focusData.backdrop, `https://img.test/b/${it.id.slice(1)}.jpg`);
     assert.equal(it.focusData.title, it.title);
     assert.equal(it.focusData.titleEn, it.title);
     assert.ok(it.focusData.subtitle && it.focusData.subtitleEn);
   }
-  const movie = rails.flatMap((r) => r.items).find((i) => i.id === "m51");
+  const movie = cards(tree).find((i) => i.id === "m51");
   assert.equal(movie.focusData.ref, "m:51");
   assert.ok(!("backdrop" in movie), "a poster rail keeps posters; the backdrop is in focusData");
   const tops = all.filter((n) => n.key && n.key.startsWith("top-"));
@@ -144,7 +146,7 @@ test("every part is reachable by the D-pad: the nav, the play button, each row a
     const nav = all.filter((n) => n.type === "TextButton" && n.key && n.key.startsWith("nav-"));
     assert.ok(nav.length >= 8 && nav.every((n) => n.onPressed));
     assert.ok(all.some((n) => n.key === "tvPlay" && n.onPressed));
-    assert.ok(all.filter((n) => n.type === "titleRail").length >= 5);
+    assert.ok(all.filter((n) => n.type === "titleRail" || (n.type === "SingleChildScrollView" && n.key && n.key.startsWith("rail-"))).length >= 5);
     assert.ok(all.some((n) => n.key === "moods") && all.some((n) => n.key === "top10"));
     assert.ok(!all.some((n) => n.onPressed === "close_screen" || (n.onPressed && n.onPressed.go && n.onPressed.go.close)));
     // the rows are one scroll under a fixed head: a focus move scrolls them, the head and the backdrop never go
@@ -245,7 +247,7 @@ test("the import line (Importando catálogo… N %) tops the rows of the phone's
 
 test("every card and Top 10 cell carries focusData with its own ref, kind and id (the play slot works from any of them)", () => {
   const all = nodes(tvHomeView(ctx(ON), full()));
-  const withFd = [...all.filter((n) => n.type === "titleRail").flatMap((r) => r.items), ...all.filter((n) => n.key && n.key.startsWith("top-"))];
+  const withFd = [...cards({ type: "Column", children: all }).filter((c) => c.focusData), ...all.filter((n) => n.key && n.key.startsWith("top-"))];
   assert.ok(withFd.length > 20);
   for (const x of withFd) {
     const f = x.focusData;
@@ -267,4 +269,34 @@ test("the backdrop slot is always there with focusDetails: the first backdrop of
   assert.ok(!slot(bare), "no backdrop anywhere: none");
   const onlySlide = { ...bare, fresh: [card(60)] };
   assert.equal(slot(onlySlide).url, "https://img.test/b/60.jpg", "a slide's backdrop when the cards have none");
+});
+
+test("with focusDetails no row that drives the slots is a titleRail (its items are no nodes); every card is a focusable titleCard node with focusData; without it Kino's titleRail stays", () => {
+  const on = nodes(tvHomeView(ctx(ON), full()));
+  assert.equal(on.filter((n) => n.type === "titleRail" || n.type === "titleGrid").length, 0);
+  const cs = on.filter((n) => n.type === "titleCard");
+  assert.ok(cs.length >= 30, "cards " + cs.length);
+  for (const c of cs) {
+    const f = c.focusData;
+    assert.ok(f && f.ref && f.kind && f.id && f.title && f.titleEn, "focusData on " + c.key);
+    assert.equal(f.ref, c.item.ref);
+    assert.ok(c.size);
+  }
+  const keys = on.map((n) => n.key).filter(Boolean);
+  assert.equal(new Set(keys).size, keys.length, "unique keys");
+  assert.ok(on.some((n) => n.key && n.key.endsWith("-more") && n.onPressed.go.browse.ref), "Ver todo kept");
+  const off = nodes(tvHomeView(ctx(null), full()));
+  assert.ok(off.filter((n) => n.type === "titleRail").length >= 5 && !off.some((n) => n.type === "titleCard"));
+});
+
+test("a full set of rows on the TV with focusDetails stays within Kino's limits (600 nodes, depth, 24 animated)", () => {
+  const d = full();
+  d.rows = [...d.rows, ...range(1, 8).map((n) => row("cat." + (n + 10), "Fila " + n, range(200 + n * 20, 211 + n * 20).map((i) => card(i)), "browse:g:a:" + (n + 10)))];
+  const tree = tvHomeView(ctx(ON), d);
+  const r = check(tree);
+  assert.deepEqual(r.dropped, []);
+  assert.ok(countNodes(r.tree) <= 600, "nodes " + countNodes(r.tree));
+  assert.ok(nodes(tree).filter((n) => n.animate).length <= 24);
+  assert.ok(depth(tree) <= 8, "depth " + depth(tree));
+  console.log("tv home, focusDetails, 14 rows:", countNodes(r.tree), "nodes, depth", depth(tree));
 });

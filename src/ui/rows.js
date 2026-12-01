@@ -30,14 +30,24 @@ export const railItems = (items, wide = false) => {
 };
 
 /**
- * A titleRail from a data row (`{ id, title, titleEn, ref, items }`); the history row is wide cards. `focus(card)` (the TV, with
- * focusDetails) gives each card its `focusData`, read before the backdrop of a poster rail is dropped.
+ * A row from a data row (`{ id, title, titleEn, ref, items }`); the history row is wide cards. A titleRail's items are not nodes:
+ * Kino ignores a `focusData` on them. So with `focus(card)` (the TV with focusDetails, where the cards drive the backdrop and the
+ * play button) the row is a heading, a sideways scroll of `titleCard` nodes each carrying its `focusData`, and "Ver todo" when the
+ * row has a ref; without it, Kino's own titleRail.
  */
 export function railNode(row, { wide = false, focus } = {}) {
   const items = railItems(row.items, wide);
-  return { type: "titleRail", key: "rail-" + slug(row.id), title: row.title, titleEn: row.titleEn || row.title,
-    ...(row.ref ? { ref: row.ref } : {}),
-    items: focus ? items.map((it, i) => ({ ...it, focusData: focus(row.items[i]) })) : items };
+  const key = "rail-" + slug(row.id);
+  const titleEn = row.titleEn || row.title;
+  if (!focus) return { type: "titleRail", key, title: row.title, titleEn, ...(row.ref ? { ref: row.ref } : {}), items };
+  return { type: "Column", key, gap: 8, children: [
+    { type: "Row", key: key + "-head", gap: 8, crossAxisAlignment: "center", children: [
+      { type: "Text", key: key + "-title", style: "h5", bold: true, flex: 1, ...twin(row.title, titleEn) },
+      ...(row.ref ? [{ type: "TextButton", key: key + "-more", ...twin("Ver todo", "See all", "labelText"), onPressed: { go: { browse: { ref: row.ref, title: row.title, titleEn } } } }] : []),
+    ] },
+    { type: "SingleChildScrollView", key: key + "-row", direction: "horizontal", gap: 12, children: items.map((it, i) => ({
+      type: "titleCard", key: `${key}-${it.id}`, item: it, size: wide ? "large" : "medium", focusData: focus(row.items[i]) })) },
+  ] };
 }
 
 const titleGo = (c) => ({ ref: c.ref, kind: c.kind, id: c.id, title: c.title });
