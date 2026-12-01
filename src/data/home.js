@@ -5,15 +5,19 @@ import { CATS, merge, langsOf } from "../catalog/lists.js";
 import { isCat, nameOf, codesOf } from "../genres.js";
 import {
   stored, hiddenSet, bucketOf, recentBucket, seenList, seenSpec, curatedSpecs, rowIds, slideIds, dress, latestBadge, SEEN_MAX,
+  genreNames, genreSpec, isEs,
 } from "./rows.js";
 
 const KEY = "ui1:home";
 const MAX_AGE_MS = 10 * 60 * 1000; // a copy older than this is read again (the one on show stays until the new one is in)
-const MAX_CHARS = 100000;
-const CURATED = new Set(["home.1", "home.4", "home.5"]); // Tendencias (hero + Top 10), Nuevos capítulos, Estrenos
+/** The kept copy's size limit: a value of storageLarge is at most 2 MiB (a text of accents is up to two bytes a character). */
+export const limits = { maxChars: 900000 };
+const CURATED = new Set(["home.1", "home.2", "home.3", "home.4", "home.5"]); // Tendencias (hero + Top 10), its movies / series versions (the sections' own), Nuevos capítulos, Estrenos
+const SECTION_GENRES = 6; // genre rows of a section
+const MIN_KIND_GENRE = 2; // titles a genre needs for a row in Películas / Series
 
 /** @typedef {{ id: string, title: string, titleEn?: string, ref?: string, items: any[] }} HomeRow */
-/** @typedef {{ at: number, seenAt: number, hidden: number, cat?: string, cur?: string, rows: HomeRow[], fresh: any[], genre: Record<string, number>, lang?: Record<string, string>, resume?: Record<string, [number, number]> }} HomeData */
+/** @typedef {{ at: number, seenAt: number, hidden: number, cat?: string, cur?: string, ln?: string, partial?: boolean, rows: HomeRow[], fresh: any[], genre: Record<string, number>, lang?: Record<string, string> }} HomeData */
 
 let memo = /** @type {HomeData | null} */ (null);
 
@@ -21,6 +25,8 @@ let memo = /** @type {HomeData | null} */ (null);
 const catKey = () => JSON.stringify([kino.storage.get("seq"), kino.storage.get("titles")]);
 /** The curated rows file the data was read with (its sha, else its date): a new one moves the Top 10, the hero and the rows. */
 const curKey = () => { const h = stored("home", null); return h && typeof h === "object" ? String(h.sha || h.at || (Array.isArray(h.rows) ? h.rows.length : "")) : ""; };
+/** The language the badges ("T2 · E5" / "S2 · E5") were written in: a change of the app's language reads the data again. */
+const lnKey = () => (isEs() ? "es" : "en");
 const seenAt = () => { const l = seenList(); return l.length ? Number(l[0].at) || 0 : 0; };
 
 /** The home data in memory, else the kept copy, else null. Synchronous: the screen calls it. */
@@ -31,10 +37,14 @@ export function readHome() {
   return memo;
 }
 
-/** The home data has to be read again: none yet, a copy too old, or the history or the hidden titles changed since. */
+/**
+ * The home data has to be read again: none yet, a copy too old, a trimmed one (it kept less than it read: after a restart only the
+ * copy is there), or the history, the hidden titles, the catalog, the curated rows or the language changed since.
+ */
 export function homeStale() {
   const d = readHome();
-  return !d || Date.now() - Number(d.at) > MAX_AGE_MS || d.seenAt !== seenAt() || d.hidden !== hiddenSet().size || d.cat !== catKey() || (d.cur || "") !== curKey();
+  return !d || Date.now() - Number(d.at) > MAX_AGE_MS || d.seenAt !== seenAt() || d.hidden !== hiddenSet().size || d.cat !== catKey() || (d.cur || "") !== curKey()
+    || d.partial === true || (d.ln || "") !== lnKey();
 }
 
 /** The first genre (not a category) of a title record, or 0. */
@@ -56,14 +66,20 @@ export async function loadHome() {
       ids: rowIds(merge(bucketOf(B, c + ":m"), bucketOf(B, c + ":s")), hidden) })),
     ...CATS.flatMap((c) => [["m", "películas", "movies"], ["s", "series", "series"]].map(([k, es, en]) => ({ id: "sec." + c + "." + k,
       title: nameOf(c, true) + ": " + es, titleEn: nameOf(c, false) + ": " + en, ref: "browse:g:" + k + ":" + c, ids: rowIds(bucketOf(B, c + ":" + k), hidden) }))),
+    // a category's own history (Donghua's too inside Anime), and the genre rows of each section, the most populated first
+    ...CATS.map((c) => ({ ...seenSpec(hidden, "", c === 1 ? [1, 5] : [c]), id: "sec." + c + ".seen" })),
+    ...["m", "s"].flatMap((k) => genreNames(B, k + "/", MIN_KIND_GENRE).slice(0, SECTION_GENRES)
+      .map((code) => ({ ...genreSpec(code, `browse:g:${k}:${code}`, rowIds(bucketOf(B, `${k}/${code}`), hidden)), id: `sec.${k}.genre.${code}` }))),
+    ...CATS.flatMap((c) => genreNames(B, c + "/").slice(0, SECTION_GENRES)
+      .map((code) => ({ ...genreSpec(code, `browse:g:c${c}:${code}`, rowIds(bucketOf(B, `${c}/${code}`), hidden)), id: `sec.${c}.genre.${code}` }))),
   ];
   // the newest of both kinds, alternating, for a hero when the curated rows say nothing
   const a = slideIds(M, hidden), b = slideIds(S, hidden);
   const candidates = [];
   for (let i = 0; i < Math.max(a.length, b.length); i++) { if (i < a.length) candidates.push(a[i]); if (i < b.length) candidates.push(b[i]); }
   const { rows, slides, byId } = await dress(specs, candidates);
-  // by card id: the first genre, the languages (letters of `l`) and, for a series in the history, the episode to go on from
-  const genre = {}, lang = {}, resume = {};
+  // by card id: the first genre and the languages (letters of `l`)
+  const genre = {}, lang = {};
   const lead = [...rows.flatMap((r) => r.items), ...slides];
   for (const c of lead) {
     const m = byId.get(c.ref.slice(2));
@@ -73,17 +89,25 @@ export async function loadHome() {
     const l = langsOf(m.l);
     if (l) lang[c.id] = l;
   }
-  for (const x of seenList()) if (x.kind === "s" && Number.isFinite(x.s) && Number.isFinite(x.e)) resume["s" + x.id] = [x.s, x.e];
   /** @type {HomeData} */
-  const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, cat: catKey(), cur: curKey(), rows, fresh: slides, genre, lang, resume };
+  const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, cat: catKey(), cur: curKey(), ln: lnKey(), rows, fresh: slides, genre, lang };
   memo = data;
   try {
     let text = JSON.stringify(data);
-    if (text.length > MAX_CHARS) text = JSON.stringify({ ...data, rows: data.rows.filter((r) => !/^sec./.test(r.id)) }); // the sections reload
-    if (text.length > MAX_CHARS) text = JSON.stringify({ ...data, rows: data.rows.filter((r) => !/^sec./.test(r.id)).slice(0, 6) });
-    if (text.length <= MAX_CHARS) kino.storage.set(KEY, text);
+    // Over the limit: the copy keeps less (the sections' rows go first, then all but six rows), says so (`partial`, so a restart reads
+    // the data again) and keeps the genre and language of the cards it still has only.
+    if (text.length > limits.maxChars) text = JSON.stringify(trimmed(data, data.rows.filter((r) => !/^sec[.]/.test(r.id))));
+    if (text.length > limits.maxChars) text = JSON.stringify(trimmed(data, data.rows.filter((r) => !/^sec[.]/.test(r.id)).slice(0, 6)));
+    if (text.length <= limits.maxChars) kino.storage.set(KEY, text);
   } catch { /* no storage: the copy in memory is all there is */ }
   return data;
+}
+
+/** [data] with only [rows], marked `partial`, its genre and language maps cut to the cards that are left. */
+function trimmed(data, rows) {
+  const ids = new Set([...rows.flatMap((r) => r.items), ...data.fresh].map((c) => c.id));
+  const keep = (m) => Object.fromEntries(Object.entries(m || {}).filter(([id]) => ids.has(id)));
+  return { ...data, rows, partial: true, genre: keep(data.genre), lang: keep(data.lang) };
 }
 
 /** Forgets what is in memory (tests start from a clean sandbox). */

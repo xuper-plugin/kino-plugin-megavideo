@@ -15,7 +15,7 @@ import { key, release, gc } from "./helpers.mjs";
 import { SECTIONS, navSection } from "../src/ui/shell.js";
 import { menuView } from "../src/ui/menu.js";
 import { sectionData, sectionView, seenView, sectionTree, dataVersion, clearTreeCache } from "../src/ui/section.js";
-import { resetHome } from "../src/data/home.js";
+import { resetHome, readHome, loadHome, homeStale, limits } from "../src/data/home.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
@@ -57,7 +57,7 @@ const row = (id, title, items, ref) => ({ id, title, titleEn: title, ...(ref ? {
 const movies = (a, b) => range(a, b).map((i) => card(i));
 const series = (a, b) => range(a, b).map((i) => card(i, { kind: "series" }));
 const full = (o = {}) => ({
-  at: 1000, seenAt: 5, hidden: 0, cat: "[1,2]", cur: "a", genre: { m1: 15 }, lang: { m1: "LE" }, resume: { s30: [1, 2] }, fresh: [...movies(60, 63), ...series(64, 65)],
+  at: 1000, seenAt: 5, hidden: 0, cat: "[1,2]", cur: "a", genre: { m1: 15 }, lang: { m1: "LE" }, fresh: [...movies(60, 63), ...series(64, 65)],
   rows: [
     row("seen", "Seguir viendo", [card(30, { kind: "series", badge: "T1 · E2" }), card(31)]),
     row("sec.seen", "Seguir viendo", [card(30, { kind: "series", badge: "T1 · E2" }), card(31), ...movies(32, 40)]),
@@ -212,7 +212,7 @@ const title = (i) => (i % 3 === 0
 
 async function setup(n, curated) {
   const rel = release();
-  const titles = Array.from({ length: n }, (_, k) => title(k + 1));
+  const titles = Array.isArray(n) ? n : Array.from({ length: n }, (_, k) => title(k + 1));
   const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: PRE, img: IMG, titles }, { titles: titles.length });
   const f = curated ? rel.put("home.json.gz.enc", { v: 1, at: 1, rows: curated }, { at: "2026-12-01T00:00:00Z" }) : null;
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5, ...(f ? { home: f } : {}) });
@@ -303,4 +303,146 @@ test("40k titles: a nav.* handler answers within budget, and a revisit draws the
   assert.equal(b, a, "the same tree object on a revisit");
   console.log(`section draw over 40000 titles: first ${cold.toFixed(1)} ms, cached ${warm.toFixed(2)} ms`);
   assert.ok(nodes(a).filter((n) => n.type === "titleRail").length > 0, "rows from the catalog");
+});
+
+// ---- review follow-ups: what the data layer keeps ----
+
+const movieIds = (a, b) => range(a, b).filter((i) => i % 3 !== 0).map(String);
+const seriesIds = (a, b) => range(a, b).filter((i) => i % 3 === 0).map(String);
+
+test("the kept copy holds the sections' rows: after a restart the categories are not empty and the copy is not stale", async () => {
+  await setup(300, [{ r: 1, ids: movieIds(1, 60) }]);
+  const d = await loadHome();
+  assert.ok(d.rows.some((r) => /^sec\.\d\.m$/.test(r.id)), "the sections' rows are read");
+  assert.ok(!d.partial);
+  resetHome(); // a new runtime: only the kept copy is there
+  const back = readHome();
+  assert.ok(back.rows.some((r) => /^sec\.\d\.m$/.test(r.id)), "kept with the rest");
+  assert.equal(homeStale(), false);
+  const anime = sectionData(back, "cat.1");
+  assert.ok(anime.rows.length > 0, "Anime has rows after a restart");
+});
+
+test("a copy that had to be trimmed says so: after a restart the data is stale, its genres and languages are cut to the cards it keeps", async () => {
+  await setup(300, [{ r: 1, ids: movieIds(1, 60) }]);
+  const full = await loadHome();
+  const all = Object.keys(full.genre).length;
+  const was = limits.maxChars;
+  try {
+    limits.maxChars = JSON.stringify(full).length - 1; // the whole does not fit, without the sections it does
+    await loadHome();
+    resetHome();
+    const kept = readHome();
+    assert.equal(kept.partial, true);
+    assert.ok(!kept.rows.some((r) => /^sec\./.test(r.id)));
+    assert.equal(homeStale(), true, "a trimmed copy is read again");
+    const ids = new Set([...kept.rows.flatMap((r) => r.items), ...kept.fresh].map((c) => c.id));
+    assert.ok(Object.keys(kept.genre).every((id) => ids.has(id)), "genres of dropped cards are gone");
+    assert.ok(Object.keys(kept.genre).length < all);
+    limits.maxChars = 3000; // not even the first rows fit: nothing is kept (and nothing throws)
+    await loadHome();
+  } finally { limits.maxChars = was; }
+  resetHome();
+  await loadHome();
+  assert.equal(homeStale(), false, "the full data in memory is not stale");
+});
+
+test("a 40k catalog's copy fits the limit with room to spare (the sections' rows included)", async () => {
+  await setup(40000, [{ r: 1, ids: movieIds(1, 60) }]);
+  const d = await loadHome();
+  const n = JSON.stringify(d).length;
+  console.log(`home data over 40000 titles: ${n} characters (limit ${limits.maxChars})`);
+  assert.ok(n < limits.maxChars * 0.8, "size " + n);
+  assert.ok(!d.partial);
+  resetHome();
+  assert.ok(readHome().rows.some((r) => /^sec\./.test(r.id)), "kept whole");
+});
+
+test("the movies and series sections have their own curated rows (Tendencias de películas / series): a Top 10 and a hero of their own", async () => {
+  await setup(200, [{ r: 1, ids: [...movieIds(1, 30), ...seriesIds(1, 30)] }, { r: 2, ids: movieIds(31, 90) }, { r: 3, ids: seriesIds(31, 120) }]);
+  const d = await loadHome();
+  assert.ok(d.rows.some((r) => r.id === "home.2") && d.rows.some((r) => r.id === "home.3"));
+  const top = (key) => nodes(sectionView(ctx("phone", ON), sectionData(d, key), key)).find((n) => n.key === "top10");
+  const movies = top("kind.m"), series = top("kind.s");
+  assert.ok(movies && series, "a Top 10 each");
+  assert.ok(nodes(movies).filter((n) => n.key && n.key.startsWith("top-")).every((n) => Number(n.key.slice(5)) >= 31), "movies: from home.2");
+  assert.ok(nodes(series).filter((n) => n.key && n.key.startsWith("top-")).every((n) => /^top-s/.test(n.key)));
+  const slides = (key) => nodes(sectionView(ctx("phone", ON), sectionData(d, key), key)).filter((n) => n.key && n.key.startsWith("slide-"));
+  assert.ok(slides("kind.m").length > 0 && slides("kind.m").every((n) => n.key.startsWith("slide-m")), "the movies hero is movies");
+  const home = nodes(sectionView(ctx("phone", ON), d, "home")).filter((n) => n.key === "rail-home_2" || n.key === "rail-home_3");
+  assert.equal(home.length, 0, "the home itself does not draw them as rows");
+});
+
+test("a change of the app's language reads the data again (the episode badges are written in it)", async () => {
+  await setup(60, [{ r: 4, ids: seriesIds(1, 60) }]);
+  await loadHome();
+  assert.equal(homeStale(), false);
+  globalThis.kino = { ...globalThis.kino, lang: "en" };
+  assert.equal(homeStale(), true, "es -> en");
+  const en = await loadHome();
+  assert.equal(en.ln, "en");
+  assert.equal(homeStale(), false);
+});
+
+// ---- review follow-ups: the shell, the menu, the nav names and the categories ----
+
+test("the degraded phone's arrow does what the system Back does: to the first section from any other, leaves from the first", () => {
+  const home = sectionTree(ctx("phone", null), full(), "home");
+  assert.deepEqual(home.appBar.leading.onPressed, { go: { close: true } });
+  for (const k of ["kind.m", "cat.1", "seen"]) assert.equal(sectionTree(ctx("phone", null), full(), k).appBar.leading.onPressed, "nav.home", k);
+  assert.equal(menuView(ctx("phone", null, { from: "kind.s" })).appBar.leading.onPressed, "nav.kind.s", "the menu: where it was opened");
+});
+
+test("the menu opened from Explorar comes back to Explorar, and Inicio is not the one marked", async () => {
+  const tree = menuView(ctx("phone", ON, { section: "menu", from: "explore" }));
+  assert.equal(tree.onBack, "nav.explore");
+  assert.deepEqual(nodes(tree).filter((n) => n.type === "ListTile" && n.trailing).map((n) => n.key), ["menu-explore"]);
+  const plugin = await setup(60);
+  let state = (await plugin.screenEvent(ev("open", {}))).state;
+  const explore = { name: "explore", params: {} };
+  const r = await plugin.screenEvent(ev("nav.menu", state, { route: explore }));
+  assert.equal(r.state.section, "menu");
+  assert.equal(r.state.from, "explore");
+  assert.deepEqual(r.route, { pop: true });
+  state = { ...state, ...r.state };
+  const back = await plugin.screenEvent(ev("nav.explore", state));
+  assert.deepEqual(back.route, { push: "explore" }, "Back from the menu opens Explorar again");
+});
+
+test("nav names: only the five categories; a section the state names wrongly is the first section, never an endless load", async () => {
+  for (const n of ["nav.cat.0", "nav.cat.6", "nav.cat.9", "nav.cat.10", "nav.cat.15"]) assert.equal(navSection(n), null, n);
+  for (const n of ["nav.cat.1", "nav.cat.5"]) assert.equal(navSection(n), n.slice(4));
+  const plugin = await setup(60, [{ r: 1, ids: movieIds(1, 30) }]);
+  let state = (await plugin.screenEvent(ev("open", {}))).state;
+  state = { ...state, ...(await plugin.screenEvent(ev("homeTick", state))).state, homeLoad: false };
+  for (const section of ["cat.9", "kind.x", "explore", 7, "nope"]) {
+    const t = await draw(plugin, { ...state, section });
+    assert.ok(nodes(t).some((n) => n.key === "menuPill"), String(section));
+    assert.ok(!nodes(t).some((n) => n.key === "heroSkeleton"), "not a loading screen: " + section);
+    assert.ok(!t.every || ![].concat(t.every).some((e) => /^homeTick/.test(e.event)), "no load timer: " + section);
+  }
+  const t = sectionTree(ctx("phone", ON), full(), "cat.9");
+  assert.equal(t.onBack, undefined, "the first section's");
+});
+
+test("a category section: its history first, its movies and series, Donghua inside Anime, then at most 6 genre rows (the most populated first)", async () => {
+  const anime = (i, g, k = "s") => ({ i: String(i), k, t: `Anime ${i}`, y: 2020, g: gc("Anime, " + g), p: [0, `${i}.jpg`], b: [1, `${i}.jpg`], ...(k === "s" ? { e: [[1, 1, [[0, `s${i}`, "L8"]]]] } : { s: [[0, `m${i}`, "L8"]] }) });
+  const GEN = ["Acción", "Aventura", "Comedia", "Drama", "Fantasía", "Terror", "Misterio", "Romance"];
+  const titles = GEN.flatMap((g, n) => range(1, 3 + (GEN.length - n)).map((j) => anime(100 * (n + 1) + j, g, j % 2 ? "s" : "m")));
+  const plugin = await setup(titles);
+  await plugin.resolve("s:101").catch(() => {});
+  globalThis.kino.storage.set("seen1", JSON.stringify([{ id: "101", kind: "s", s: 1, e: 1, at: Date.now() }]));
+  const d = await (async () => { resetHome(); return loadHome(); })();
+  assert.equal(d.rows.filter((r) => /^sec[.]1[.]genre[.]/.test(r.id)).length, 6, "six genre rows, not eight");
+  const sec = sectionData(d, "cat.1");
+  assert.equal(sec.rows[0].id, "seen", "its history first");
+  assert.deepEqual(sec.rows.map((r) => r.id).slice(1, 3), ["cat-m", "cat-s"]);
+  const genres = sec.rows.filter((r) => r.id.startsWith("genre."));
+  assert.equal(genres.length, 6);
+  const sizes = genres.map((r) => d.rows.find((x) => x.id === "sec.1." + r.id).items.length);
+  assert.deepEqual(sizes, [...sizes].sort((a, b) => b - a), "the most populated first");
+  assert.ok(genres.every((r) => /^browse:g:c1:[0-9]+$/.test(r.ref)));
+  const tree = sectionView(ctx("phone", ON), d, "cat.1");
+  assert.deepEqual(check(tree).dropped, []);
+  assert.ok(nodes(tree).filter((n) => n.type === "titleRail").length >= 9);
 });

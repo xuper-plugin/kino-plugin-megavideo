@@ -84,15 +84,13 @@ test("hero: the scrim is one stretched picture, not stacked surface boxes; the t
   assert.deepEqual(check({ type: "Scaffold", body: { type: "Column", children: [tree] } }).dropped, []);
 });
 
-test("watchAction: a movie plays; a series opens its title page by its own s: ref, with or without history (a go cannot start an e: episode)", () => {
+test("watchAction: go.play of the title's own ref, a movie's or a series' s: (Kino opens the series page); never an e: episode", () => {
   const m = heroSlides(data([card(1)]))[0];
   assert.deepEqual(watchAction(m), { go: { play: { ref: "m:1", kind: "movie", id: "m1", title: "Titulo 1" } } });
   const s = heroSlides(data([card(7, { kind: "series" })]))[0];
-  assert.deepEqual(watchAction(s), { go: { title: { ref: "s:7", kind: "series", id: "s7", title: "Titulo 7" } } });
-  const r = heroSlides(data([card(7, { kind: "series" })], { resume: { s7: [2, 5] } }))[0];
-  assert.deepEqual(watchAction(r), { go: { title: { ref: "s:7", kind: "series", id: "s7", title: "Titulo 7" } } });
+  assert.deepEqual(watchAction(s), { go: { play: { ref: "s:7", kind: "series", id: "s7", title: "Titulo 7" } } });
   const all = nodes(heroView(ctx, [s]));
-  assert.ok(all.find((n) => n.key === "watch-s7").onPressed.go.title, "the button of a series with no history opens its page");
+  assert.ok(all.find((n) => n.key === "watch-s7").onPressed.go.play.ref === "s:7", "the button of a series plays its own ref");
 });
 
 test("hero line: languages in the fixed order, in both languages, beside type, year and genre", () => {

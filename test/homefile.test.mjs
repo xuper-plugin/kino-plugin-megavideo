@@ -9,6 +9,8 @@ import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { step, ensureFresh } from "../src/catalog/sync.js";
 import { cleanHome } from "../src/catalog/lists.js";
+import { resetHome, loadHome } from "../src/data/home.js";
+import { sectionData } from "../src/ui/section.js";
 import { key, release } from "./helpers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -43,12 +45,8 @@ const stored = (kino) => JSON.parse(kino.storage.get("home") || "null");
 const doc = (rows, at = 1) => ({ v: 1, at, rows });
 const nodes = (t, out = []) => { if (Array.isArray(t)) { for (const x of t) nodes(x, out); return out; } if (!t || typeof t !== "object") return out; if (typeof t.type === "string") out.push(t); for (const v of Object.values(t)) if (v && typeof v === "object") nodes(v, out); return out; };
 const ev = (name, state) => ({ name, state, route: main, device: "phone" });
-async function tab(plugin, id) {
-  let state = (await plugin.screenEvent(ev("open", {}))).state;
-  state = { ...state, ...((await plugin.screenEvent({ ...ev("tab", state), value: id })) || {}).state };
-  for (let n = 0; n < 10 && state.pending && state.pending.length; n++) state = { ...state, ...((await plugin.screenEvent(ev("tick", state))) || {}).state };
-  return nodes(await plugin.stdTabScreen({ state, device: "phone", installed, route: main })).filter((n) => n.type === "titleRail");
-}
+/** The Cine home data (what the sections draw) read from the catalog, from a clean memory. */
+async function homeData() { resetHome(); return loadHome(); }
 const refs = (r) => r.items.map((i) => i.ref);
 
 test("the index's home file is read with the index and kept (sha, rows); read again only when it changes", async () => {
@@ -111,20 +109,24 @@ test("home() shows the curated rows first: only titles that are imported, not hi
   assert.ok(!rows.some((r) => r.id === "home.5"));
 });
 
-test("the Películas / Series tabs show them first, each with its kind (a mixed row keeps the tab's kind)", async () => {
+test("the Películas / Series sections read the curated rows first, each with its kind (a mixed row keeps the section's kind)", async () => {
   const { plugin } = await setup(doc([
     { r: 1, ids: ["21", "1", "22", "2", "23", "3", "24", "4", "25", "5"] },
     { r: 3, ids: ["21", "22", "23", "24", "25"] },
     { r: 2, ids: ["6", "7", "8", "9", "10"] },
   ]));
-  const movies = await tab(plugin, "movies");
-  assert.deepEqual(movies.slice(0, 2).map((r) => r.key), ["rail-home_1", "rail-home_2"], "the series row is not a movies row");
-  assert.deepEqual(refs(movies[0]), ["m:1", "m:2", "m:3", "m:4", "m:5"]);
-  assert.equal(movies[0].ref, "browse:h:m:1");
-  const series = await tab(plugin, "series");
-  assert.deepEqual(series.slice(0, 2).map((r) => r.key), ["rail-home_1", "rail-home_3"]);
-  assert.deepEqual(refs(series[0]), ["s:21", "s:22", "s:23", "s:24", "s:25"]);
-  assert.ok(series.some((r) => r.key === "rail-recentTv"));
+  const data = await homeData();
+  const ids = (d, id) => d.rows.find((r) => r.id === id).items.map((i) => i.ref);
+  assert.deepEqual(ids(data, "home.2"), ["m:6", "m:7", "m:8", "m:9", "m:10"], "Tendencias de películas");
+  assert.deepEqual(ids(data, "home.3"), ["s:21", "s:22", "s:23", "s:24", "s:25"], "Tendencias de series");
+  const movies = sectionData(data, "kind.m");
+  assert.deepEqual(ids(movies, "home.1"), ["m:1", "m:2", "m:3", "m:4", "m:5"], "the mixed row keeps the movies");
+  assert.ok(movies.rows.some((r) => r.id === "home.2") && !movies.rows.some((r) => r.id === "home.3"), "the series row is not a movies row");
+  assert.equal(movies.rows.find((r) => r.id === "home.1").ref, "browse:h:a:1");
+  const series = sectionData(data, "kind.s");
+  assert.deepEqual(ids(series, "home.1"), ["s:21", "s:22", "s:23", "s:24", "s:25"]);
+  assert.ok(series.rows.some((r) => r.id === "home.3") && series.rows.some((r) => r.id === "recentTv"));
+  void plugin;
 });
 
 test("a curated row's Ver todo pages its titles (browse:h:<kind>:<row>)", async () => {

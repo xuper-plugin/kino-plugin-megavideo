@@ -22,7 +22,7 @@ const card = (i, o = {}) => ({ id: (o.kind === "series" ? "s" : "m") + i, ref: (
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, n) => a + n);
 const row = (id, title, items, ref) => ({ id, title, titleEn: title, ...(ref ? { ref } : {}), items });
 const full = () => ({
-  at: Date.now(), seenAt: 0, hidden: 0, genre: { m1: 15, s30: 15 }, lang: { m1: "LE", s30: "LES" }, resume: { s30: [1, 2] }, fresh: range(60, 64).map((i) => card(i)),
+  at: Date.now(), seenAt: 0, hidden: 0, genre: { m1: 15, s30: 15 }, lang: { m1: "LE", s30: "LES" }, fresh: range(60, 64).map((i) => card(i)),
   rows: [
     row("seen", "Seguir viendo", [card(30, { kind: "series", badge: "T1 · E2" }), card(31)]),
     row("home.1", "Tendencias", range(1, 12).map((i) => card(i, i === 2 ? { nob: true } : {}))),
@@ -100,8 +100,8 @@ test("focusDetails on: the slots start on the first card (what Kino reads itself
   assert.equal(all.find((n) => n.focusSlot === "title").text, "Titulo 30");
   assert.equal(all.find((n) => n.focusSlot === "subtitle").text, first.focusData.subtitle);
   const play = all.find((n) => n.focusSlot === "play");
-  assert.deepEqual(play.onPressed, { go: { title: { ref: "s:30", kind: "series", id: "s30", title: "Titulo 30" } } }, "a series: its page, the same ref as the slot's focusData");
-  assert.equal(first.focusData.ref, play.onPressed.go.title.ref, "the button and the slot agree");
+  assert.deepEqual(play.onPressed, { go: { play: { ref: "s:30", kind: "series", id: "s30", title: "Titulo 30" } } }, "a series: go.play of its own ref, the slot's verb");
+  assert.equal(first.focusData.ref, play.onPressed.go.play.ref, "the button and the slot agree");
   const d = full();
   d.rows = d.rows.filter((r) => r.id !== "seen");
   const t2 = nodes(tvHomeView(ctx(ON), d));

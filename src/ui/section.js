@@ -12,27 +12,32 @@ const KIND = { "kind.m": ["m", "movie"], "kind.s": ["s", "series"] };
 const CAT_RE = /^cat\.([1-5])$/;
 const twin = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
 
+/** The rows of the data whose id is `prefix` + something, each renamed to its tail (`sec.m.genre.15` -> `genre.15`: `as` + the tail). */
+const tails = (data, prefix, as) => data.rows.filter((r) => r.id.startsWith(prefix) && r.items.length).map((r) => ({ ...r, id: as + r.id.slice(prefix.length) }));
+
 /**
  * What a section draws, in the shape of the home's data: a kind keeps the rows' titles of that kind (rows with fewer than
- * MIN_ROW left go, but the history and the curated rows stay); a category has its own movies and series rows (and Donghua inside
- * Anime) with its newest titles as the hero, and no mood tiles. `null` while there is no data, or for a key that is no section.
+ * MIN_ROW left go, but the history and the curated rows stay) and has its own genre rows; a category has its history, its
+ * movies and series rows (and Donghua inside Anime), its genre rows (the most populated first) and its newest titles as the
+ * hero, and no mood tiles. `null` while there is no data, or for a key that is no section.
  */
 export function sectionData(data, key) {
   if (!data || !Array.isArray(data.rows)) return null;
   if (key === "home") return data;
   const k = KIND[key];
   if (k) {
-    const rows = data.rows.filter((r) => !/^sec\./.test(r.id)).map((r) => ({ ...r, items: r.items.filter((c) => c.kind === k[1]) }))
-      .filter((r) => r.items.length >= (/^(seen|home\.)/.test(r.id) ? 1 : MIN_ROW));
-    return { ...data, rows, fresh: data.fresh.filter((c) => c.kind === k[1]) };
+    // a row of both kinds keeps the titles of this one (and needs MIN_ROW of them, the history and the curated rows one); a row that
+    // was this kind's alone stays as it is
+    const own = data.rows.filter((r) => !r.id.startsWith("sec.")).map((r) => ({ ...r, was: r.items.length, items: r.items.filter((c) => c.kind === k[1]) }))
+      .filter((r) => r.items.length > 0 && (r.items.length === r.was || r.items.length >= (/^(seen|home[.])/.test(r.id) ? 1 : MIN_ROW))).map(({ was, ...r }) => r);
+    return { ...data, rows: [...own, ...tails(data, "sec." + k[0] + ".genre.", "genre.")], fresh: data.fresh.filter((c) => c.kind === k[1]) };
   }
   const m = CAT_RE.exec(key);
   if (!m) return null;
   const code = Number(m[1]);
-  const by = (id) => data.rows.find((r) => r.id === id);
-  const pick = (id, as) => { const r = by(id); return r && r.items.length ? [{ ...r, id: as }] : []; };
-  const movies = pick(`sec.${code}.m`, "cat-m"), series = pick(`sec.${code}.s`, "cat-s");
-  const rows = [...movies, ...series, ...(code === 1 ? pick("cat.5", "cat-donghua") : [])];
+  const by = (id, as) => { const r = data.rows.find((x) => x.id === id); return r && r.items.length ? [{ ...r, id: as }] : []; };
+  const movies = by(`sec.${code}.m`, "cat-m"), series = by(`sec.${code}.s`, "cat-s");
+  const rows = [...by(`sec.${code}.seen`, "seen"), ...movies, ...series, ...(code === 1 ? by("cat.5", "cat-donghua") : []), ...tails(data, `sec.${code}.genre.`, "genre.")];
   // the hero: the newest of its movies and series, one of each in turn
   const a = movies.length ? movies[0].items : [], b = series.length ? series[0].items : [];
   const mix = [];
@@ -85,6 +90,7 @@ export const clearTreeCache = () => cache.clear();
  * (the load timer, the import line, no data yet) is built each time.
  */
 export function sectionTree(ctx, data, section) {
+  if (section !== "home" && section !== "seen" && !KIND[section] && !CAT_RE.test(section)) section = "home";
   const build = () => (section === "home" ? ((ctx && ctx.device) === "tv" ? tvHomeView(ctx, data) : homeView(ctx, data))
     : section === "seen" ? seenView(ctx, data) : sectionView(ctx, data, section));
   const state = (ctx && ctx.state) || {};

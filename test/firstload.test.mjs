@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { step, status } from "../src/catalog/sync.js";
 import { key, release, gc } from "./helpers.mjs";
-import { screen, stdTabScreen, screenEvent, setupStatus, setupRun, search } from "../src/plugin.js";
+import { screen, screenEvent, setupStatus, setupRun, search } from "../src/plugin.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
@@ -107,12 +107,13 @@ test("the gate ends once part 1 is in; the rest imports behind the rows with a d
   assert.equal(state.catchUp, true, "the catch-up timer goes on");
   assert.equal(state.importing, true);
   assert.ok(state.importPct > 0 && state.importPct < 100, "pct " + state.importPct);
-  // rows work on the partial catalog; the label is on the tab
-  for (let n = 0; n < 5 && Array.isArray(state.pending) && state.pending.length; n++) state = { ...state, ...((await screenEvent(ev("tick", state))) || {}).state };
+  // rows work on the partial catalog; the label is on the home
+  state = { ...state, ...((await screenEvent(ev("homeTick", state))) || {}).state };
+  assert.equal(state.homeLoad, false, "the home data is in (from the partial catalog)");
   const tree = await screen({ state, device: "phone", installed, route: main });
   const all = nodes(tree);
   assert.ok(!all.some((n) => n.type === "LinearProgressIndicator"), "no gate");
-  const rowsTree = nodes(await stdTabScreen({ state, device: "phone", installed, route: main }));
+  const rowsTree = nodes(await screen({ state: { ...state, section: "kind.m" }, device: "phone", installed, route: main }));
   assert.ok(rowsTree.some((n) => n.type === "titleRail" && n.items.length > 0), "rows from what is in");
   // the label is on the default home section (the Cine home), the phone's and the TV's
   const tv = nodes(await screen({ state, device: "tv", installed, route: main }));
@@ -124,8 +125,6 @@ test("the gate ends once part 1 is in; the rest imports behind the rows with a d
   assert.ok(JSON.stringify(tree).includes('"event":"catchUp"'));
   assert.equal((await search("Peli 301")).length, 1, "search finds a title of part 1");
   // the catch-up ticks finish the import; the label goes, and the home data (read from the partial catalog) is read again
-  state = { ...state, ...(await screenEvent(ev("homeTick", state))).state };
-  assert.equal(state.homeLoad, false, "the home data is in (from the partial catalog)");
   for (let n = 0; n < 50 && state.catchUp; n++) state = { ...state, ...(await screenEvent(ev("catchUp", state))).state };
   // a tick that finds the import over with nothing new to apply (the branch with no changes) asks for the home data again too
   const last = await screenEvent(ev("catchUp", { ...state, catchUp: true, importing: true, importPct: 90 }));

@@ -18,12 +18,12 @@ import { exOf, matches, sorted, exploreTree, EX_MAX, DEFAULT as EX_DEFAULT } fro
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
-import { navSection } from "./ui/shell.js";
+import { navSection, isSection } from "./ui/shell.js";
 import { HOME_TICK, HOME_RETRY, isHomeTick, nextHomeGen } from "./ui/home.js";
 import { sectionTree } from "./ui/section.js";
 import { menuView, fromOf } from "./ui/menu.js";
 import { readHome, loadHome, homeStale } from "./data/home.js";
-import { isEs, MIN_GENRE, stored, hiddenSet, noteFailed, forgetFailed, bucketOf, recentBucket, unique, getAll, titles, yearOf, idsOf, genresOf, card, cards, HOME_ROW_NAMES, curatedRows, curatedSpecs, noteSeen, seenSpec, rowIds, genreNames, genreSpec, dress, slideIds } from "./data/rows.js";
+import { isEs, MIN_GENRE, stored, hiddenSet, noteFailed, forgetFailed, bucketOf, recentBucket, unique, getAll, titles, yearOf, idsOf, genresOf, card, cards, HOME_ROW_NAMES, curatedRows, curatedSpecs, noteSeen, seenSpec, rowIds, genreNames, genreSpec, dress } from "./data/rows.js";
 
 // ---- texts ----
 
@@ -88,7 +88,6 @@ function cfg(key, fallback) {
 
 const PAGE = 20;
 const HOME_GENRES = 8;
-const MIN_KIND_GENRE = 2; // ... in a movies or series tab (its kind alone)
 const SEARCH_PAGE = 100;
 const SEARCH_PAGES = 3;
 const MAX_TRIES = 6; // copies tried per play
@@ -441,70 +440,14 @@ const CHAIN_MS = 1500; // a gate step this quick (a download) is followed by ano
 const RETRY_MAX = 30; // ticks a failing import waits at most before it tries again (backoff: 1, 2, 4... ticks)
 const CATCHUP_BUDGET_MS = 3000; // a catch-up step's own budget: the person's taps wait behind it on the screen's worker
 
-/** The tabs: Películas, Series, then one per category (a tab with no titles is not shown). */
-const TABS = [
-  { id: "movies", kind: "m", label: T.es.tabMovies, labelEn: T.en.tabMovies },
-  { id: "series", kind: "s", label: T.es.tabSeries, labelEn: T.en.tabSeries },
-  ...[["anime", 1], ["doramas", 2], ["documentales", 3], ["animados", 4]]
-    .map(([id, cat]) => ({ id, cat, label: nameOf(cat, true), labelEn: nameOf(cat, false) })),
-];
-const tabIds = new Set(TABS.map((x) => x.id));
-
-/** The tabs that have titles (`cats`, kept by sync); every kind's tab when the install has none (an older one). */
-export function visibleTabs() {
-  const c = stored("cats", null);
-  // Donghua is a row inside Anime: a catalog with only Donghua still has the Anime tab
-  const shown = c && typeof c === "object" ? TABS.filter((x) => Number(c[x.cat || x.kind]) > 0 || (x.cat === 1 && Number(c[5]) > 0)) : TABS.filter((x) => x.kind);
-  return shown.length ? shown : [TABS[0]];
-}
-
-/** A kind tab's (movies, series) row specs. */
-function kindSpecs(B, kind, hidden) {
-  const tv = kind === "s";
-  const specs = [{ id: tv ? "recentTv" : "recent", title: tv ? T.es.recentTv : T.es.recent, titleEn: tv ? T.en.recentTv : T.en.recent, ref: tv ? "browse:recentTv" : "browse:recent", ids: rowIds(recentBucket(B, kind), hidden) }];
-  for (const code of genreNames(B, kind + "/", MIN_KIND_GENRE).slice(0, HOME_GENRES)) specs.push(genreSpec(code, `browse:g:${kind}:${code}`, rowIds(bucketOf(B, `${kind}/${code}`), hidden)));
-  return specs;
-}
-
-/** A category tab's row specs: its Películas and Series, Donghua inside Anime, then its genres. */
-function catSpecs(B, cat, hidden) {
-  const specs = [
-    { id: "cat:m", title: T.es.catMovies, titleEn: T.en.catMovies, ref: `browse:g:m:${cat}`, ids: rowIds(bucketOf(B, cat + ":m"), hidden) },
-    { id: "cat:s", title: T.es.catSeries, titleEn: T.en.catSeries, ref: `browse:g:s:${cat}`, ids: rowIds(bucketOf(B, cat + ":s"), hidden) },
-  ];
-  if (cat === 1) specs.push({ id: "donghua", title: nameOf(5, true), titleEn: nameOf(5, false), ref: "browse:g:a:5", ids: rowIds(merge(bucketOf(B, "5:m"), bucketOf(B, "5:s")), hidden) });
-  for (const code of genreNames(B, cat + "/").slice(0, HOME_GENRES)) specs.push(genreSpec(code, `browse:g:c${cat}:${code}`, rowIds(bucketOf(B, `${cat}/${code}`), hidden)));
-  return specs;
-}
-
-/** One tab from the local catalog: a hidden row that feeds std's slides, then the rows. Runs from screenEvent only. */
-async function loadTab(tab) {
-  const def = TABS.find((x) => x.id === tab) || TABS[0];
-  const B = stored("buckets", {});
-  const hidden = hiddenSet();
-  const specs = def.cat ? [seenSpec(hidden, "", def.cat === 1 ? [1, 5] : [def.cat]), ...catSpecs(B, def.cat, hidden)] : [seenSpec(hidden, def.kind, null), ...curatedSpecs(hidden, def.kind), ...kindSpecs(B, def.kind, hidden)];
-  const catMix = (c) => merge(bucketOf(B, c + ":m"), bucketOf(B, c + ":s"));
-  const mainBucket = def.cat === 1 ? merge(catMix(1), catMix(5)) : def.cat ? catMix(def.cat) : recentBucket(B, def.kind);
-  const { rows, slides } = await dress(specs, slideIds(mainBucket, hidden));
-  return { rows: slides.length ? [{ id: "slides", hidden: true, items: slides }, ...rows] : rows };
-}
-
 let std = null;
-let stdTabs = "";
-/** std's screen over the tabs there are now (it is made again when a category appears or goes). */
+/**
+ * std's screen: the Cine UI draws every catalog screen itself (src/ui), so std is only the resolver's install gate and the Settings
+ * page (and its events: openSettings, back). It has no tabs of its own to load.
+ */
 function standard() {
-  const tabs = visibleTabs();
-  const sig = tabs.map((x) => x.id).join();
-  if (std && sig === stdTabs) return std;
-  stdTabs = sig;
-  return (std = makeStandardScreen({
-    kino, name: "MegaVideo", logo: LOGO, logoAspect: LOGO_ASPECT, needsResolver: true, hasSettings: true,
-    tabs: tabs.map(({ id, label, labelEn }) => ({ id, label, labelEn })),
-    loadTab: async (tab) => loadTab(tab),
-    extras: { actions: () => [{ type: "IconButton", key: "exploreButton", icon: "filter_list", labelText: "Explorar", labelTextEn: "Explore", tooltip: "Explorar con filtros", tooltipEn: "Explore with filters", onPressed: "explore" }],
-      top: (ctx) => (ctx && ctx.state && ctx.state.importing
-      ? [{ type: "Text", key: "importing", color: "muted", text: T.es.importing(int(ctx.state.importPct)), textEn: T.en.importing(int(ctx.state.importPct)) }] : []) },
-  }));
+  if (std) return std;
+  return (std = makeStandardScreen({ kino, name: "MegaVideo", logo: LOGO, logoAspect: LOGO_ASPECT, needsResolver: true, hasSettings: true }));
 }
 
 /** The catalog gate's bar, merged into Kino's own (one bar: Close + "MegaVideo"). */
@@ -555,13 +498,11 @@ function gateView(state, device, phase) {
  */
 async function catalogView(c, settings) {
   if (settings || !(c.installed && c.installed[RESOLVER_REPO])) return standard().screen(c);
-  const section = typeof (c.state || {}).section === "string" ? c.state.section : "home";
+  // a section name that is none (a stale state) is the first section, never a loading screen with no end
+  const section = isSection((c.state || {}).section) ? c.state.section : "home";
   if (section === "menu") return menuView(c);
   return sectionTree(c, readHome(), section);
 }
-
-/** std's tab body for a screen context: the catalog's row loading (loadTab) is checked through it; the Cine sections do not draw it. */
-export const stdTabScreen = (c) => standard().screen(c);
 
 /**
  * A "nav.<section>" event: Explorar is its own route, the others pick a section (the data of every section is the home's, read
@@ -571,7 +512,9 @@ async function navigate(ev, section) {
   const state = (ev && ev.state) || {};
   const route = ev && ev.route && (ev.route.name === "explore" || ev.route.name === "settings") ? ev.route.name : null;
   if (section === "explore") return route === "explore" ? { state: {} } : { route: { push: "explore" }, state: { ex: exState(state) } };
-  const out = { state: { section, homeLoad: homeStale(), homeFailed: false, ...(section === "menu" ? { from: fromOf(state.section === "menu" ? state : { from: state.section }) } : {}) } };
+  // the menu remembers where it was opened (Back returns there): Explorar is a route, not a section
+  const from = route === "explore" ? "explore" : fromOf(state.section === "menu" ? state : { from: state.section });
+  const out = { state: { section, homeLoad: homeStale(), homeFailed: false, ...(section === "menu" ? { from } : {}) } };
   return route ? { ...out, route: { pop: true } } : out;
 }
 
@@ -673,10 +616,9 @@ const EX_EVENTS = {
 
 const progressNow = () => { const s = status(); return s.total ? Math.min(1, s.cursor / s.total) : 0; };
 
-/** The catalog is ready: std's own `open` (the tab to load) merged with this plugin's flags. */
-async function ready(ev, extra = {}) {
-  const o = await standard().screenEvent({ ...ev, name: "open" });
-  return { state: { ...extra, ready: true, ...((o && o.state) || {}), ...(homeStale() ? { homeLoad: true } : {}) } };
+/** The catalog is ready: the flags of the step, and the home data to be read when it is not in (or is stale). */
+function ready(ev, extra = {}) {
+  return { state: { ...extra, ready: true, ...(homeStale() ? { homeLoad: true } : {}) } };
 }
 
 export async function screenEvent(ev) {
@@ -711,8 +653,7 @@ export async function screenEvent(ev) {
           if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...flags() } };
           if (kino.storage.get("seq") === seq) return { state: { catchUp: false, retry: 0, wait: 0, ...flags() } };
           // changes were applied: the loaded rows are read again, so the new titles show without reopening
-          const o = await standard().screenEvent({ ...ev, name: "retry" });
-          return { state: { catchUp: false, retry: 0, wait: 0, ...flags(), ...((o && o.state) || {}), homeLoad: true } };
+          return { state: { catchUp: false, retry: 0, wait: 0, ...flags(), homeLoad: true } };
         } catch (e) {
           try { kino.log("catchUp failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
           if (status().importing) {
@@ -767,11 +708,8 @@ export async function screenEvent(ev) {
     }
   } catch (e) {
     try { kino.log("screenEvent " + name + " failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
-    // A failed `open` shows the tab as failed, so its Retry banner is there (no timer would ever load it otherwise).
-    if (name === "open" || name === "syncTick") {
-      const tab = ev && ev.state && tabIds.has(ev.state.tab) ? ev.state.tab : visibleTabs()[0].id;
-      return { state: { ready: true, syncing: false, tab, pending: [], failed: { [tab]: true } } };
-    }
+    // A failed `open` shows the home's Retry banner (no timer would ever load it otherwise).
+    if (name === "open" || name === "syncTick") return { state: { ready: true, syncing: false, homeLoad: false, homeFailed: true } };
     return { state: { ready: true, syncing: false } };
   }
 }

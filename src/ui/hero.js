@@ -53,9 +53,8 @@ export function heroSlides(data, kind) {
   let curated = list.length > 0;
   if (!curated) list = withPic((data && Array.isArray(data.fresh) ? data.fresh : []).filter((c) => !want || c.kind === want));
   return list.slice(0, MAX_HERO).map((c, i) => {
-    const resume = data && data.resume && data.resume[c.id] ? data.resume[c.id] : null;
     return {
-      id: c.id, ref: c.ref, kind: c.kind, title: c.title, backdrop: c.backdrop, resume, ...lineOf(data, c),
+      id: c.id, ref: c.ref, kind: c.kind, title: c.title, backdrop: c.backdrop, ...lineOf(data, c),
       tag: curated ? `TENDENCIA #${i + 1}` : "NUEVO", tagEn: curated ? `TRENDING #${i + 1}` : "NEW",
     };
   });
@@ -65,11 +64,12 @@ const twin = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
 const titleGo = (s) => ({ ref: s.ref, kind: s.kind, id: s.id, title: s.title });
 
 /**
- * What "Ver ahora" does: a movie plays; a series opens its title page (its own `s:<id>` ref), where Kino offers to go on from the
- * episode in the history. A screen's go cannot start one of the plugin's own episodes (`e:` refs), so none is named here.
+ * What "Ver ahora" does: `go.play` of the title's own ref, a movie's or a series' `s:<id>` (the same verb as Kino's play slot on
+ * the TV). Kino opens a series' page, where it offers to go on from the episode in the history: a screen's go cannot start one of
+ * the plugin's own episodes (`e:` refs), so none is named here.
  */
 export function watchAction(s) {
-  return s.kind !== "series" ? { go: { play: titleGo(s) } } : { go: { title: titleGo(s) } };
+  return { go: { play: titleGo(s) } };
 }
 const FILL = { top: 0, left: 0, right: 0, bottom: 0 };
 

@@ -10,7 +10,7 @@ const twin = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
 /** The section the menu was opened from (`state.from`), else the first. */
 export const fromOf = (state) => (state && typeof state.from === "string" && SECTIONS.some((s) => s.id === state.from && s.id !== "menu") ? state.from : "home");
 
-/** The menu screen for [ctx]: a list of the destinations, Back (and its own timer-free root) returns to where it was opened. */
+/** The menu screen for [ctx]: a list of the destinations; Back returns to where it was opened (a section, or Explorar). */
 export function menuView(ctx) {
   const c = caps(ctx);
   const from = fromOf(ctx && ctx.state);

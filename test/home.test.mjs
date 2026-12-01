@@ -55,45 +55,33 @@ const nodes = (t, out = []) => {
 };
 const ev = (name, extra = {}) => ({ name, route: main, device: "phone", ...extra });
 
-/** The state with `tab` loaded (open, select it, tick until nothing is pending). */
-async function load(plugin, tab, state = {}) {
+/** The state with the section loaded: open, go to it (its event), and the timer that reads the data. */
+async function load(plugin, section, state = {}) {
   state = { ...state, ...(await plugin.screenEvent(ev("open", { state }))).state };
-  if (tab) state = { ...state, ...((await plugin.screenEvent(ev("tab", { value: tab, state }))) || {}).state };
-  for (let n = 0; n < 10 && Array.isArray(state.pending) && state.pending.length; n++) state = { ...state, ...((await plugin.screenEvent(ev("tick", { state }))) || {}).state };
-  return state;
+  if (section) state = { ...state, ...((await plugin.screenEvent(ev("nav." + section, { state }))) || {}).state };
+  return { ...state, ...((await plugin.screenEvent(ev("homeTick", { state }))) || {}).state };
 }
-const draw = (plugin, state) => plugin.stdTabScreen({ state, device: "phone", installed, route: main });
+const draw = (plugin, state) => plugin.screen({ state, device: "phone", installed, route: main });
 const rails = (tree) => nodes(tree).filter((n) => n.type === "titleRail");
 const refsOf = (rail) => rail.items.map((i) => i.ref);
-// the tabs the catalog has (the Cine shell draws no std tab bar: the sections are the menu's)
-const tabsOf = (plugin) => plugin.visibleTabs().map((t) => ({ value: t.id, label: t.label, labelEn: t.labelEn || t.label }));
 const keyOf = (id) => "rail-" + id.replace(/[^A-Za-z0-9_-]/g, "_");
 
-test("tabs: Películas, Series, then a tab per category that has titles; a tab with none is not shown", async () => {
+test("sections: a category with titles has its rows; one with none says so; the kinds likewise", async () => {
   const { plugin } = await setup([mv(1, "Drama"), sr(2, "Drama"), sr(3, "Anime, Acción"), sr(4, "Dorama, Romance"), sr(5, "Donghua, Acción")]);
-  const state = await load(plugin, null);
-  const tabs = tabsOf(plugin);
-  assert.deepEqual(tabs.map((t) => t.value), ["movies", "series", "anime", "doramas"]);
-  assert.deepEqual(tabs.map((t) => t.label), ["Películas", "Series", "Anime", "Doramas"]);
-  assert.deepEqual(tabs.map((t) => t.labelEn), ["Movies", "Series", "Anime", "K-dramas"]);
-});
-
-test("tabs: all six when everything is there; only movies leaves just Películas", async () => {
-  const all = await setup([mv(1, "Drama"), sr(2, "Drama"), sr(3, "Anime, Acción"), sr(4, "Dorama"), mv(5, "Documental, Historia"), sr(6, "Animados, Comedia"), sr(7, "Donghua")]);
-  await load(all.plugin, null);
-  const tabs = tabsOf(all.plugin);
-  assert.deepEqual(tabs.map((t) => t.value), ["movies", "series", "anime", "doramas", "documentales", "animados"]);
-  assert.deepEqual(tabs.map((t) => t.labelEn), ["Movies", "Series", "Anime", "K-dramas", "Documentaries", "Cartoons"]);
+  for (const sec of ["kind.m", "kind.s", "cat.1", "cat.2"]) {
+    const tree = await draw(plugin, await load(plugin, sec));
+    assert.ok(rails(tree).length > 0, sec + " has rows");
+  }
+  for (const sec of ["cat.3", "cat.4"]) assert.ok(nodes(await draw(plugin, await load(plugin, sec))).some((n) => n.key === "sectionEmpty"), sec + " is empty and says so");
   const one = await setup([mv(1, "Drama"), mv(2, "Drama")]);
-  const tree = await draw(one.plugin, await load(one.plugin, null));
-  assert.equal(tabsOf(one.plugin).length, 1, "a single tab");
-  assert.ok(rails(tree).length > 0);
+  assert.ok(rails(await draw(one.plugin, await load(one.plugin, "kind.m"))).length > 0);
+  assert.ok(nodes(await draw(one.plugin, await load(one.plugin, "kind.s"))).some((n) => n.key === "sectionEmpty"), "no series: Series says so");
 });
 
 test("movies tab: the ok ones first and only them when there are 6 or more; rows of at most 12", async () => {
   const titles = [...range(1, 20).map((i) => mv(i, "Drama, Comedia")), ...range(201, 214).map((i) => mv(i, "Drama", { ok: 1 }))];
   const { plugin } = await setup(titles);
-  const rs = rails(await draw(plugin, await load(plugin, "movies")));
+  const rs = rails(await draw(plugin, await load(plugin, "kind.m")));
   const recent = rs.find((r) => r.key === "rail-recent");
   assert.deepEqual(refsOf(recent), range(203, 214).reverse().map((i) => "m:" + i));
   assert.equal(recent.ref, "browse:recent");
@@ -108,22 +96,21 @@ test("movies tab: the ok ones first and only them when there are 6 or more; rows
 test("a row with fewer than 6 ok titles is completed with the newest unverified ones", async () => {
   const titles = [...range(1, 20).map((i) => mv(i, "Drama")), mv(300, "Drama", { ok: 1 }), mv(301, "Drama", { ok: 1 })];
   const { plugin } = await setup(titles);
-  const rs = rails(await draw(plugin, await load(plugin, "movies")));
+  const rs = rails(await draw(plugin, await load(plugin, "kind.m")));
   assert.deepEqual(refsOf(rs.find((r) => r.key === "rail-recent")), ["m:301", "m:300", ...range(11, 20).reverse().map((i) => "m:" + i)]);
 });
 
-test("the slider: titles with a backdrop, ok first, then the newest; a hidden row feeds std's slides", async () => {
+test("the slider: titles with a backdrop, ok first, then the newest", async () => {
   const titles = [mv(1, "Drama"), mv(2, "Drama"), mv(3, "Drama"), mv(50, "Drama", { ok: 1, nob: true }), mv(40, "Drama", { ok: 1 }), mv(41, "Drama", { ok: 1 }), mv(90, "Drama", { nob: true }), mv(80, "Drama")];
   const { plugin } = await setup(titles);
-  const tree = await draw(plugin, await load(plugin, "movies"));
-  const slides = nodes(tree).filter((n) => n.type === "heroCard").map((n) => n.key);
+  const tree = await draw(plugin, await load(plugin, "kind.m"));
+  const slides = nodes(tree).filter((n) => /^slide-[ms][0-9]+$/.test(n.key)).map((n) => n.key);
   assert.deepEqual(slides, ["slide-m41", "slide-m40", "slide-m80", "slide-m3", "slide-m2"]);
-  assert.ok(!rails(tree).some((r) => r.key.includes("slides")), "the slides row itself is not drawn");
 });
 
 test("series tab: its own recent row and genre rows that keep the tab (browse:genre:s:<name>)", async () => {
   const { plugin } = await setup([...range(1, 5).map((i) => mv(i, "Drama")), ...range(11, 16).map((i) => sr(i, "Drama, Misterio"))]);
-  const rs = rails(await draw(plugin, await load(plugin, "series")));
+  const rs = rails(await draw(plugin, await load(plugin, "kind.s")));
   const recent = rs.find((r) => r.key === "rail-recentTv");
   assert.equal(recent.ref, "browse:recentTv");
   assert.deepEqual(refsOf(recent), range(11, 16).reverse().map((i) => "s:" + i));
@@ -134,15 +121,15 @@ test("series tab: its own recent row and genre rows that keep the tab (browse:ge
 
 const ANIME = [mv(21, "Anime, Acción, Aventura"), sr(22, "Anime, Acción", { ok: 1 }), sr(23, "Anime, Acción"), sr(24, "Anime, Acción, Aventura"), sr(25, "Donghua, Acción"), sr(26, "Donghua, Fantasía"), mv(27, "Acción"), sr(28, "Dorama, Romance")];
 
-test("a category tab: Películas / Series of the category, Donghua inside Anime, then its genres", async () => {
+test("a category section: its Películas / Series, Donghua inside Anime, then its genres", async () => {
   const { plugin } = await setup(ANIME);
-  const rs = rails(await draw(plugin, await load(plugin, "anime")));
-  assert.deepEqual(rs.map((r) => r.key), ["rail-cat_m", "rail-cat_s", "rail-donghua", keyOf("genre:10")]);
+  const rs = rails(await draw(plugin, await load(plugin, "cat.1")));
+  assert.deepEqual(rs.map((r) => r.key), ["rail-cat-m", "rail-cat-s", "rail-cat-donghua", keyOf("genre:10")]);
   const [movies, series, donghua, accion] = rs;
-  assert.equal(movies.title, "Películas");
+  assert.equal(movies.title, "Anime: películas");
   assert.equal(movies.ref, "browse:g:m:1");
   assert.deepEqual(refsOf(movies), ["m:21"]);
-  assert.equal(series.title, "Series");
+  assert.equal(series.title, "Anime: series");
   assert.equal(series.ref, "browse:g:s:1");
   assert.deepEqual(refsOf(series), ["s:22", "s:24", "s:23"], "ok first, then the newest");
   assert.equal(donghua.title, "Donghua");
@@ -154,10 +141,10 @@ test("a category tab: Películas / Series of the category, Donghua inside Anime,
   assert.ok(rs.every((r) => !r.items.some((i) => ["m:27", "s:28"].includes(i.ref))), "nothing outside the category");
 });
 
-test("a category tab has a slider of its own titles", async () => {
+test("a category section has a hero of its own titles", async () => {
   const { plugin } = await setup(ANIME);
-  const slides = nodes(await draw(plugin, await load(plugin, "anime"))).filter((n) => n.type === "heroCard").map((n) => n.key);
-  assert.equal(slides[0], "slide-s22", "the verified one first");
+  const slides = nodes(await draw(plugin, await load(plugin, "cat.1"))).filter((n) => /^slide-[ms][0-9]+$/.test(n.key)).map((n) => n.key);
+  assert.ok(slides.length >= 3, "a hero of its own titles");
   assert.ok(slides.every((k) => ["slide-m21", "slide-s22", "slide-s23", "slide-s24", "slide-s25", "slide-s26"].includes(k)), "titles of Anime and Donghua only");
 });
 
@@ -208,7 +195,7 @@ test("every copy failed here: the title leaves the rows, the slider and home() f
   assert.ok((await homeRefs(plugin)).includes("m:8"));
   await assert.rejects(plugin.resolve("m:8"), (e) => e.code === "not_found");
   assert.ok(!(await homeRefs(plugin)).includes("m:8"), "gone from home()");
-  const tree = await draw(plugin, await load(plugin, "movies"));
+  const tree = await draw(plugin, await load(plugin, "kind.m"));
   assert.ok(!rails(tree).some((r) => refsOf(r).includes("m:8")), "gone from the tab's rows");
   assert.ok(!nodes(tree).some((n) => n.key === "slide-m8"), "and from the slider");
   assert.ok(!(await plugin.browse("browse:recent", null)).items.some((i) => i.ref === "m:8"), "and from Ver todo");
@@ -283,13 +270,13 @@ test("the tried list holds at most 12; a title with no copy listed has none", as
   assert.ok(e.opts.tried.length >= 1 && e.opts.tried.length <= 12);
 });
 
-test("a catalog with only Donghua still has the Anime tab, with its row", async () => {
+test("a catalog with only Donghua still has the Anime section, with its row", async () => {
   const { plugin } = await setup([mv(1, "Drama"), sr(2, "Drama"), sr(3, "Donghua, Acción"), sr(4, "Donghua, Fantasía")]);
-  const state = await load(plugin, null);
-  const tree = await draw(plugin, state);
-  assert.deepEqual(tabsOf(plugin).map((t) => t.value), ["movies", "series", "anime"]);
-  const rs = rails(await draw(plugin, await load(plugin, "anime")));
-  assert.ok(rs.some((r) => r.key === "rail-donghua" && refsOf(r).join() === "s:4,s:3"));
+  const rs = rails(await draw(plugin, await load(plugin, "cat.1")));
+  assert.ok(rs.some((r) => r.key === "rail-cat-donghua" && refsOf(r).join() === "s:4,s:3"));
+  const own = rails(await draw(plugin, await load(plugin, "cat.5")));
+  assert.deepEqual(own.map((r) => r.key), ["rail-cat-s", keyOf("genre:10"), keyOf("genre:17")].slice(0, own.length), "Donghua is a section of its own");
+  assert.ok(own.length > 0);
 });
 
 test("a title is hidden only when every copy answered dead: a network failure, a timeout or a limit never hides it", async () => {

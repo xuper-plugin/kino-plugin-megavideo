@@ -30,9 +30,12 @@ export const SECTIONS = [
   { id: "explore", label: "Explorar", labelEn: "Explore" },
   { id: "seen", label: "Seguir viendo", labelEn: "Continue watching" },
 ];
-const NAV_RE = /^nav\.(home|explore|menu|seen|cat\.\d+|kind\.[ms])$/;
+const NAV_RE = /^nav\.(home|explore|menu|seen|cat\.[1-5]|kind\.[ms])$/;
 /** The section a "nav.<section>" event names, or null for any other event. */
 export const navSection = (name) => { const m = typeof name === "string" ? NAV_RE.exec(name) : null; return m ? m[1] : null; };
+
+/** Whether [id] is a section a screen can be on: the menu's destinations and the menu (Explorar is a route of its own). */
+export const isSection = (id) => id === "menu" || (id !== "explore" && SECTIONS.some((s) => s.id === id));
 
 const SEARCH = { go: { searchScreen: true } }; // Kino's own search screen, as the person's "send me to search"
 const twin = (es, en, k = "labelText") => ({ [k]: es, [k + "En"]: en });
@@ -72,7 +75,8 @@ function tvNav(section) {
  * of the frame's Stack (one level less, and the caller positions them: `positioned`); the default pads the top so the first row
  * clears the pill, Search and the status bar. `back`: nodes drawn behind the body (the TV's backdrop and scrims, which need the
  * Stack): a TV with `inset: false` draws the Stack frame even without immersive (Kino's own bar stays above it).
- * `leading`: what the degraded phone bar's arrow does (default: leaves the screen; a pushed page passes its own "back").
+ * `leading`: what the degraded phone bar's arrow does: a pushed page passes its own ("back"), else it is what the system Back does
+ * (the root's `onBack`), else it leaves the screen.
  */
 export function shell(ctx, { section = "home", body, root = {}, inset = true, back = [], leading } = {}) {
   const c = caps(ctx);
@@ -97,7 +101,7 @@ export function shell(ctx, { section = "home", body, root = {}, inset = true, ba
     return { type: "Scaffold", ...root, body: { type: "Column", key: "cine", children: [tvNav(section), { type: "Column", key: "cineContent", flex: 1, children: nodes }] } };
   }
   const appBar = { type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false,
-    leading: { type: "IconButton", key: "close", icon: "arrow_back", ...twin("Atrás", "Back"), onPressed: leading || { go: { close: true } } },
+    leading: { type: "IconButton", key: "close", icon: "arrow_back", ...twin("Atrás", "Back"), onPressed: leading || root.onBack || { go: { close: true } } },
     title: mark(24),
     actions: [iconButton("menuButton", "list", "Menú", "Menu", "nav.menu"), iconButton("searchButton", "search", "Buscar", "Search", SEARCH),
       iconButton("settingsButton", "settings", "Ajustes", "Settings", "openSettings")] };

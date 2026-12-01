@@ -37,11 +37,12 @@ async function setup({ lang, titles = TITLES, answers = {} } = {}) {
 }
 const nodes = (t, out = []) => { if (Array.isArray(t)) { for (const x of t) nodes(x, out); return out; } if (!t || typeof t !== "object") return out; if (typeof t.type === "string") out.push(t); for (const v of Object.values(t)) if (v && typeof v === "object") nodes(v, out); return out; };
 const ev = (name, state) => ({ name, state, route: main, device: "phone" });
-async function tab(plugin, id) {
+/** The rails of a section (open, its nav event, the timer that reads the data, the screen). */
+async function tab(plugin, section) {
   let state = (await plugin.screenEvent(ev("open", {}))).state;
-  state = { ...state, ...((await plugin.screenEvent({ ...ev("tab", state), value: id })) || {}).state };
-  for (let n = 0; n < 10 && state.pending && state.pending.length; n++) state = { ...state, ...((await plugin.screenEvent(ev("tick", state))) || {}).state };
-  return nodes(await plugin.stdTabScreen({ state, device: "phone", installed, route: main })).filter((n) => n.type === "titleRail");
+  state = { ...state, ...((await plugin.screenEvent(ev("nav." + section, state))) || {}).state };
+  state = { ...state, ...((await plugin.screenEvent(ev("homeTick", state))) || {}).state };
+  return nodes(await plugin.screen({ state, device: "phone", installed, route: main })).filter((n) => n.type === "titleRail");
 }
 const refs = (r) => r.items.map((i) => i.ref);
 const seen = (kino) => JSON.parse(kino.storage.get("seen1") || "[]");
@@ -90,19 +91,25 @@ test("home(): Seguir viendo is the first row; a series card says T<season> · E<
   assert.deepEqual(row.items[0].badges, ["S2 · E5"]);
 });
 
-test("the tabs: movies shows the movies watched, series the series, a category tab its own titles", async () => {
+test("the sections: movies shows the movies watched, series the series, a category its own titles; Seguir viendo has all of them", async () => {
   const { plugin } = await setup();
   for (const r of ["m:1", "e:21:1:1", "m:4", "e:23:1:1", "e:24:1:2"]) await plugin.resolve(r);
   const first = async (id) => (await tab(plugin, id))[0];
-  const movies = await first("movies");
+  const movies = await first("kind.m");
   assert.equal(movies.key, "rail-seen");
   assert.deepEqual(refs(movies), ["m:4", "m:1"]);
-  const series = await first("series");
+  const series = await first("kind.s");
   assert.deepEqual(refs(series), ["s:24", "s:23", "s:21"]);
   assert.deepEqual(series.items.map((i) => i.badges[0]), ["T1 · E2", "T1 · E1", "T1 · E1"]);
-  const anime = await first("anime");
+  const anime = await first("cat.1");
   assert.equal(anime.key, "rail-seen");
   assert.deepEqual(refs(anime), ["s:24", "s:23", "m:4"], "Anime and Donghua titles only");
+  // Seguir viendo: the grid of the whole history
+  let state = (await plugin.screenEvent(ev("open", {}))).state;
+  state = { ...state, ...(await plugin.screenEvent(ev("nav.seen", state))).state };
+  state = { ...state, ...(await plugin.screenEvent(ev("homeTick", state))).state };
+  const grid = nodes(await plugin.screen({ state, device: "phone", installed, route: main })).find((n) => n.type === "titleGrid");
+  assert.deepEqual(refs(grid), ["s:24", "s:23", "m:4", "s:21", "m:1"]);
 });
 
 test("a title that is no longer in the catalog leaves the row and the history; a hidden one only the row", async () => {

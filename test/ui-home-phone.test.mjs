@@ -241,7 +241,7 @@ test("phone home: a failing load shows the retry; retry asks again; without caps
   assert.deepEqual(check(off).dropped, []);
 });
 
-test("home data: the languages of a title, its first genre and the episode of a series in the history reach the hero", async () => {
+test("home data: the languages of a title, its first genre and its languages reach the hero", async () => {
   const titles = [{ ...mv(1), l: "SL" }, { ...mv(2), l: "E" }, mv(3), { ...sr(4), l: "LES" }, mv(5), mv(6)];
   const { plugin } = await setup(titles, [{ r: 1, ids: ["4", "1", "2", "3", "5", "6"] }]);
   globalThis.kino.storage.set("seen1", JSON.stringify([{ id: "4", kind: "s", s: 1, e: 1, at: Date.now() }]));
@@ -253,7 +253,7 @@ test("home data: the languages of a title, its first genre and the episode of a 
   assert.equal(all.find((n) => n.key === "slideLangs-m1").text, "Latino · Subtitulado", "in the fixed order, whatever the order of the record");
   assert.ok(!all.some((n) => n.key === "slideLangs-m3"), "no languages known, no line");
   assert.equal(all.find((n) => n.key === "slideSub-s4").text, "Serie · 2010 · Drama");
-  assert.deepEqual(all.find((n) => n.key === "watch-s4").onPressed.go.title.ref, "s:4", "a series with history opens its own page (Kino offers the resume)");
+  assert.deepEqual(all.find((n) => n.key === "watch-s4").onPressed.go.play.ref, "s:4", "a series: its own ref (Kino opens its page and offers the resume)");
 });
 
 // ---- review follow-ups: depth, the timer, the data's freshness, the mosaic, the insets ----
