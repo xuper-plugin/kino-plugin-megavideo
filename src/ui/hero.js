@@ -77,8 +77,8 @@ const FILL = { top: 0, left: 0, right: 0, bottom: 0 };
 function slide(s, c) {
   const pad = (side) => 20 + c.insets[side];
   return { type: "Stack", key: "slide-" + s.id, h: HERO_H, onTap: { go: { title: titleGo(s) } }, children: [
-    { type: "Image", key: "slideImage-" + s.id, url: s.backdrop, fit: "cover", alt: s.title, altEn: s.title, positioned: FILL },
-    { type: "Image", key: "scrim-" + s.id, url: scrimDown(), fit: "cover", alt: "", altEn: "", positioned: { left: 0, right: 0, bottom: 0, height: 240 } },
+    { type: "Image", key: "slideImage-" + s.id, url: s.backdrop, fit: "cover", h: HERO_H, alt: s.title, altEn: s.title, positioned: FILL },
+    { type: "Image", key: "scrim-" + s.id, url: scrimDown(), fit: "cover", h: 240, alt: "", altEn: "", positioned: { left: 0, right: 0, bottom: 0, height: 240 } },
     { type: "Column", key: "slideText-" + s.id, gap: 12, positioned: { left: pad("left"), right: pad("right"), bottom: 16 }, children: [
       { type: "Row", key: "slideTagBox-" + s.id, alignSelf: "start", padding: { x: 8, y: 4 }, radius: "small", background: "primary", children: [
         { type: "Text", key: "slideTag-" + s.id, style: "label", bold: true, ...twin(s.tag, s.tagEn) }] },

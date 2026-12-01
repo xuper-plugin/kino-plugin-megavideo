@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { step, ensureFresh } from "../src/catalog/sync.js";
 import { cleanHome, cleanLogos } from "../src/catalog/lists.js";
-import { resetHome, loadHome } from "../src/data/home.js";
+import { resetHome, loadHome, homeStale } from "../src/data/home.js";
 import { sectionData } from "../src/ui/section.js";
 import { key, release } from "./helpers.mjs";
 
@@ -273,4 +273,26 @@ test("the curated file's logos ({ title id: TMDB file_path }) are checked, kept 
   await ensureFresh({ force: true, key });
   assert.deepEqual(stored(kino).logos, {}, "a new file that has none says none");
   void rel;
+});
+
+test("a home file stored by an older plugin (same sha, no logos kept) is read again once, and the home data is rebuilt with the logos", async () => {
+  const logos = { 1: "/l1.png" };
+  const { kino, rel, publish } = await setup(null);
+  publish({ v: 1, at: 1, rows: [{ r: 1, ids: ["1", "2", "3", "4"] }], logos });
+  await ensureFresh({ force: true, key });
+  const mine = stored(kino);
+  // what 0.4.1 kept: the same sha and rows, no `logos`
+  const old = { sha: mine.sha, at: mine.at, rows: mine.rows };
+  kino.storage.set("home", JSON.stringify(old));
+  kino.storage.remove("homeTry");
+  const before = await homeData();
+  assert.deepEqual(before.logo, {}, "no logo yet");
+  const was = rel.fetches["home.json.gz.enc"] || 0;
+  await ensureFresh({ force: false, key });
+  assert.equal(rel.fetches["home.json.gz.enc"], was + 1, "read again though the sha matches");
+  assert.deepEqual(stored(kino).logos, logos);
+  assert.equal(homeStale(), true, "the data was built without them: stale");
+  assert.equal((await loadHome()).logo.m1, "https://image.tmdb.org/t/p/w500/l1.png");
+  await ensureFresh({ force: false, key });
+  assert.equal(rel.fetches["home.json.gz.enc"], was + 1, "and only once");
 });

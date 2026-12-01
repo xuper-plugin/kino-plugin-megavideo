@@ -103,7 +103,8 @@ async function readHome(ix, key, deadline = 0) {
   if (!h || typeof h !== "object" || typeof h.url !== "string" || typeof h.sha256 !== "string") return;
   try {
     const have = parse(sGet(K.home), null);
-    if (have && have.sha === h.sha256) return;
+    // (a copy kept by a plugin that did not keep the logos has the sha but no `logos`: read once more)
+    if (have && have.sha === h.sha256 && have.logos && typeof have.logos === "object") return;
     // a failed try waits a minute before the next; the event's deadline (when given) bounds the download
     if (Date.now() - int(sGet(K.homeTry)) < HOME_RETRY_MS) return;
     const room = deadline ? deadline - SAFETY_MS - Date.now() : HOME_TIMEOUT_MS;

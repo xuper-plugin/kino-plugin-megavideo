@@ -564,7 +564,7 @@ async function readHome(ix, key, deadline = 0) {
   if (!h || typeof h !== "object" || typeof h.url !== "string" || typeof h.sha256 !== "string") return;
   try {
     const have = parse(sGet(K.home), null);
-    if (have && have.sha === h.sha256) return;
+    if (have && have.sha === h.sha256 && have.logos && typeof have.logos === "object") return;
     if (Date.now() - int(sGet(K.homeTry)) < HOME_RETRY_MS) return;
     const room = deadline ? deadline - SAFETY_MS - Date.now() : HOME_TIMEOUT_MS;
     if (room < 1500) return;
@@ -1303,8 +1303,8 @@ var FILL = { top: 0, left: 0, right: 0, bottom: 0 };
 function slide(s, c) {
   const pad = (side) => 20 + c.insets[side];
   return { type: "Stack", key: "slide-" + s.id, h: HERO_H, onTap: { go: { title: titleGo(s) } }, children: [
-    { type: "Image", key: "slideImage-" + s.id, url: s.backdrop, fit: "cover", alt: s.title, altEn: s.title, positioned: FILL },
-    { type: "Image", key: "scrim-" + s.id, url: scrimDown(), fit: "cover", alt: "", altEn: "", positioned: { left: 0, right: 0, bottom: 0, height: 240 } },
+    { type: "Image", key: "slideImage-" + s.id, url: s.backdrop, fit: "cover", h: HERO_H, alt: s.title, altEn: s.title, positioned: FILL },
+    { type: "Image", key: "scrim-" + s.id, url: scrimDown(), fit: "cover", h: 240, alt: "", altEn: "", positioned: { left: 0, right: 0, bottom: 0, height: 240 } },
     { type: "Column", key: "slideText-" + s.id, gap: 12, positioned: { left: pad("left"), right: pad("right"), bottom: 16 }, children: [
       { type: "Row", key: "slideTagBox-" + s.id, alignSelf: "start", padding: { x: 8, y: 4 }, radius: "small", background: "primary", children: [
         { type: "Text", key: "slideTag-" + s.id, style: "label", bold: true, ...twin2(s.tag, s.tagEn) }
@@ -2436,7 +2436,7 @@ function tvHomeView(ctx, data, { section: section2 = "home", kind } = {}) {
   const back = [
     ...lead && backdrop ? [{ type: "Image", key: "tvBackdrop", url: backdrop, fit: "cover", alt: lead.title, altEn: lead.title, positioned: FILL2, ...slot("backdrop") }] : [],
     { type: "Image", key: "tvScrimRight", url: scrimRight(), fit: "cover", alt: "", altEn: "", positioned: FILL2 },
-    { type: "Image", key: "tvScrimDown", url: scrimDown(), fit: "cover", alt: "", altEn: "", positioned: { left: 0, right: 0, bottom: 0, height: 320 } }
+    { type: "Image", key: "tvScrimDown", url: scrimDown(), fit: "cover", h: 320, alt: "", altEn: "", positioned: { left: 0, right: 0, bottom: 0, height: 320 } }
   ];
   const buttons = !lead ? [] : fd ? [{ type: "ElevatedButton", key: "tvPlay", icon: "play", ...twin5("Ver ahora", "Watch now", "labelText"), onPressed: watchAction(lead.slide), ...slot("play") }] : [
     { type: "ElevatedButton", key: "tvPlay", icon: "play", ...twin5("Ver ahora", "Watch now", "labelText"), onPressed: watchAction(lead.slide) },
@@ -2773,7 +2773,7 @@ var memo = (
 var catKey = () => JSON.stringify([kino.storage.get("seq"), kino.storage.get("titles")]);
 var curKey = () => {
   const h = stored("home", null);
-  return h && typeof h === "object" ? String(h.sha || h.at || (Array.isArray(h.rows) ? h.rows.length : "")) : "";
+  return h && typeof h === "object" ? String(h.sha || h.at || (Array.isArray(h.rows) ? h.rows.length : "")) + ":" + (h.logos ? Object.keys(h.logos).length : "-") : "";
 };
 var lnKey = () => isEs() ? "es" : "en";
 var seenAt = () => {

@@ -365,3 +365,19 @@ test("hero: a title with a logo shows the logo picture (contain, left, 96 dp) in
   assert.ok(all.some((n) => /^slideTitle-/.test(n.key || "") && n.key !== "slideTitle-m1"), "a title with none keeps its text");
   assert.deepEqual(check(homeView(ctx(true), d)).dropped, []);
 });
+
+test("immersive phone hero: the scroll starts at the screen's top, the hero is its first child and its picture is a 480 dp box from top 0 (a picture with no height would be 16:9 and float in the middle)", () => {
+  const tree = homeView(ctx(true), full());
+  const all = nodes(tree);
+  const scroll = all.find((n) => n.key === "home-scroll");
+  assert.deepEqual(scroll.positioned, { top: 0, left: 0, right: 0, bottom: 0 });
+  assert.ok(!all.some((n) => n.key === "cineTop"), "no top spacer: the body is not pushed under the pill");
+  const hero = scroll.children[0];
+  assert.equal(hero.h, 480);
+  const first = nodes(hero).find((n) => n.key && n.key.startsWith("slideImage-"));
+  assert.equal(first.positioned.top, 0);
+  assert.equal(first.h, 480, "the picture's own height, not a 16:9 default");
+  const scrim = nodes(hero).find((n) => n.key && n.key.startsWith("scrim-"));
+  assert.equal(scrim.h, 240);
+  assert.equal(scrim.positioned.bottom, 0);
+});
