@@ -20,6 +20,7 @@ import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
 import { shell, menuBody, navSection } from "./ui/shell.js";
 import { homeView, HOME_TICK, HOME_RETRY } from "./ui/home.js";
+import { tvHomeView } from "./ui/tv.js";
 import { readHome, loadHome, homeStale } from "./data/home.js";
 import { isEs, MIN_GENRE, stored, hiddenSet, noteFailed, forgetFailed, bucketOf, recentBucket, unique, getAll, titles, yearOf, idsOf, genresOf, card, cards, HOME_ROW_NAMES, curatedRows, curatedSpecs, noteSeen, seenSpec, rowIds, genreNames, genreSpec, dress, slideIds } from "./data/rows.js";
 
@@ -557,8 +558,8 @@ async function catalogView(c, settings) {
   // Back from any section but the first goes to the first (Kino closes the screen by itself when this call fails)
   const root = section === "home" ? {} : { onBack: "nav.home" };
   if (section === "menu") return shell(c, { section, body: menuBody(), root });
-  // the phone's home is the Cine home (its data is loaded by the homeTick event); the TV and the other sections come later
-  if (section === "home" && (c.device || "phone") !== "tv") return homeView(c, readHome());
+  // the home is the Cine home, the phone's or the TV's (its data is loaded by the homeTick event); the other sections come later
+  if (section === "home") return (c.device || "phone") === "tv" ? tvHomeView(c, readHome()) : homeView(c, readHome());
   const t = await standard().screen(c);
   if (t && t.every) root.every = t.every;
   // std's phone tab bar has no place in the Cine shell: the sections are the menu's

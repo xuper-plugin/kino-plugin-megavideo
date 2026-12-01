@@ -1998,6 +1998,7 @@ function caps(ctx) {
 
 // src/ui/art.js
 var SCRIM_DOWN = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAABACAMAAACz1PXOAAAAilBMVEULChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChAHP+/HAAAALnRSTlMABgwRFx0jKC40OkBFS1FXXWJobnR5f4WLkZacoqits7m/xcrQ1tzi5+3z+f7/wVStEAAAAN5JREFUeNrt1As2QgEABcDbo4SE/EL+Esr+t9c2nHNnFjEJ0GsE1MoA1MoBUCuHQK2MgVqZALVyBNTKFKiVY6BWToBaOQVqZQbUyhlQK3OgVs6BWrkAauUSqJUFUCtXQK1cA7VyA9TKLVArd0CtLIFauQdq5QGolUegVlZArTwBtfIM1MoLUCuvQK28AbXyDtTKB1Arn0CtrIFa+QJqZQPUyjdQKz9ArfwCtbIFamUH1MofUGsIUEsAIABAAIAAAAEAAgAEAAgAEAAgAEAAgAAAAQACAAQACAAQAPCP7AGUwi0VwR7qHwAAAABJRU5ErkJggg==";
+var SCRIM_RIGHT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAEACAMAAAA0mIA0AAAAilBMVEULChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChAHP+/HAAAALnRSTlMAAQwXISw3QkxXYm13go2Yoq24w83Y2tzd3+Hi5OXn6ers7e/x8vT19/n6/P3/IHZCjAAAAIZJREFUeNrtzFkCgVAAAMCnSLZQ2Sn77v7XcwCfPps5wITP+/V83G/Xy/l0POzrarfdrFfLxXxWFvl0Ms5Gw0G/l3aTTjuOWuFXFP4kEAgEAoFAIBAIBAKBQCAQCAQCgUAgEAgEAoFAIBAIBAKBQCAQCAQCgUAgEAgEAoFAIBAIBAKBoOnBF57SBgp9IujEAAAAAElFTkSuQmCC";
 var NUMBERS = [
   ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAAEEBAMAAABdGyJSAAAAG1BMVEUAAABuZpBuZpBuZpBuZpBVT3A9OFAkITALChApzJBKAAAACXRSTlMAQIC///////8trPVxAAADE0lEQVR42u3ccW7aMBQGcCdwgLXlADTNAVDFAQYY2gOgbgegGgdgKwcoxMeecExJgkmenz/Uanvvr6pSf3LsLyFN8FMKXKn6vEpus+z+G4570LYeQWQ61q5mQ4inKzUEewhxXAdnsd5AN2oCPeD4g85L5OXNmLfX8udp/ADna2Nrv4weYrkizjNmHzuLvbp3FPmnnB3gwlRqdfjNKC4y2ypYxCxLYr0nU6tNxDHbyMy3dXDPX+cyMj9Now6z+D1igE3PvHMn8SwylWOesTO9MOd1OF0Yl+67CwMsJ3GIicxpEkeITB9rx1nmMjI/fJ5dlQkoMh9n3wST6RM4RUXGVjjYuxgZHpi0DzAcbIkMC2zJNA/0XgYjwNbIcMC2THPAjsiEgx2RCQbvugcYBHZGJhTsynQo2HYZZIHdkQkDuzMdCBIiEwQSMh0EJsQBkkFSZAJAUqZDwM7LYCBIjAwdpGWaDibEyJDBPjEyZHBMHyAJTKmRoYJ9YqbJYE6fQRoYMIMk0E6hAYK9kCOmgAPqWUcF85AppIDjkCmkgOTrAhFMgtaECD4hwfQa4DMAhD+D/frg9RYluQboD3aBPvU24ItDocGXr5XGXmD3WmM/AlZs0P8htdNs0P8xuowAfR/0v3UE6LkVsU9bNfBmaRMFnt/OlU+s+eDZDecqEixviRdNjw+61xIv7m9edTToXpzMf21N8Wep48Hjm5NGRf9rVq08DnT/3Z5qFAs2DnqqosGaOFUAUD18eI8KAqrb8iXU7F6BQKVusiy7Oc0A5qGuYoL/4d2XgAIKKKCAAgoooIACCiiggAIKKKCAAgoooIACCiiggAIKKKCAAgoooIACCiiggAIKKOC/B3ZV7t/DV7C/tjq4DE7Y4BrUIMJW37+FY8fuVNLzb596Z/ePSS/uCWE2Z0n8O3WYjUqU286whrVScUF8hjV7ccu8wLWjcZsP1rCGOW5jDbClj/saPq7pkNt7AGyLVB4zsHHTcW89rrUUvvkVvD0XvoEYvMUZvgkbvk0cvJEdvtUevhkgvl3hp93b/AWU/TkTDtqcTAAAAABJRU5ErkJggg==", "160:260"],
   ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAAEEBAMAAABdGyJSAAAAG1BMVEUAAABuZpBuZpBuZpBuZpBVT3A9OFAkITALChApzJBKAAAACXRSTlMAQIC///////8trPVxAAAFuklEQVR42u2cf1biMBDH2+oBYOUAFXsAXTkA0AIeoLgeoK4coAoHEJpj71voj7TNzCST+NZ9r/Ov+CWZz0wykzZ4nmMLvH9h/ng8nk7HI0dqd7OktHg6tlb7UauVmrdWel05S0n/LlHaz5G74ZXGGuRNgtiDYz2Goqy3fdvv90Lsf2/5ijeS2kE09pHxFGu91U507CNlKAbV/zwLhb1Wfw214w8c3sWKcpCxbjxGl8+vD0LgiksjB64FbEVm4MaAGp+sqOPGS8KtUD0hRKbrxhs9vcqPC80J7wRpp8snR1qEfwkNe9chHZCAe24M6QHSDpTduKQH+CI07UQOMTKYcD3pmBrgQV/wMsR7fIAbYWA56kXjAQpRoF6cGA+wDMYFtgwezARFCqfLlXaOyHaEsUQGMd3xYgwi2QhjyyEsE44Hq1hcAAvrWjDsnC4AkheOIIDljESwLFXOmYmkwhIrGe94goWK84Q/Y/Wc/zJ+4gp+9ufsM4NQCsWwFzTsGV/mPO8FzYYvmPeWWQvG9Zx7QSMsrOvEa24ey/k877jwxUbw2HHizCZoKifG7ShEg+Zju02f3ygnjlpRiLjwVJbUqzfcifetRH4iyrazvaHZt2gxAaPwQ27xfmFOXLbC+oAXqpXtsCVMh0mRtgXBfTaVQvsKSeS829diH7yX8uQJn3D8+Fj19wc4tOc0k0w6tyiPDNbwVy/IPDm1uht/hnApJMwwk7zdLV0UN2CuxI3gGk4oeVnCStK0Tj4f/NZjr2yJ4Poir78bFsx6xaQPY/ms4yaAoqZQ1FVwjdbEDSh4VFQEATjnJm5AwVzVMkTQnJu4AQVTVZkG7+B13AQAlEJZ38M1RloJQpSP6iYJ3NCyagHzAa/kvfqiXko2kOAIS71MXd0HEJW8FpypywagRfKhKuOzHoB6+TpBDQ20ODWpMlG6+Qh1hRNgCTvWguotAGByofJC5t4K3XV6of0E5N4crg5P6v6ISIQFXL/mYO/v04LX/XQqkE4dCERJUNHZviNnCUAiFJ19rzXEAjuQmdGCk+7KnmFHeRqCQae0ekdPTzQEO6d8xEEeICjk/6kOXvd/v+mVOF+NgNWhNYioKte2Vf229KwEg97ziNCzmXL/cceDZylYT5o+RKczRS7WNI75NQU9vxnjckQ8e9ASbPz4QJ4kb/D1UHouePf485Y469ZYYM0M2wLuOYL0JmVo9DZq+ICT3ugNH3FjpUjIZLLBaxszo8s5hgt3UMHLDJoV1UqZBs2GavYMGVNthTESqvExRkK1ZqZIgIaZF9czuLfOOHEdIKfnrDCEkZyjJnaIpHO0ZI/kDHnuEEnneM4eiXSG4QQJiwmGhMUEQ9I5kLRHwmGCIuEwichzUIdIzi5cOkTSO7q3RSIS48UQf+zHcCGKBOmFeUjUh1oWSIrEOApxJJ/GKwPxJDY1TmQcySkxdaGPP4nNjINGA8nSMRKzNNFAErtGMneNZDQgGZAMSP5jJPmAZEDyLbb3AcmAZEAyIPlCJEdjJMGAZEBi2hzj71EPSAYkA5IByTdEkgxIBiQcJOI/r7imSgNeVtFAAprqlrkGEsTikIMEtZCBxEhRAwlhsTskpS3cIVFMOrK547N/7b17FiR2t5rKCyyhJhLNGzmyFxPbS0iloiYSLcvk1SiyvXbV7dcskUixKjHe2QpKV+ys74V1HzFHNpcJVQ/BZy5mLL2y7ttdJuy/SBC4cWHz2v+VGxc2b0Fd26dJ+z2tiRsmzZtkE9vLf93XViOXgkvk3WVzOws6/42g7y/4BVCch43zwHaees4XB+fLl/MF1vkW4H6Tcr6NOt/onZciROPNKJau7OvDdjnnJdZebBecl5LY+qa/VBIH6A8/MYr26m7K895RW6G4kMOwsNfr2dmif3BoZbGqv3U2YQeKqvugFrOOlSdE0A/h0Qb+VJ7/Y8qw25H3lea8tvkD+RzGkSUZseoAAAAASUVORK5CYII=", "160:260"],
@@ -2016,6 +2017,7 @@ var WORDMARK = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAO8AAABACAYAAADyOi
 var WORDMARK_ASPECT = "239:64";
 var wordmark = () => WORDMARK;
 var scrimDown = () => SCRIM_DOWN;
+var scrimRight = () => SCRIM_RIGHT;
 var numberArt = (n) => {
   const a = NUMBERS[Math.trunc(Number(n)) - 1];
   return a ? { url: a[0], aspect: a[1] } : null;
@@ -2094,18 +2096,21 @@ function tvNav(section2) {
     item("menu", "M\xE1s", "More", "nav.menu")
   ] };
 }
-function shell(ctx, { section: section2 = "home", body, root = {}, inset = true } = {}) {
+function shell(ctx, { section: section2 = "home", body, root = {}, inset = true, back = [] } = {}) {
   const c = caps(ctx);
   const tv = ctx && ctx.device === "tv";
   const nodes = Array.isArray(body) ? body : [body];
   const { insets } = c;
   const top = insets.top + PILL_TOP;
   const fill2 = { top: 0, left: 0, right: 0, bottom: 0 };
-  if (c.immersive) {
+  if (c.immersive || tv && !inset) {
     const head = tv ? PILL_TOP + 56 : top + PILL_H + PILL_TOP;
-    const content = { type: "Column", key: "cineBody", positioned: fill2, children: inset ? [{ type: "Spacer", key: "cineTop", h: snap(head) }, { type: "Column", key: "cineContent", flex: 1, padding: { start: sp(insets.left), end: sp(insets.right), bottom: sp(insets.bottom) }, children: nodes }] : nodes };
+    const content = inset ? [{ type: "Column", key: "cineBody", positioned: fill2, children: [
+      { type: "Spacer", key: "cineTop", h: snap(head) },
+      { type: "Column", key: "cineContent", flex: 1, padding: { start: sp(insets.left), end: sp(insets.right), bottom: sp(insets.bottom) }, children: nodes }
+    ] }] : nodes;
     const floating = tv ? [{ ...tvNav(section2), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }] : [pill(top, insets.left + 12), searchHolder(top, insets.right + SEARCH_RIGHT)];
-    return { type: "Scaffold", immersive: true, ...root, body: { type: "Stack", key: "cine", children: [content, ...floating] } };
+    return { type: "Scaffold", ...c.immersive ? { immersive: true } : {}, ...root, body: { type: "Stack", key: "cine", children: [...back, ...content, ...floating] } };
   }
   if (tv) {
     return { type: "Scaffold", ...root, body: { type: "Column", key: "cine", children: [tvNav(section2), { type: "Column", key: "cineContent", flex: 1, children: nodes }] } };
@@ -2331,12 +2336,75 @@ function homeView(ctx, data, { section: section2 = "home", kind } = {}) {
     textEn: "We could not load the catalog.",
     action: { label: "Reintentar", labelEn: "Retry", onTap: HOME_RETRY }
   }] : [railSkeleton2(1), railSkeleton2(2)];
-  const body = { type: "SingleChildScrollView", key: "home-scroll", flex: 1, children: [
+  const body = { type: "SingleChildScrollView", key: "home-scroll", ...c.immersive || ctx && ctx.device === "tv" ? { positioned: { top: 0, left: 0, right: 0, bottom: 0 } } : { flex: 1 }, children: [
     head,
     { type: "Column", key: "homeRows", gap: 24, padding: side, crossAxisAlignment: "stretch", children: rows },
     { type: "Spacer", key: "homeEnd", h: snap(c.insets.bottom + 16) }
   ] };
   return shell(ctx, { section: section2, body, root: loadRoot(state), inset: false });
+}
+
+// src/ui/tv.js
+var INFO_H = 240;
+var NAV_CLEAR = 64;
+var POSTER_H = 160;
+var FILL2 = { top: 0, left: 0, right: 0, bottom: 0 };
+var twin5 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
+var titleGo3 = (s) => ({ ref: s.ref, kind: s.kind, id: s.id, title: s.title });
+function focusDataOf(data, card2) {
+  const l = lineOf(data, card2);
+  const resume = card2.kind === "series" && data && data.resume ? data.resume[card2.id] : null;
+  const ref = card2.kind === "series" ? resume ? `e:${card2.ref.slice(2)}:${resume[0]}:${resume[1]}` : "" : card2.ref;
+  return {
+    ...card2.backdrop ? { backdrop: card2.backdrop } : {},
+    title: card2.title,
+    titleEn: card2.title,
+    subtitle: [l.sub, l.langs].filter(Boolean).join(" \xB7 "),
+    subtitleEn: [l.subEn, l.langsEn].filter(Boolean).join(" \xB7 "),
+    ...ref ? { ref } : {}
+  };
+}
+function tvHomeView(ctx, data, { section: section2 = "home", kind } = {}) {
+  if (!data) return homeView(ctx, data, { section: section2, kind });
+  const c = caps(ctx);
+  const fd = c.focusDetails;
+  const side = sp(48 + c.insets.left);
+  const slides = heroSlides(data, kind);
+  let first = null;
+  const focus = (card2) => {
+    const f = focusDataOf(data, card2);
+    if (!first) first = { card: card2, f };
+    return f;
+  };
+  const rows = homeRows(data, kind, { topH: POSTER_H, ...fd ? { focus } : {} });
+  const lead = fd && first ? { title: first.f.title, sub: first.f.subtitle, subEn: first.f.subtitleEn, backdrop: first.f.backdrop, slide: { ...first.card, resume: data.resume && data.resume[first.card.id] } } : slides[0] ? { title: slides[0].title, sub: [slides[0].sub, slides[0].langs].filter(Boolean).join(" \xB7 "), subEn: [slides[0].subEn, slides[0].langsEn].filter(Boolean).join(" \xB7 "), backdrop: slides[0].backdrop, slide: slides[0] } : null;
+  const slot = (name) => fd ? { focusSlot: name } : {};
+  const back = [
+    ...lead && lead.backdrop ? [{ type: "Image", key: "tvBackdrop", url: lead.backdrop, fit: "cover", alt: lead.title, altEn: lead.title, positioned: FILL2, ...slot("backdrop") }] : [],
+    { type: "Image", key: "tvScrimRight", url: scrimRight(), fit: "cover", alt: "", altEn: "", positioned: FILL2 },
+    { type: "Image", key: "tvScrimDown", url: scrimDown(), fit: "cover", alt: "", altEn: "", positioned: { left: 0, right: 0, bottom: 0, height: 320 } }
+  ];
+  const buttons = !lead ? [] : fd ? [{ type: "ElevatedButton", key: "tvPlay", icon: "play", ...twin5("Ver ahora", "Watch now", "labelText"), onPressed: watchAction(lead.slide), ...slot("play") }] : [
+    { type: "ElevatedButton", key: "tvPlay", icon: "play", ...twin5("Ver ahora", "Watch now", "labelText"), onPressed: watchAction(lead.slide) },
+    { type: "TextButton", key: "tvInfo", ...twin5("M\xE1s info", "More info", "labelText"), onPressed: { go: { title: titleGo3(lead.slide) } } }
+  ];
+  const info2 = { type: "Column", key: "tvHead", padding: { top: 0, bottom: 0, start: side, end: 0 }, positioned: { top: 0, left: 0, right: 0, height: INFO_H }, children: [
+    { type: "Spacer", key: "tvHeadTop", h: NAV_CLEAR },
+    ...lead ? [{ type: "Column", key: "tvHeadText", w: 560, gap: 8, children: [
+      { type: "Text", key: "tvTitle", style: "h1", bold: true, maxLines: 1, text: lead.title, textEn: lead.title, ...slot("title") },
+      { type: "Text", key: "tvSub", style: "caption", color: "muted", maxLines: 2, text: lead.sub, textEn: lead.subEn, ...slot("subtitle") },
+      { type: "Row", key: "tvButtons", gap: 8, crossAxisAlignment: "center", children: buttons }
+    ] }] : []
+  ] };
+  const list = {
+    type: "SingleChildScrollView",
+    key: "tvRows",
+    gap: 24,
+    padding: { top: 0, bottom: 24, start: side, end: sp(16 + c.insets.right) },
+    positioned: { top: INFO_H, left: 0, right: 0, bottom: 0 },
+    children: rows
+  };
+  return shell(ctx, { section: section2, body: [info2, list], back, root: loadRoot(ctx && ctx.state), inset: false });
 }
 
 // src/data/rows.js
@@ -3084,7 +3152,7 @@ async function catalogView(c, settings) {
   const section2 = typeof (c.state || {}).section === "string" ? c.state.section : "home";
   const root = section2 === "home" ? {} : { onBack: "nav.home" };
   if (section2 === "menu") return shell(c, { section: section2, body: menuBody(), root });
-  if (section2 === "home" && (c.device || "phone") !== "tv") return homeView(c, readHome2());
+  if (section2 === "home") return (c.device || "phone") === "tv" ? tvHomeView(c, readHome2()) : homeView(c, readHome2());
   const t2 = await standard().screen(c);
   if (t2 && t2.every) root.every = t2.every;
   const body = t2.body && Array.isArray(t2.body.children) ? { ...t2.body, children: t2.body.children.filter((n) => !(n && n.key === "tabsRow")) } : t2.body;

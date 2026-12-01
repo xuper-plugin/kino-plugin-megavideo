@@ -68,10 +68,12 @@ function tvNav(section) {
 
 /**
  * The frame around `body` (a node or a list of nodes) for [section]. `root` adds fields to the root Scaffold (timers, onBack).
- * `inset: false` lets the body run under the floating controls (a hero that goes edge to edge); the default pads the top so
- * the first row clears the pill, Search and the status bar.
+ * `inset: false` lets the body run under the floating controls (a hero that goes edge to edge): its nodes are then direct children
+ * of the frame's Stack (one level less, and the caller positions them: `positioned`); the default pads the top so the first row
+ * clears the pill, Search and the status bar. `back`: nodes drawn behind the body (the TV's backdrop and scrims, which need the
+ * Stack): a TV with `inset: false` draws the Stack frame even without immersive (Kino's own bar stays above it).
  */
-export function shell(ctx, { section = "home", body, root = {}, inset = true } = {}) {
+export function shell(ctx, { section = "home", body, root = {}, inset = true, back = [] } = {}) {
   const c = caps(ctx);
   const tv = ctx && ctx.device === "tv";
   const nodes = Array.isArray(body) ? body : [body];
@@ -79,16 +81,15 @@ export function shell(ctx, { section = "home", body, root = {}, inset = true } =
   const top = insets.top + PILL_TOP;
   const fill = { top: 0, left: 0, right: 0, bottom: 0 };
 
-  if (c.immersive) {
+  if (c.immersive || (tv && !inset)) {
     const head = tv ? PILL_TOP + 56 : top + PILL_H + PILL_TOP;
-    // inset:false hands the body's nodes to the column itself (one level less: a body that runs edge to edge needs the depth)
-    const content = { type: "Column", key: "cineBody", positioned: fill, children: inset
-      ? [{ type: "Spacer", key: "cineTop", h: snap(head) }, { type: "Column", key: "cineContent", flex: 1, padding: { start: sp(insets.left), end: sp(insets.right), bottom: sp(insets.bottom) }, children: nodes }]
-      : nodes };
+    const content = inset ? [{ type: "Column", key: "cineBody", positioned: fill, children: [
+      { type: "Spacer", key: "cineTop", h: snap(head) },
+      { type: "Column", key: "cineContent", flex: 1, padding: { start: sp(insets.left), end: sp(insets.right), bottom: sp(insets.bottom) }, children: nodes }] }] : nodes;
     const floating = tv
       ? [{ ...tvNav(section), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }]
       : [pill(top, insets.left + 12), searchHolder(top, insets.right + SEARCH_RIGHT)];
-    return { type: "Scaffold", immersive: true, ...root, body: { type: "Stack", key: "cine", children: [content, ...floating] } };
+    return { type: "Scaffold", ...(c.immersive ? { immersive: true } : {}), ...root, body: { type: "Stack", key: "cine", children: [...back, ...content, ...floating] } };
   }
 
   if (tv) {

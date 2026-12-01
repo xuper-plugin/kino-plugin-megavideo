@@ -1,0 +1,228 @@
+// P3: the TV's Cine home: the focus-driven backdrop and text (Kino's focusDetails slots, asserted on the RAW tree: the SDK copy
+// here does not know focusData / focusSlot yet and ignores both silently, so checkScreenTree drops nothing for them), the top text
+// nav, the Top 10 with giant numbers, and the layout without those capabilities.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { checkScreenTree, countNodes } from "../sdk/screen.mjs";
+import { tvHomeView, focusDataOf } from "../src/ui/tv.js";
+
+const ZERO = { top: 0, bottom: 0, left: 0, right: 0 };
+const ctx = (caps, state = {}) => ({ device: "tv", state, ...(caps ? { caps, insets: ZERO } : {}) });
+const ON = ["immersive", "focusDetails"];
+const nodes = (t, out = []) => {
+  if (Array.isArray(t)) { for (const x of t) nodes(x, out); return out; }
+  if (!t || typeof t !== "object") return out;
+  if (typeof t.type === "string") out.push(t);
+  for (const v of Object.values(t)) if (v && typeof v === "object") nodes(v, out);
+  return out;
+};
+const depth = (n, d = 1) => Math.max(d, ...Object.values(n).flatMap((v) => (Array.isArray(v) ? v : [v])).filter((v) => v && typeof v === "object").map((v) => (typeof v.type === "string" ? depth(v, d + 1) : depth(v, d))));
+const card = (i, o = {}) => ({ id: (o.kind === "series" ? "s" : "m") + i, ref: (o.kind === "series" ? "s:" : "m:") + i, title: `Titulo ${i}`, kind: o.kind || "movie", year: 2020,
+  poster: `https://img.test/p/${i}.jpg`, ...(o.nob ? {} : { backdrop: `https://img.test/b/${i}.jpg` }), ...(o.badge ? { badges: [o.badge] } : {}) });
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, n) => a + n);
+const row = (id, title, items, ref) => ({ id, title, titleEn: title, ...(ref ? { ref } : {}), items });
+const full = () => ({
+  at: Date.now(), seenAt: 0, hidden: 0, genre: { m1: 15, s30: 15 }, lang: { m1: "LE", s30: "LES" }, resume: { s30: [1, 2] }, fresh: range(60, 64).map((i) => card(i)),
+  rows: [
+    row("seen", "Seguir viendo", [card(30, { kind: "series", badge: "T1 · E2" }), card(31)]),
+    row("home.1", "Tendencias", range(1, 12).map((i) => card(i, i === 2 ? { nob: true } : {}))),
+    row("home.4", "Nuevos capítulos este mes", range(40, 47).map((i) => card(i, { kind: "series", badge: "T2 · E5" })), "browse:h:a:4"),
+    row("home.5", "Estrenos", range(50, 57).map((i) => card(i)), "browse:h:a:5"),
+    row("recent", "Películas recién agregadas", range(70, 77).map((i) => card(i)), "browse:recent"),
+    row("cat.1", "Anime", range(80, 87).map((i) => card(i)), "browse:g:a:1"),
+  ],
+});
+const check = (tree) => checkScreenTree(tree, "es", undefined, { apiVersion: 35 });
+const SLOTS = ["backdrop", "title", "subtitle", "play"];
+const cards = (tree) => nodes(tree).filter((n) => n.type === "titleRail").flatMap((r) => r.items);
+
+for (const [label, caps] of [["caps on", ON], ["caps off", null], ["only focusDetails", ["focusDetails"]], ["only immersive", ["immersive"]]]) {
+  test(`tvHomeView, ${label}: valid tree, no drops, within the limits and Kino's depth with room to spare`, () => {
+    const tree = tvHomeView(ctx(caps), full());
+    const r = check(tree);
+    assert.deepEqual(r.dropped, []);
+    assert.ok(countNodes(r.tree) <= 600, "nodes " + countNodes(r.tree));
+    assert.ok(nodes(tree).filter((n) => n.animate).length <= 24);
+    assert.ok(depth(tree) <= 8, "depth " + depth(tree));
+    assert.equal(!!tree.immersive, !!(caps && caps.includes("immersive")));
+    const keys = nodes(tree).map((n) => n.key).filter(Boolean);
+    assert.equal(new Set(keys).size, keys.length, "keys are unique");
+    console.log(`home tv ${label}: ${countNodes(r.tree)} nodes`);
+  });
+}
+
+test("focusDetails on: every card carries focusData with its backdrop, title, line and ref; exactly one node per slot", () => {
+  const tree = tvHomeView(ctx(ON), full());
+  const all = nodes(tree);
+  for (const slot of SLOTS) assert.equal(all.filter((n) => n.focusSlot === slot).length, 1, slot);
+  assert.equal(all.find((n) => n.focusSlot === "backdrop").type, "Image");
+  assert.equal(all.find((n) => n.focusSlot === "title").type, "Text");
+  assert.equal(all.find((n) => n.focusSlot === "subtitle").type, "Text");
+  assert.ok(["ElevatedButton", "FilledButton"].includes(all.find((n) => n.focusSlot === "play").type));
+  const rails = all.filter((n) => n.type === "titleRail");
+  assert.ok(rails.length >= 5);
+  for (const it of rails.flatMap((r) => r.items)) {
+    assert.ok(it.focusData, "focusData on " + it.id);
+    assert.equal(it.focusData.backdrop, `https://img.test/b/${it.id.slice(1)}.jpg`);
+    assert.equal(it.focusData.title, it.title);
+    assert.equal(it.focusData.titleEn, it.title);
+    assert.ok(it.focusData.subtitle && it.focusData.subtitleEn);
+  }
+  const movie = rails.flatMap((r) => r.items).find((i) => i.id === "m51");
+  assert.equal(movie.focusData.ref, "m:51");
+  assert.ok(!("backdrop" in movie), "a poster rail keeps posters; the backdrop is in focusData");
+  const tops = all.filter((n) => n.key && n.key.startsWith("top-"));
+  assert.equal(tops.length, 10);
+  assert.ok(tops.every((n) => n.focusData && n.focusData.title && n.focusData.ref));
+  assert.ok(!tops.find((n) => n.key === "top-m2").focusData.backdrop, "a title with no backdrop sends none: the slot keeps the last one");
+});
+
+test("focusData: the line has type, year, genre and the languages (both languages of the app); a series goes on from its episode", () => {
+  const d = full();
+  const m = focusDataOf(d, card(1));
+  assert.equal(m.subtitle, "Película · 2020 · Drama · Latino · Castellano");
+  assert.equal(m.subtitleEn, "Movie · 2020 · Drama · Latin Spanish · Castilian");
+  assert.equal(m.ref, "m:1");
+  assert.equal(focusDataOf(d, card(30, { kind: "series" })).ref, "e:30:1:2", "with history: the episode");
+  const bare = focusDataOf(d, card(40, { kind: "series" }));
+  assert.ok(!("ref" in bare), "no history: no ref, so the play slot never plays a series' own ref");
+  assert.equal(bare.subtitle, "Serie · 2020");
+});
+
+test("focusDetails on: the slots start on the first card (what Kino reads itself), the play button opens it, a series' page", () => {
+  const tree = tvHomeView(ctx(ON), full());
+  const all = nodes(tree);
+  const first = cards(tree)[0]; // Seguir viendo's: a series with history
+  assert.equal(first.id, "s30");
+  assert.equal(all.find((n) => n.focusSlot === "backdrop").url, first.focusData.backdrop);
+  assert.equal(all.find((n) => n.focusSlot === "title").text, "Titulo 30");
+  assert.equal(all.find((n) => n.focusSlot === "subtitle").text, first.focusData.subtitle);
+  assert.equal(all.find((n) => n.focusSlot === "play").onPressed.go.play.ref, "e:30:1:2");
+  const d = full();
+  d.rows = d.rows.filter((r) => r.id !== "seen");
+  const t2 = nodes(tvHomeView(ctx(ON), d));
+  assert.equal(t2.find((n) => n.focusSlot === "title").text, "Titulo 1");
+  assert.deepEqual(t2.find((n) => n.focusSlot === "play").onPressed.go.play, { ref: "m:1", kind: "movie", id: "m1", title: "Titulo 1" });
+});
+
+test("focusDetails off: no focusSlot or focusData at all, the backdrop and text of the first Tendencias title, fixed", () => {
+  const tree = tvHomeView(ctx(["immersive"]), full());
+  const text = JSON.stringify(tree);
+  assert.ok(!text.includes("focusSlot") && !text.includes("focusData"));
+  const all = nodes(tree);
+  assert.equal(all.find((n) => n.key === "tvBackdrop").url, "https://img.test/b/1.jpg");
+  assert.equal(all.find((n) => n.key === "tvTitle").text, "Titulo 1");
+  assert.equal(all.find((n) => n.key === "tvSub").text, "Película · 2020 · Drama · Latino · Castellano");
+  assert.deepEqual(all.find((n) => n.key === "tvPlay").onPressed.go.play, { ref: "m:1", kind: "movie", id: "m1", title: "Titulo 1" });
+  assert.ok(all.find((n) => n.key === "tvInfo").onPressed.go.title);
+  const none = tvHomeView(ctx(null), full());
+  assert.ok(!JSON.stringify(none).includes("focus"), "an old Kino: nothing it does not know");
+  assert.ok(!none.immersive);
+});
+
+test("the Top 10 of the week: ten numbered pictures beside the posters, none when there are fewer than ten", () => {
+  const all = nodes(tvHomeView(ctx(ON), full()));
+  const top = all.find((n) => n.key === "top10");
+  assert.equal(nodes(top).find((n) => n.type === "Text").text, "Top 10 de la semana");
+  const numbers = nodes(top).filter((n) => n.key && n.key.startsWith("topN-"));
+  assert.deepEqual(numbers.map((n) => n.alt), range(1, 10).map(String));
+  assert.ok(numbers.every((n) => n.type === "Image" && /^data:image\/png;base64,/.test(n.url) && n.h === 120));
+  assert.equal(nodes(top).filter((n) => n.key && n.key.startsWith("topPoster-")).length, 10);
+  const d = full();
+  d.rows[1].items = d.rows[1].items.slice(0, 9);
+  assert.ok(!nodes(tvHomeView(ctx(ON), d)).some((n) => n.key === "top10"));
+});
+
+test("every part is reachable by the D-pad: the nav, the play button, each row and Kino's own Close (we draw none)", () => {
+  for (const caps of [ON, null]) {
+    const tree = tvHomeView(ctx(caps), full());
+    const all = nodes(tree);
+    const nav = all.filter((n) => n.type === "TextButton" && n.key && n.key.startsWith("nav-"));
+    assert.ok(nav.length >= 8 && nav.every((n) => n.onPressed));
+    assert.ok(all.some((n) => n.key === "tvPlay" && n.onPressed));
+    assert.ok(all.filter((n) => n.type === "titleRail").length >= 5);
+    assert.ok(all.some((n) => n.key === "moods") && all.some((n) => n.key === "top10"));
+    assert.ok(!all.some((n) => n.onPressed === "close_screen" || (n.onPressed && n.onPressed.go && n.onPressed.go.close)));
+    // the rows are one scroll under a fixed head: a focus move scrolls them, the head and the backdrop never go
+    const list = all.find((n) => n.key === "tvRows");
+    assert.equal(list.type, "SingleChildScrollView");
+    assert.equal(list.positioned.top, 240);
+    assert.equal(all.find((n) => n.key === "tvHead").positioned.height, 240);
+  }
+});
+
+test("the TV's nav marks the section; a section's rows are the kind's", () => {
+  const tree = tvHomeView(ctx(ON), full(), { section: "kind.s", kind: "s" });
+  const sel = nodes(tree).filter((n) => n.type === "TextButton" && n.selected);
+  assert.deepEqual(sel.map((n) => n.onPressed), ["nav.kind.s"]);
+  assert.deepEqual(check(tree).dropped, []);
+});
+
+test("without data: the loading view with its timer; after a failure the retry", () => {
+  const wait = tvHomeView(ctx(ON, { homeLoad: true }), null);
+  assert.deepEqual(wait.every, { ms: 1000, event: "homeTick" });
+  assert.deepEqual(check(wait).dropped, []);
+  const bad = tvHomeView(ctx(ON, { homeFailed: true }), null);
+  assert.equal(nodes(bad).find((n) => n.key === "loadFailed").action.onTap, "homeRetry");
+  assert.deepEqual(tvHomeView(ctx(ON, { homeLoad: true }), full()).every, { ms: 1000, event: "homeTick" }, "a stale copy on show is read again by the same timer");
+});
+
+test("no title has a backdrop: no backdrop node, the rest still valid; nothing at all: still valid", () => {
+  const d = full();
+  for (const r of d.rows) r.items = r.items.map(({ backdrop, ...rest }) => rest);
+  d.fresh = [];
+  for (const caps of [ON, null]) {
+    const tree = tvHomeView(ctx(caps), d);
+    assert.ok(!nodes(tree).some((n) => n.key === "tvBackdrop"));
+    assert.deepEqual(check(tree).dropped, []);
+  }
+  const empty = tvHomeView(ctx(ON), { at: 1, seenAt: 0, hidden: 0, genre: {}, fresh: [], rows: [] });
+  assert.deepEqual(check(empty).dropped, []);
+});
+
+// ---- through the plugin ----
+
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { randomBytes } from "node:crypto";
+import { createKino } from "../sdk/kino-shim.mjs";
+import { step } from "../src/catalog/sync.js";
+import { key, release, gc } from "./helpers.mjs";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
+const installed = { "xuper-plugin/kino-plugin-kino-resolver": true };
+const main = { name: "main", params: {} };
+const mv = (i) => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2000, g: gc("Drama"), l: "LE", p: [0, `${i}.jpg`], b: [1, `${i}.jpg`], s: [[0, `m${i}`, "L8"]] });
+let dir, seq = 0;
+test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-uitv-")); });
+test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
+
+test("tv home through the plugin: the data loads by its timer and the screen draws the focus-driven home, with and without the caps", async () => {
+  const titles = range(1, 12).map(mv);
+  const rel = release();
+  const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: [["https://voe.test/e/", "voe.test", null]], img: ["https://img.test/p/", "https://img.test/b/"], titles }, { titles: titles.length });
+  const f = rel.put("home.json.gz.enc", { v: 1, at: 1, rows: [{ r: 1, ids: range(1, 12).map(String) }] }, { at: "2026-12-01T00:00:00Z" });
+  rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5, home: f });
+  const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`) });
+  globalThis.kino = { ...kino, secret: () => key };
+  for (let n = 0; n < 100; n++) if ((await step({ key })).done) break;
+  const plugin = await import(`../src/plugin.js?tv=${++seq}`);
+  const ev = (name, state) => ({ name, state, route: main, device: "tv" });
+  let state = (await plugin.screenEvent(ev("open", {}))).state;
+  const wait = await plugin.screen({ ...ctx(ON), state, installed, route: main });
+  assert.ok(nodes(wait).some((n) => n.key === "heroSkeleton"), "the loading view while the data is not in");
+  state = { ...state, ...(await plugin.screenEvent(ev("homeTick", state))).state };
+  for (const caps of [ON, null]) {
+    const tree = await plugin.screen({ ...ctx(caps), state, installed, route: main });
+    const r = check(tree);
+    assert.deepEqual(r.dropped, []);
+    const all = nodes(tree);
+    assert.equal(all.some((n) => n.focusSlot === "play"), !!caps);
+    assert.ok(all.some((n) => n.key === "top10"));
+    assert.equal(all.find((n) => n.key === "tvSub").text, "Película · 2000 · Drama · Latino · Castellano");
+    console.log(`home tv (plugin) ${caps ? "caps on" : "caps off"}: ${countNodes(r.tree)} nodes`);
+  }
+});
