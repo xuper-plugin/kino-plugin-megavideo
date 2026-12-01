@@ -74,6 +74,17 @@ export function cleanHome(doc) {
   return rows;
 }
 
+/** The logos of a curated-rows file: { title id: TMDB file_path } (at most 100, a path like "/abc.png"); {} when it has none. */
+export function cleanLogos(doc) {
+  const raw = doc && doc.logos && typeof doc.logos === "object" && !Array.isArray(doc.logos) ? doc.logos : {};
+  const out = {};
+  for (const [id, path] of Object.entries(raw)) {
+    if (Object.keys(out).length >= 100) break;
+    if (/^[^:\s]{1,100}$/.test(id) && typeof path === "string" && /^\/[A-Za-z0-9._-]{1,80}$/.test(path)) out[id] = path;
+  }
+  return out;
+}
+
 // ---- facets (the Explorar screen): kind x year and kind x language, with the ok titles apart, as buckets of CAP_F ----
 //
 //   k:<kind>               every title of a kind (to filter by "only verified" alone)

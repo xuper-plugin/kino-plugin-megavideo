@@ -300,3 +300,15 @@ test("a full set of rows on the TV with focusDetails stays within Kino's limits 
   assert.ok(depth(tree) <= 8, "depth " + depth(tree));
   console.log("tv home, focusDetails, 14 rows:", countNodes(r.tree), "nodes, depth", depth(tree));
 });
+
+test("TV: the lead title's logo replaces the text only where no slot drives the title (without focusDetails); with the slots the title stays text", () => {
+  const LOGO_URL = "https://image.tmdb.org/t/p/w500/l.png";
+  const d = { ...full(), logo: { m1: LOGO_URL, s30: LOGO_URL } };
+  const off = nodes(tvHomeView(ctx(null), d));
+  const logo = off.find((n) => n.key === "tvLogo");
+  assert.ok(logo && logo.url === LOGO_URL && logo.h === 120 && logo.fit === "contain");
+  assert.ok(!off.some((n) => n.key === "tvTitle"));
+  const on = nodes(tvHomeView(ctx(ON), d));
+  assert.ok(!on.some((n) => n.key === "tvLogo") && on.some((n) => n.key === "tvTitle" && n.focusSlot === "title"));
+  assert.deepEqual(check(tvHomeView(ctx(null), d)).dropped, []);
+});

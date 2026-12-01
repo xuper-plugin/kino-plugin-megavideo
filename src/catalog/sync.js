@@ -40,7 +40,7 @@
 
 import { fetchIndex, fetchFile, checkFile, openFile, FILE_TIMEOUT_MS } from "./release.js";
 import { titleRecords, titleRecord, chunkChanges, applyServers } from "./records.js";
-import { isCat, cleanHome, CAP, CAP_F, genresOf, bucketKeys, facetKeys, newest } from "./lists.js";
+import { isCat, cleanHome, cleanLogos, CAP, CAP_F, genresOf, bucketKeys, facetKeys, newest } from "./lists.js";
 
 export const K = {
   schema: "schema", baseId: "baseId", seq: "seq", index: "index", indexAt: "indexAt",
@@ -117,8 +117,8 @@ async function readHome(ix, key, deadline = 0) {
     try { doc = openFile(h, { body }, { key }); } catch { /* remembered below */ }
     const rows = doc ? cleanHome(doc) : null;
     // a valid file with no usable row is stored too (it says "none today")
-    if (rows) sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows }));
-    else sSet(K.home, JSON.stringify({ sha: h.sha256, at: have && have.at ? have.at : Date.now(), rows: have && Array.isArray(have.rows) ? have.rows : [] }));
+    if (rows) sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows, logos: cleanLogos(doc) }));
+    else sSet(K.home, JSON.stringify({ sha: h.sha256, at: have && have.at ? have.at : Date.now(), rows: have && Array.isArray(have.rows) ? have.rows : [], logos: have && have.logos ? have.logos : {} }));
     sDel(K.homeTry);
   } catch { /* the last ones stay; the next ensureFresh or step tries again */ }
 }

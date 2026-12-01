@@ -449,6 +449,15 @@ function cleanHome(doc) {
   while (rows.length && JSON.stringify(rows).length > HOME_MAX_BYTES) rows[rows.length - 1].ids.length > 1 ? rows[rows.length - 1].ids.pop() : rows.pop();
   return rows;
 }
+function cleanLogos(doc) {
+  const raw = doc && doc.logos && typeof doc.logos === "object" && !Array.isArray(doc.logos) ? doc.logos : {};
+  const out = {};
+  for (const [id, path] of Object.entries(raw)) {
+    if (Object.keys(out).length >= 100) break;
+    if (/^[^:\s]{1,100}$/.test(id) && typeof path === "string" && /^\/[A-Za-z0-9._-]{1,80}$/.test(path)) out[id] = path;
+  }
+  return out;
+}
 var CAP_F = 600;
 var YEARS_BACK = 8;
 var LANGS = "LES";
@@ -568,8 +577,8 @@ async function readHome(ix, key, deadline = 0) {
     } catch {
     }
     const rows = doc ? cleanHome(doc) : null;
-    if (rows) sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows }));
-    else sSet(K.home, JSON.stringify({ sha: h.sha256, at: have && have.at ? have.at : Date.now(), rows: have && Array.isArray(have.rows) ? have.rows : [] }));
+    if (rows) sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows, logos: cleanLogos(doc) }));
+    else sSet(K.home, JSON.stringify({ sha: h.sha256, at: have && have.at ? have.at : Date.now(), rows: have && Array.isArray(have.rows) ? have.rows : [], logos: have && have.logos ? have.logos : {} }));
     sDel(K.homeTry);
   } catch {
   }
@@ -1278,6 +1287,7 @@ function heroSlides(data, kind) {
       kind: c.kind,
       title: c.title,
       backdrop: c.backdrop,
+      logo: data && data.logo ? data.logo[c.id] : void 0,
       ...lineOf(data, c),
       tag: curated ? `TENDENCIA #${i + 1}` : "NUEVO",
       tagEn: curated ? `TRENDING #${i + 1}` : "NEW"
@@ -1299,7 +1309,7 @@ function slide(s, c) {
       { type: "Row", key: "slideTagBox-" + s.id, alignSelf: "start", padding: { x: 8, y: 4 }, radius: "small", background: "primary", children: [
         { type: "Text", key: "slideTag-" + s.id, style: "label", bold: true, ...twin2(s.tag, s.tagEn) }
       ] },
-      { type: "Text", key: "slideTitle-" + s.id, style: "h1", bold: true, maxLines: 2, text: s.title, textEn: s.title },
+      s.logo ? { type: "Image", key: "slideLogo-" + s.id, url: s.logo, aspect: "3:1", fit: "contain", h: 96, alignSelf: "start", alt: s.title, altEn: s.title } : { type: "Text", key: "slideTitle-" + s.id, style: "h1", bold: true, maxLines: 2, text: s.title, textEn: s.title },
       { type: "Text", key: "slideSub-" + s.id, style: "caption", color: "muted", maxLines: 1, text: s.sub, textEn: s.subEn },
       ...s.langs ? [{ type: "Text", key: "slideLangs-" + s.id, style: "caption", color: "muted", maxLines: 1, text: s.langs, textEn: s.langsEn }] : [],
       { type: "Row", key: "slideButtons-" + s.id, gap: 8, crossAxisAlignment: "center", children: [
@@ -2435,7 +2445,8 @@ function tvHomeView(ctx, data, { section: section2 = "home", kind } = {}) {
   const info2 = { type: "Column", key: "tvHead", padding: { top: 0, bottom: 0, start: side, end: 0 }, positioned: { top: 0, left: 0, right: 0, height: INFO_H }, children: [
     { type: "Spacer", key: "tvHeadTop", h: NAV_CLEAR },
     ...lead ? [{ type: "Column", key: "tvHeadText", w: 560, gap: 8, children: [
-      { type: "Text", key: "tvTitle", style: "h1", bold: true, maxLines: 1, text: lead.title, textEn: lead.title, ...slot("title") },
+      // the title's logo where no slot drives the title (Kino's title slot is text only)
+      !fd && lead.slide && lead.slide.logo ? { type: "Image", key: "tvLogo", url: lead.slide.logo, aspect: "3:1", fit: "contain", h: 120, alignSelf: "start", alt: lead.title, altEn: lead.title } : { type: "Text", key: "tvTitle", style: "h1", bold: true, maxLines: 1, text: lead.title, textEn: lead.title, ...slot("title") },
       { type: "Text", key: "tvSub", style: "caption", color: "muted", maxLines: 2, text: lead.sub, textEn: lead.subEn, ...slot("subtitle") },
       { type: "Row", key: "tvButtons", gap: 8, crossAxisAlignment: "center", children: buttons }
     ] }] : []
@@ -2827,7 +2838,13 @@ async function loadHome() {
     const l = langsOf(m.l);
     if (l) lang[c.id] = l;
   }
-  const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, cat: catKey(), cur: curKey(), ln: lnKey(), rows, fresh: slides, genre, lang };
+  const paths = (stored("home", null) || {}).logos || {};
+  const logo = {};
+  for (const c of [...rows.filter((r) => /^home[.][123]$/.test(r.id)).flatMap((r) => r.items), ...slides]) {
+    const p = paths[c.ref.slice(2)];
+    if (typeof p === "string") logo[c.id] = "https://image.tmdb.org/t/p/w500" + p;
+  }
+  const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, cat: catKey(), cur: curKey(), ln: lnKey(), rows, fresh: slides, genre, lang, logo };
   memo = data;
   try {
     let text = JSON.stringify(data);

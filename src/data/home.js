@@ -17,7 +17,7 @@ const SECTION_GENRES = 6; // genre rows of a section
 const MIN_KIND_GENRE = 2; // titles a genre needs for a row in Películas / Series
 
 /** @typedef {{ id: string, title: string, titleEn?: string, ref?: string, items: any[] }} HomeRow */
-/** @typedef {{ at: number, seenAt: number, hidden: number, cat?: string, cur?: string, ln?: string, partial?: boolean, rows: HomeRow[], fresh: any[], genre: Record<string, number>, lang?: Record<string, string> }} HomeData */
+/** @typedef {{ at: number, seenAt: number, hidden: number, cat?: string, cur?: string, ln?: string, partial?: boolean, rows: HomeRow[], fresh: any[], genre: Record<string, number>, lang?: Record<string, string>, logo?: Record<string, string> }} HomeData */
 
 let memo = /** @type {HomeData | null} */ (null);
 
@@ -89,8 +89,15 @@ export async function loadHome() {
     const l = langsOf(m.l);
     if (l) lang[c.id] = l;
   }
+  // the logo pictures of the titles the hero can show (Tendencias rows and the newest): from the curated file, none when it has none
+  const paths = (stored("home", null) || {}).logos || {};
+  const logo = {};
+  for (const c of [...rows.filter((r) => /^home[.][123]$/.test(r.id)).flatMap((r) => r.items), ...slides]) {
+    const p = paths[c.ref.slice(2)];
+    if (typeof p === "string") logo[c.id] = "https://image.tmdb.org/t/p/w500" + p;
+  }
   /** @type {HomeData} */
-  const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, cat: catKey(), cur: curKey(), ln: lnKey(), rows, fresh: slides, genre, lang };
+  const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, cat: catKey(), cur: curKey(), ln: lnKey(), rows, fresh: slides, genre, lang, logo };
   memo = data;
   try {
     let text = JSON.stringify(data);

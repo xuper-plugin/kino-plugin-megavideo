@@ -66,7 +66,9 @@ export function tvHomeView(ctx, data, { section = "home", kind } = {}) {
   const info = { type: "Column", key: "tvHead", padding: { top: 0, bottom: 0, start: side, end: 0 }, positioned: { top: 0, left: 0, right: 0, height: INFO_H }, children: [
     { type: "Spacer", key: "tvHeadTop", h: NAV_CLEAR },
     ...(lead ? [{ type: "Column", key: "tvHeadText", w: 560, gap: 8, children: [
-      { type: "Text", key: "tvTitle", style: "h1", bold: true, maxLines: 1, text: lead.title, textEn: lead.title, ...slot("title") },
+      // the title's logo where no slot drives the title (Kino's title slot is text only)
+      !fd && lead.slide && lead.slide.logo ? { type: "Image", key: "tvLogo", url: lead.slide.logo, aspect: "3:1", fit: "contain", h: 120, alignSelf: "start", alt: lead.title, altEn: lead.title }
+        : { type: "Text", key: "tvTitle", style: "h1", bold: true, maxLines: 1, text: lead.title, textEn: lead.title, ...slot("title") },
       { type: "Text", key: "tvSub", style: "caption", color: "muted", maxLines: 2, text: lead.sub, textEn: lead.subEn, ...slot("subtitle") },
       { type: "Row", key: "tvButtons", gap: 8, crossAxisAlignment: "center", children: buttons },
     ] }] : []),

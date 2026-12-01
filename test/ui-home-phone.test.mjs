@@ -353,3 +353,15 @@ test("Top 10: each number overlaps its poster (a stack: the poster first, the ou
   }
   assert.deepEqual(check(homeView(ctx(true), full())).dropped, []);
 });
+
+test("hero: a title with a logo shows the logo picture (contain, left, 96 dp) instead of the title text; one without keeps the text", () => {
+  const LOGO_URL = "https://image.tmdb.org/t/p/w500/l.png";
+  const d = { ...full(), logo: { m1: LOGO_URL } };
+  const all = nodes(homeView(ctx(true), d));
+  const logo = all.find((n) => n.key === "slideLogo-m1");
+  assert.ok(logo && logo.type === "Image" && logo.url === LOGO_URL && logo.fit === "contain" && logo.h === 96);
+  assert.equal(logo.alt, "Titulo 1", "its meaning is the title");
+  assert.ok(!all.some((n) => n.key === "slideTitle-m1"), "no text title beside it");
+  assert.ok(all.some((n) => /^slideTitle-/.test(n.key || "") && n.key !== "slideTitle-m1"), "a title with none keeps its text");
+  assert.deepEqual(check(homeView(ctx(true), d)).dropped, []);
+});

@@ -124,6 +124,9 @@ and ~120 days of chunks stay in the release.
 - **Curated rows** (`index.home`, a small sealed file read with the index and kept in `kino.storage` under `home`, at most 50 KB):
   `{ v: 1, at, rows: [{ r, ids }] }`, row codes 1 Tendencias, 2 Películas en tendencia, 3 Series en tendencia, 4 Nuevos
   capítulos este mes, 5 Estrenos, 6 Series estrenadas este mes, 7 y 8 Las más vistas (películas, series), at most 40 ids each.
+  Optional `logos: { "<title id>": "<TMDB file_path>" }` (at most 100, a path like `/abc.png`): the hero shows the title's logo
+  (`https://image.tmdb.org/t/p/w500` + path, contain, left) instead of its text; only for the titles the hero can show. The TV's title
+  slot is text only, so with `focusDetails` the TV keeps the text.
   They come first on Kino's home; the Cine home reads rows 1, 4 and 5 and the Películas / Series sections also 2 and 3 (their own
   Top 10 and hero), with the mixed row cut to the section's kind: only titles that are imported and not hidden, and only rows with 4 or more. "Ver todo": `browse:h:<m|s|a>:<row>`.
   An index without `home`, a download that fails or a file that does not match keeps the last rows.

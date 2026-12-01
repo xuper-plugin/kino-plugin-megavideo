@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { step, ensureFresh } from "../src/catalog/sync.js";
-import { cleanHome } from "../src/catalog/lists.js";
+import { cleanHome, cleanLogos } from "../src/catalog/lists.js";
 import { resetHome, loadHome } from "../src/data/home.js";
 import { sectionData } from "../src/ui/section.js";
 import { key, release } from "./helpers.mjs";
@@ -253,4 +253,24 @@ test("a new curated file that the catch-up reads asks for the home data again (t
   const r = await plugin.screenEvent(evn("catchUp", state));
   assert.equal(r.state.catchUp, false);
   assert.equal(r.state.homeLoad, true, "the data is read again with the new curated rows");
+});
+
+test("the curated file's logos ({ title id: TMDB file_path }) are checked, kept with the rows, and reach the hero data only for hero-eligible titles", async () => {
+  assert.deepEqual(cleanLogos({ logos: { 1: "/abc.png", 2: "/ok-1_2.svg", 3: "https://evil.test/x.png", 4: "x.png", 5: 7, "a:b": "/z.png" } }), { 1: "/abc.png", 2: "/ok-1_2.svg" });
+  assert.deepEqual(cleanLogos({}), {});
+  assert.deepEqual(cleanLogos({ logos: [1] }), {});
+  const logos = { 1: "/l1.png", 2: "/l2.png", 21: "/l21.png", 11: "/l11.png" };
+  const { kino, rel, publish } = await setup(null);
+  publish({ v: 1, at: 1, rows: [{ r: 1, ids: ["1", "2", "3", "4"] }, { r: 4, ids: ["21", "22", "23", "24"] }], logos });
+  await ensureFresh({ force: true, key });
+  assert.deepEqual(stored(kino).logos, logos, "kept beside the rows");
+  const data = await homeData();
+  assert.equal(data.logo.m1, "https://image.tmdb.org/t/p/w500/l1.png");
+  assert.equal(data.logo.m2, "https://image.tmdb.org/t/p/w500/l2.png");
+  assert.ok(!("s21" in data.logo) && !("m11" in data.logo), "only what the hero can show (Tendencias and the newest with a backdrop)");
+  // a file with no logos, or an index that does not name the file, leaves the last ones
+  publish({ v: 1, at: 2, rows: [{ r: 1, ids: ["1", "2", "3", "4"] }] });
+  await ensureFresh({ force: true, key });
+  assert.deepEqual(stored(kino).logos, {}, "a new file that has none says none");
+  void rel;
 });
