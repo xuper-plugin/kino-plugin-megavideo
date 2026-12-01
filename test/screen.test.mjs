@@ -93,7 +93,7 @@ test("the timer's ticks advance the preparation until the tabs show", async () =
   assert.equal(end.ready, true);
   const all = nodes(await screen({ state: end, device: "phone", installed, route: main }));
   assert.ok(!all.some((n) => n.type === "LinearProgressIndicator"), "no gate");
-  assert.ok(all.some((n) => n.type === "Text" && n.text === "MegaVideo"), "the bar's name");
+  assert.ok(all.some((n) => n.type === "Image" && n.alt === "MegaVideo"), "the bar's wordmark");
 });
 
 test("with the catalog ready, `open` loads the tab rows from it (movies, then series on its tab)", async () => {

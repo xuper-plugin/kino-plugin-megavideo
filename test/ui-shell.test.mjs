@@ -1,0 +1,200 @@
+// P1: the UI shell (capability detection, wordmark, the Cine frame on phone and TV, with and without Kino's immersive) and the
+// routing of the screen: the resolver gate and the catalog gate keep std's views, the catalog screens go through the shell.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { randomBytes } from "node:crypto";
+import { createKino } from "../sdk/kino-shim.mjs";
+import { checkScreenTree } from "../sdk/screen.mjs";
+import { key, release } from "./helpers.mjs";
+import { caps } from "../src/ui/caps.js";
+import { wordmark } from "../src/ui/brand.js";
+import { shell, navSection, SECTIONS } from "../src/ui/shell.js";
+import { screen, screenEvent } from "../src/plugin.js";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
+const RESOLVER = "xuper-plugin/kino-plugin-kino-resolver";
+const installed = { [RESOLVER]: true };
+
+const nodes = (t, out = []) => {
+  if (Array.isArray(t)) { for (const x of t) nodes(x, out); return out; }
+  if (!t || typeof t !== "object") return out;
+  if (typeof t.type === "string") out.push(t);
+  for (const v of Object.values(t)) if (v && typeof v === "object") nodes(v, out);
+  return out;
+};
+const isClose = (n) => n.onPressed === "close_screen" || (n.onPressed && n.onPressed.go && n.onPressed.go.close === true);
+const INSETS = { top: 37, bottom: 24, left: 0, right: 12 };
+const BODY = { type: "Text", key: "b", text: "cuerpo" };
+const phoneCtx = (on) => ({ device: "phone", ...(on ? { caps: ["immersive", "focusDetails"], insets: INSETS } : {}) });
+const tvCtx = (on) => ({ device: "tv", ...(on ? { caps: ["immersive", "focusDetails"], insets: { top: 0, bottom: 0, left: 0, right: 0 } } : {}) });
+const pos = (n) => (n.positioned && n.positioned.compact ? n.positioned.compact : n.positioned);
+
+test("caps: a Kino without them is all false and zeros", () => {
+  assert.deepEqual(caps({}), { immersive: false, focusDetails: false, insets: { top: 0, bottom: 0, left: 0, right: 0 } });
+  assert.deepEqual(caps(undefined).insets, { top: 0, bottom: 0, left: 0, right: 0 });
+  assert.equal(caps({ caps: "immersive" }).immersive, false);
+});
+
+test("caps: reads the names and the insets (whole dp, never negative)", () => {
+  assert.deepEqual(caps({ caps: ["immersive"], insets: { top: 37, bottom: 24, left: 0, right: 0 } }),
+    { immersive: true, focusDetails: false, insets: { top: 37, bottom: 24, left: 0, right: 0 } });
+  const c = caps({ caps: ["focusDetails", "other"], insets: { top: 36.6, bottom: -4, left: "x", right: 8 } });
+  assert.equal(c.focusDetails, true);
+  assert.equal(c.immersive, false);
+  assert.deepEqual(c.insets, { top: 37, bottom: 0, left: 0, right: 8 });
+});
+
+test("wordmark: a small png data address, always the same", () => {
+  const w = wordmark();
+  assert.match(w, /^data:image\/png;base64,/);
+  assert.ok(w.length <= 20000, "at most 20 000 chars");
+  assert.equal(wordmark(), w);
+});
+
+test("navSection: the nav events and nothing else", () => {
+  for (const s of ["home", "explore", "menu", "seen", "cat.1", "cat.5", "kind.m", "kind.s"]) assert.equal(navSection("nav." + s), s);
+  for (const n of ["nav.", "nav.kind.x", "nav.cat.", "tab", "nav.home.x", undefined, 7]) assert.equal(navSection(n), null);
+});
+
+test("the menu lists the destinations the owner asked for", () => {
+  assert.deepEqual(SECTIONS.map((s) => s.id), ["home", "kind.m", "kind.s", "cat.1", "cat.2", "cat.3", "cat.4", "cat.5", "explore", "seen"]);
+});
+
+for (const device of ["phone", "tv"]) {
+  for (const on of [true, false]) {
+    test(`shell ${device}, caps ${on ? "on" : "off"}: a valid tree with no drops`, () => {
+      const ctx = device === "phone" ? phoneCtx(on) : tvCtx(on);
+      const tree = shell(ctx, { section: "home", body: BODY });
+      const r = checkScreenTree(tree, "es", undefined, { apiVersion: 35 });
+      assert.deepEqual(r.dropped, []);
+      assert.ok(r.tree && r.tree.type === "scaffold");
+      assert.ok(nodes(tree).some((n) => n.key === "b"), "the body is in");
+    });
+  }
+}
+
+test("phone immersive: Kino's bar and Close are Kino's, the pill and Search clear the insets", () => {
+  const tree = shell(phoneCtx(true), { section: "home", body: BODY });
+  assert.equal(tree.immersive, true);
+  assert.ok(!tree.appBar, "no AppBar");
+  const all = nodes(tree);
+  assert.ok(!all.some(isClose), "no Close of ours");
+  assert.ok(!all.some((n) => n.type === "AppBar"));
+  const pill = all.find((n) => n.key === "menuPill");
+  assert.ok(pill, "the menu pill");
+  assert.equal(pill.onTap, "nav.menu");
+  assert.ok(pos(pill).top >= INSETS.top + 8);
+  assert.ok(pos(pill).left >= INSETS.left + 8);
+  assert.ok(nodes(pill).some((n) => n.type === "Image" && n.url === wordmark()), "the wordmark is in the pill");
+  const holder = all.find((n) => n.key === "searchHolder");
+  assert.ok(holder && nodes(holder).some((n) => n.key === "searchButton" && n.onPressed.go.searchScreen === true), "Search");
+  assert.ok(pos(holder).right >= INSETS.right + 56, "left of Kino's Close");
+  assert.ok(pos(holder).top >= INSETS.top + 8);
+});
+
+test("phone without immersive: one merged bar with the wordmark, a menu button and Search", () => {
+  const tree = shell(phoneCtx(false), { section: "home", body: BODY });
+  assert.ok(!tree.immersive);
+  assert.equal(tree.appBar.type, "AppBar");
+  assert.equal(tree.appBar.mergeWithKinoBar, true);
+  assert.ok(tree.appBar.leading && tree.appBar.leading.onPressed.go.close, "a leading that really exits");
+  const inBar = nodes(tree.appBar);
+  assert.ok(inBar.some((n) => n.type === "Image" && n.url === wordmark()));
+  assert.ok(inBar.some((n) => n.key === "menuButton" && n.onPressed === "nav.menu"));
+  assert.ok(inBar.some((n) => n.key === "searchButton" && n.onPressed.go.searchScreen === true));
+});
+
+test("tv: a top text nav (the active section marked), Search and Más; immersive only with the cap", () => {
+  const on = shell(tvCtx(true), { section: "kind.s", body: BODY });
+  assert.equal(on.immersive, true);
+  const off = shell(tvCtx(false), { section: "kind.s", body: BODY });
+  assert.ok(!off.immersive);
+  for (const tree of [on, off]) {
+    const all = nodes(tree);
+    const nav = all.filter((n) => n.type === "TextButton" && n.key && n.key.startsWith("nav-"));
+    const events = nav.map((n) => n.onPressed);
+    for (const e of ["nav.home", "nav.kind.m", "nav.kind.s", "nav.cat.1", "nav.cat.2", "nav.explore", "nav.menu"]) assert.ok(events.includes(e), e);
+    assert.ok(nav.some((n) => n.onPressed && n.onPressed.go && n.onPressed.go.searchScreen), "Buscar");
+    assert.deepEqual(nav.filter((n) => n.selected).map((n) => n.onPressed), ["nav.kind.s"]);
+    assert.ok(!all.some(isClose), "Kino's Close, not ours");
+  }
+});
+
+test("shell keeps what the caller adds to the root (timers, onBack)", () => {
+  const every = { ms: 1500, event: "tick" };
+  const tree = shell(phoneCtx(true), { section: "home", body: BODY, root: { every } });
+  assert.deepEqual(tree.every, every);
+});
+
+// ---- routing in the plugin ----
+
+const PRE = [["https://voe.test/e/", "voe.test", null]];
+const IMG = ["https://img.test/p/"];
+const movie = (n) => ({ i: String(n), k: "m", t: `Peli ${n}`, y: 2000, g: [15], p: [0, `${n}.jpg`], s: [[0, `m${n}`, "L8"]] });
+const serie = (n) => ({ i: String(n), k: "s", t: `Serie ${n}`, y: 2010, g: [15], p: [0, `${n}.jpg`], e: [[1, 1, [[0, `s${n}`, "L8"]]]] });
+let dir;
+test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-ui-")); });
+test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
+function fresh() {
+  const rel = release();
+  const titles = [...Array.from({ length: 9 }, (_, n) => movie(n + 1)), serie(10), serie(11)];
+  const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: PRE, img: IMG, titles }, { titles: titles.length });
+  rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5 });
+  const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`) });
+  globalThis.kino = { ...kino, secret: () => key };
+}
+const main = { name: "main", params: {} };
+async function ready(extra = {}) {
+  fresh();
+  let state = (await screenEvent({ name: "open", state: {}, route: main, device: "phone" })).state;
+  for (let n = 0; n < 200 && state.syncing; n++) state = { ...state, ...(await screenEvent({ name: "syncTick", state, route: main, device: "phone" })).state };
+  assert.ok(!state.syncing);
+  return { ...state, ...extra };
+}
+
+test("routing: the resolver gate and settings stay std's; the catalog goes through the shell", async () => {
+  const state = await ready();
+  const gate = await screen({ state, ...phoneCtx(true), installed: { [RESOLVER]: false }, route: main });
+  assert.ok(!gate.immersive, "the resolver gate is std's");
+  assert.ok(nodes(gate).some((n) => n.onPressed && n.onPressed.go && n.onPressed.go.installPlugin));
+  const settings = await screen({ state, ...phoneCtx(true), installed, route: { name: "settings", params: {} } });
+  assert.ok(!settings.immersive && !nodes(settings).some((n) => n.key === "menuPill"));
+  const home = await screen({ state, ...phoneCtx(true), installed, route: main });
+  assert.equal(home.immersive, true);
+  assert.ok(nodes(home).some((n) => n.key === "menuPill"));
+  assert.deepEqual(checkScreenTree(home, "es", undefined, { apiVersion: 35 }).dropped, []);
+});
+
+test("routing: without the caps the catalog screen is the merged-bar layout, and the body's timer survives", async () => {
+  const state = await ready({ pending: ["movies"] });
+  const tree = await screen({ state, ...phoneCtx(false), installed, route: main });
+  assert.ok(!tree.immersive);
+  assert.equal(tree.appBar.mergeWithKinoBar, true);
+  assert.equal(tree.every && tree.every.event, "tick", "std's poll while a tab loads");
+});
+
+test("routing: the catalog gate keeps its own bar and no shell", async () => {
+  fresh();
+  const tree = await screen({ state: { ready: true, syncing: true, progress: 0.4 }, ...phoneCtx(true), installed, route: main });
+  assert.ok(!tree.immersive);
+  assert.ok(nodes(tree).some((n) => n.type === "LinearProgressIndicator"));
+});
+
+test("nav events set the section; the menu section lists the destinations", async () => {
+  const state = await ready();
+  const k = await screenEvent({ name: "nav.kind.s", state, route: main, device: "phone" });
+  assert.equal(k.state.section, "kind.s");
+  assert.equal(k.state.tab, "series", "the data of that section is the series tab until the sections are built");
+  const m = await screenEvent({ name: "nav.menu", state, route: main, device: "phone" });
+  assert.equal(m.state.section, "menu");
+  const menu = await screen({ state: { ...state, ...m.state }, ...phoneCtx(true), installed, route: main });
+  const ev = nodes(menu).map((n) => n.onPressed || n.onTap).filter((e) => typeof e === "string");
+  for (const s of SECTIONS) assert.ok(ev.includes("nav." + s.id), s.id);
+  const x = await screenEvent({ name: "nav.explore", state, route: main, device: "phone" });
+  assert.deepEqual(x.route, { push: "explore" });
+});

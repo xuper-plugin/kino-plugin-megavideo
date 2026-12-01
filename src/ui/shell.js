@@ -1,0 +1,106 @@
+// The Cine frame every catalog screen sits in (owner's choice, 2026-12-01): the plugin's own bar-less look when Kino can draw
+// it (`caps` has "immersive"), a merged bar when it cannot.
+//   phone, immersive  full screen: a floating pill "MEGAVIDEO ▾" top-left opens the menu, Search top-right LEFT of Kino's own
+//                     floating Close (the plugin never draws a Close here), both clear of the insets.
+//   phone, degraded   one AppBar merged into Kino's (Close as the leading, the wordmark, a menu button and Search).
+//   tv                a top text nav (MEGAVIDEO · Inicio · Películas · Series · Anime · Doramas · Explorar · Buscar · Más);
+//                     immersive (nav over the body, Kino's Close last in focus) or under Kino's bar.
+// The body is whatever the section draws; the sections themselves are state.section (see SECTIONS / navSection).
+import { caps } from "./caps.js";
+import { wordmark, WORDMARK_ASPECT } from "./brand.js";
+import { nameOf } from "../genres.js";
+
+const PILL_TOP = 8; // dp under the status bar
+const PILL_H = 40;
+const SEARCH_RIGHT = 56; // dp from the edge (past the insets): Kino's 40 dp Close sits at the corner, Search to its left
+const TV_RIGHT = 96; // the nav stops short of Kino's Close
+const SIZES = [16, 24, 32, 40, 48, 64, 80, 96, 120, 160, 200, 240, 320, 400, 480, 560, 640]; // Kino's size scale (a `h` off it is dropped)
+const snap = (n) => SIZES.find((x) => x >= n) || SIZES[SIZES.length - 1];
+
+/** The menu's destinations, in order; `id` is the section (state.section) and the event is "nav." + id. */
+export const SECTIONS = [
+  { id: "home", label: "Inicio", labelEn: "Home" },
+  { id: "kind.m", label: "Películas", labelEn: "Movies" },
+  { id: "kind.s", label: "Series", labelEn: "Series" },
+  ...[1, 2, 3, 4, 5].map((c) => ({ id: "cat." + c, label: nameOf(c, true), labelEn: nameOf(c, false) })),
+  { id: "explore", label: "Explorar", labelEn: "Explore" },
+  { id: "seen", label: "Seguir viendo", labelEn: "Continue watching" },
+];
+const NAV_RE = /^nav\.(home|explore|menu|seen|cat\.\d+|kind\.[ms])$/;
+/** The section a "nav.<section>" event names, or null for any other event. */
+export const navSection = (name) => { const m = typeof name === "string" ? NAV_RE.exec(name) : null; return m ? m[1] : null; };
+
+const SEARCH = { go: { searchScreen: true } }; // Kino's own search screen, as the person's "send me to search"
+const twin = (es, en, k = "labelText") => ({ [k]: es, [k + "En"]: en });
+const mark = (h) => ({ type: "Image", key: "wordmark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h, alt: "MegaVideo", altEn: "MegaVideo" });
+const iconButton = (key, icon, es, en, onPressed) => ({ type: "IconButton", key, icon, ...twin(es, en), ...twin(es, en, "tooltip"), onPressed });
+
+/** The phone's floating menu pill: wordmark and a chevron on a rounded surface, one press opens the menu. */
+function pill(top, left) {
+  return { type: "Row", key: "menuPill", gap: 4, crossAxisAlignment: "center", padding: { top: 0, bottom: 0, left: 12, right: 8 }, h: PILL_H,
+    radius: "full", background: "surface", onTap: "nav.menu", ...twin("Menú", "Menu", "tooltip"),
+    positioned: { top, left },
+    children: [mark(16), { type: "Icon", key: "pillChevron", name: "expand_more" }] };
+}
+
+/** The phone's Search: a round 40 dp holder (positioned) around the button, left of Kino's Close. */
+function searchHolder(top, right) {
+  return { type: "Stack", key: "searchHolder", w: PILL_H, h: PILL_H, radius: "full", background: "surface", positioned: { top, right },
+    children: [iconButton("searchButton", "search", "Buscar", "Search", SEARCH)] };
+}
+
+/** The TV's top text nav; the active section is `selected`. "Más" opens the menu with the rest. */
+function tvNav(section) {
+  const item = (id, label, labelEn, onPressed) => ({ type: "TextButton", key: "nav-" + id, ...twin(label, labelEn), onPressed, ...(id === section ? { selected: true } : {}) });
+  const s = (id) => SECTIONS.find((x) => x.id === id);
+  const go = (id) => item(id, s(id).label, s(id).labelEn, "nav." + id);
+  return { type: "Row", key: "tvNav", gap: 8, crossAxisAlignment: "center", children: [
+    { ...mark(24), key: "tvWordmark" },
+    go("home"), go("kind.m"), go("kind.s"), go("cat.1"), go("cat.2"), go("explore"),
+    item("search", "Buscar", "Search", SEARCH),
+    item("menu", "Más", "More", "nav.menu"),
+  ] };
+}
+
+/**
+ * The frame around `body` (a node or a list of nodes) for [section]. `root` adds fields to the root Scaffold (timers, onBack).
+ * `inset: false` lets the body run under the floating controls (a hero that goes edge to edge); the default pads the top so
+ * the first row clears the pill, Search and the status bar.
+ */
+export function shell(ctx, { section = "home", body, root = {}, inset = true } = {}) {
+  const c = caps(ctx);
+  const tv = ctx && ctx.device === "tv";
+  const nodes = Array.isArray(body) ? body : [body];
+  const { insets } = c;
+  const top = insets.top + PILL_TOP;
+  const fill = { top: 0, left: 0, right: 0, bottom: 0 };
+
+  if (c.immersive) {
+    const head = tv ? PILL_TOP + 56 : top + PILL_H + PILL_TOP;
+    const content = { type: "Column", key: "cineBody", positioned: fill, children: [
+      ...(inset ? [{ type: "Spacer", key: "cineTop", h: snap(head) }] : []),
+      { type: "Column", key: "cineContent", flex: 1, children: nodes },
+    ] };
+    const floating = tv
+      ? [{ ...tvNav(section), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }]
+      : [pill(top, insets.left + 12), searchHolder(top, insets.right + SEARCH_RIGHT)];
+    return { type: "Scaffold", immersive: true, ...root, body: { type: "Stack", key: "cine", children: [content, ...floating] } };
+  }
+
+  if (tv) {
+    return { type: "Scaffold", ...root, body: { type: "Column", key: "cine", children: [tvNav(section), { type: "Column", key: "cineContent", flex: 1, children: nodes }] } };
+  }
+  const appBar = { type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false,
+    leading: { type: "IconButton", key: "close", icon: "close", ...twin("Cerrar", "Close"), onPressed: { go: { close: true } } },
+    title: mark(24),
+    actions: [iconButton("menuButton", "list", "Menú", "Menu", "nav.menu"), iconButton("searchButton", "search", "Buscar", "Search", SEARCH)] };
+  return { type: "Scaffold", ...root, appBar, body: { type: "Column", key: "cine", children: nodes } };
+}
+
+/** A plain list of the destinations (the menu section until menu.js draws its sheet). */
+export function menuBody() {
+  return { type: "Column", key: "menu", gap: 4, padding: 16, children: [
+    { type: "Text", key: "menuTitle", text: "Menú", textEn: "Menu", style: "h4" },
+    ...SECTIONS.map((s) => ({ type: "TextButton", key: "menu-" + s.id, ...twin(s.label, s.labelEn), onPressed: "nav." + s.id })),
+  ] };
+}

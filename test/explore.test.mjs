@@ -70,15 +70,18 @@ async function pick(plugin, state, name, value) {
   return { state, tree: await draw(plugin, state) };
 }
 
-test("each tab has an Explorar button; it pushes the route", async () => {
+test("Explorar is a destination of the Cine menu (phone) and of the TV's top nav; its event pushes the route", async () => {
   const { plugin } = await setup();
   let state = (await plugin.screenEvent({ name: "open", state: {}, route: main, device: "phone" })).state;
   for (let n = 0; n < 5 && state.pending && state.pending.length; n++) state = { ...state, ...(await plugin.screenEvent({ name: "tick", state, route: main, device: "phone" })).state };
-  const tree = await plugin.screen({ state, device: "phone", installed, route: main });
-  const b = nodes(tree).find((n) => n.key === "exploreButton");
-  assert.ok(b, "a button in the bar");
-  assert.equal(b.onPressed, "explore");
-  assert.equal(b.icon, "filter_list");
+  const menu = await plugin.screen({ state: { ...state, section: "menu" }, device: "phone", installed, route: main });
+  const b = nodes(menu).find((n) => n.key === "menu-explore");
+  assert.ok(b, "a menu entry");
+  assert.equal(b.onPressed, "nav.explore");
+  const tv = await plugin.screen({ state, device: "tv", installed, route: main });
+  assert.ok(nodes(tv).some((n) => n.key === "nav-explore" && n.onPressed === "nav.explore"), "a TV nav entry");
+  const r = await plugin.screenEvent({ name: "nav.explore", state, route: main, device: "phone" });
+  assert.deepEqual(r.route, { push: "explore" });
 });
 
 test("no filters: every title, the verified first then the newest, 60 a page, 'Más' by scrolling, a count", async () => {

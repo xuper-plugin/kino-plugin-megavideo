@@ -18,6 +18,7 @@ import { exOf, matches, sorted, exploreTree, DEFAULT as EX_DEFAULT } from "./exp
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
+import { shell, menuBody, navSection } from "./ui/shell.js";
 
 // ---- texts ----
 
@@ -725,6 +726,39 @@ function gateView(state, device, phase) {
   return phase === "syncing" ? { ...tree, every: [{ ms: 1000, event: tickEvent(state) }] } : tree;
 }
 
+/**
+ * The screen once the gates are past: std's own page for the resolver gate and Settings; every catalog screen sits in the Cine
+ * shell (src/ui/shell.js). Until the sections have their own views (P2-P4) a section's body is std's tab body, so the data and
+ * its loading (the tab events, the poll timer) work as before.
+ */
+async function catalogView(c, settings) {
+  if (settings || !(c.installed && c.installed[RESOLVER_REPO])) return standard().screen(c);
+  const section = typeof (c.state || {}).section === "string" ? c.state.section : "home";
+  // Back from any section but the first goes to the first (Kino closes the screen by itself when this call fails)
+  const root = section === "home" ? {} : { onBack: "nav.home" };
+  if (section === "menu") return shell(c, { section, body: menuBody(), root });
+  const t = await standard().screen(c);
+  if (t && t.every) root.every = t.every;
+  return shell(c, { section, body: t.body, root });
+}
+
+/** The std tab a section shows meanwhile: kinds and categories have their own tab, the rest the first. */
+function tabOfSection(section) {
+  const tabs = visibleTabs();
+  const want = section === "kind.m" ? "movies" : section === "kind.s" ? "series" : /^cat\.\d+$/.test(section) ? (TABS.find((x) => x.cat === (Number(section.slice(4)) === 5 ? 1 : Number(section.slice(4)))) || {}).id : null;
+  return (tabs.find((x) => x.id === want) || tabs[0]).id;
+}
+
+/** A "nav.<section>" event: Explorar is its own route, the menu is a section, the others pick a section (and its std tab). */
+async function navigate(ev, section) {
+  if (section === "explore") return { route: { push: "explore" }, state: { ex: exState(ev && ev.state) } };
+  if (section === "menu") return { state: { section } };
+  if (section === "seen") return { state: { section } };
+  const tab = tabOfSection(section);
+  const o = await standard().screenEvent({ ...ev, name: "tab", value: tab });
+  return { state: { ...((o && o.state) || {}), section } };
+}
+
 /** PURE VIEW: only from `state` (Kino forbids network or data access here); screenEvent loads everything. */
 export async function screen(arg) {
   const c = arg && typeof arg === "object" ? arg : {};
@@ -737,7 +771,7 @@ export async function screen(arg) {
     if (state.syncFailed) return gateView(state, device, "failed");
   }
   if (c.route && c.route.name === "explore" && (!c.installed || c.installed[RESOLVER_REPO]) && !state.syncing && !state.syncFailed) return exView(c);
-  const tree = await standard().screen(c);
+  const tree = await catalogView(c, settings);
   // A usable catalog with changes still to apply: the rows are on show and a timer applies them, one step at a time.
   if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && !settings && tree && typeof tree === "object") {
     const own = { ms: state.importing ? 1000 : CATCHUP_MS, event: "catchUp" }; // Kino's floor is 1 s
@@ -898,6 +932,7 @@ export async function screenEvent(ev) {
       case "close_screen":
         return { close: true };
       default:
+        if (navSection(name)) return navigate(ev, navSection(name));
         if (typeof name === "string" && Object.hasOwn(EX_EVENTS, name)) {
           const v = ev && ev.value !== undefined ? ev.value : ev && ev.arg;
           const ex = exOf(EX_EVENTS[name](exState(ev && ev.state), typeof v === "boolean" ? v : String(v == null ? "all" : v)), exGenres());

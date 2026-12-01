@@ -1,7 +1,7 @@
 {
   "id": "megavideo",
   "name": "MegaVideo",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "telemetry": true,
   "apiVersion": 35,
   "entry": "plugin.js",
@@ -39,7 +39,7 @@
   "theme": {
     "accent": "#6B47F5",
     "onAccent": "#FFFFFF",
-    "background": "#0B0A14",
+    "background": "#0B0A10",
     "surface": "#161425",
     "highlight": "#C9BBFF"
   },
