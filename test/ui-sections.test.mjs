@@ -393,20 +393,34 @@ test("the degraded phone's arrow does what the system Back does: to the first se
   assert.equal(menuView(ctx("phone", null, { from: "kind.s" })).appBar.leading.onPressed, "nav.kind.s", "the menu: where it was opened");
 });
 
-test("the menu opened from Explorar comes back to Explorar, and Inicio is not the one marked", async () => {
-  const tree = menuView(ctx("phone", ON, { section: "menu", from: "explore" }));
-  assert.equal(tree.onBack, "nav.explore");
-  assert.deepEqual(nodes(tree).filter((n) => n.type === "ListTile" && n.trailing).map((n) => n.key), ["menu-explore"]);
+test("Back never loops between the menu and Explorar: the section under Explorar is kept, whichever way Explorar was reached", async () => {
   const plugin = await setup(60);
-  let state = (await plugin.screenEvent(ev("open", {}))).state;
   const explore = { name: "explore", params: {} };
-  const r = await plugin.screenEvent(ev("nav.menu", state, { route: explore }));
-  assert.equal(r.state.section, "menu");
-  assert.equal(r.state.from, "explore");
-  assert.deepEqual(r.route, { pop: true });
-  state = { ...state, ...r.state };
-  const back = await plugin.screenEvent(ev("nav.explore", state));
-  assert.deepEqual(back.route, { push: "explore" }, "Back from the menu opens Explorar again");
+  const apply = async (state, name, route) => { const r = await plugin.screenEvent(ev(name, state, route ? { route } : {})); return { state: { ...state, ...r.state }, r }; };
+  let { state } = await apply((await plugin.screenEvent(ev("open", {}))).state, "nav.kind.s");
+  // series -> Explorar -> menu: Back of the menu is the series section, Explorar is gone
+  let step = await apply(state, "nav.explore");
+  assert.deepEqual(step.r.route, { push: "explore" });
+  assert.equal(step.state.section, "kind.s", "the section under Explorar stays");
+  step = await apply(step.state, "nav.menu", explore);
+  assert.deepEqual(step.r.route, { pop: true });
+  assert.equal(step.state.section, "menu");
+  assert.equal(step.state.from, "kind.s");
+  assert.equal(menuView(ctx("phone", ON, step.state)).onBack, "nav.kind.s");
+  const back = await apply(step.state, "nav.kind.s");
+  assert.equal(back.state.section, "kind.s");
+  assert.ok(!back.r.route, "no Explorar on top");
+  // menu -> Explorar (its tile) -> the system Back pops the route: the screen under it is the section the menu came from, not the menu
+  let m = await apply(back.state, "nav.menu");
+  assert.equal(m.state.from, "kind.s");
+  let e = await apply(m.state, "nav.explore");
+  assert.deepEqual(e.r.route, { push: "explore" });
+  assert.equal(e.state.section, "kind.s", "popping Explorar lands on the section, not on the menu");
+  assert.ok(e.state.section !== "menu");
+  // and the menu opened again from there still comes back to the section
+  const again = await apply(e.state, "nav.menu", explore);
+  assert.equal(again.state.from, "kind.s");
+  assert.equal(menuView(ctx("phone", ON, { section: "menu", from: "kind.s" })).onBack, "nav.kind.s");
 });
 
 test("nav names: only the five categories; a section the state names wrongly is the first section, never an endless load", async () => {

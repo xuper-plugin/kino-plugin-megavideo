@@ -513,9 +513,11 @@ async function catalogView(c, settings) {
 async function navigate(ev, section) {
   const state = (ev && ev.state) || {};
   const route = ev && ev.route && (ev.route.name === "explore" || ev.route.name === "settings") ? ev.route.name : null;
-  if (section === "explore") return route === "explore" ? { state: {} } : { route: { push: "explore" }, state: { ex: exState(state) } };
-  // the menu remembers where it was opened (Back returns there): Explorar is a route, not a section
-  const from = route === "explore" ? "explore" : fromOf(state.section === "menu" ? state : { from: state.section });
+  // the section under a pushed Explorar is the one it came from (never the menu): popping Explorar lands there
+  const under = state.section === "menu" ? fromOf(state) : fromOf({ from: state.section });
+  if (section === "explore") return route === "explore" ? { state: {} } : { route: { push: "explore" }, state: { ex: exState(state), section: under } };
+  // the menu remembers where it was opened (Back returns there); from Explorar that is the section under it
+  const from = under;
   const out = { state: { section, homeLoad: homeStale(), homeFailed: false, ...(section === "menu" ? { from } : {}) } };
   return route ? { ...out, route: { pop: true } } : out;
 }
