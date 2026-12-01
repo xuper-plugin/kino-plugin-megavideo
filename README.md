@@ -1,8 +1,9 @@
 # MegaVideo
 
 A [Kino](https://github.com/kinotvapp/kino-plugin-archive) plugin: movies and series from many sources in one catalog that
-updates itself. **In preparation**: the plugin is a skeleton for now; its catalog is already published in this
-repository's [`catalog` release](../../releases/tag/catalog).
+updates itself, from this repository's [`catalog` release](../../releases/tag/catalog). **In testing**: not listed in
+Kino's plugin store yet (`discoverable: false`). It plays through
+[Kino Resolver](https://github.com/xuper-plugin/kino-plugin-kino-resolver), which the plugin asks to install.
 
 ## The catalog (release `catalog`)
 
@@ -80,7 +81,15 @@ and ~120 days of chunks stay in the release.
 
 ## Develop
 
+The code lives in `src/` (`src/catalog/`: `release.js` reads and opens the sealed files, `records.js` turns them into
+`kino.catalog` records, `sync.js` applies the rule above one bounded step at a time); `plugin.js` is generated from it.
+
 ```
-node sdk/validate.mjs .
-node --test test/plugin.test.mjs
+npm install
+npm run build        # src/ -> plugin.js
+npm test             # node --test test/*.test.mjs
+npm run validate     # build + node sdk/validate.mjs . --repo xuper-plugin/kino-plugin-megavideo
 ```
+
+`test/catalog.test.mjs` reads the live release and runs only where `.kino-secrets.json` holds the plain catalog key (see
+"Sealed files"); every other test uses sealed fixtures built in the test.
