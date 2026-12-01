@@ -92,11 +92,11 @@ and ~120 days of chunks stay in the release.
 
 ### What the screen shows
 
-- **Tabs**: Películas, Series, Anime, Doramas, Documentales, Animados (a tab with no titles is not shown; Donghua is a row
-  inside Anime, and the Anime tab shows when Anime or Donghua has titles). Each has a slider (titles with a backdrop, `ok` first; std shows at most its `MAX_SLIDES`) and rows of at
-  most 12: the newest, then a genre per row, the most populated first. A category tab has Películas and Series of that
-  category, then its genres. Refs: `browse:g:<m|s|a|c<cat>>:<code>` (one kind, both kinds, or a genre inside a category tab); the first
-  refs with names (`browse:genre:...`) still answer.
+- **Sections** (the Cine interface, below): Inicio, Películas, Series, Anime (Donghua is a row inside it), Doramas, Documentales,
+  Animados, Donghua, Explorar and Seguir viendo. A kind or a category has a hero (titles with a backdrop) and rows of at most 12: the
+  newest, then a genre per row (at most 6, the most populated first). A category has its history, its Películas and Series, then its
+  genres. Refs: `browse:g:<m|s|a|c<cat>>:<code>` (one kind, both kinds, or a genre inside a category); the first refs with names
+  (`browse:genre:...`) still answer.
 - **Only what plays**: a row shows the `ok` titles first, and only them when there are 6 or more; with fewer it is
   completed with the newest unverified. A movie whose copies ALL failed on this phone (not for lack of time) is hidden for
   7 days (`noCopy` in `kino.storage`, at most 500, cleared when it plays). That error carries
@@ -106,7 +106,7 @@ and ~120 days of chunks stay in the release.
   tab pages at most 300) and `cats` (counts, to know the tabs). "Ver todo" of a genre of a kind goes through its bucket
   first, then the (2000-id) genre list. Lists are keyed by genre code. `listsV` marks the format: a catalog made by an
   older plugin is installed again (the base is fast to install now).
-- **Explorar**: a button in each tab's bar opens the route `explore`: Tipo, Categoría, Género, Año (the last 8 years and
+- **Explorar**: its menu entry (the TV's nav too) opens the route `explore`, drawn inside the Cine frame: Tipo, Categoría, Género, Año (the last 8 years and
   decades), Idioma, Solo verificados, Orden (más nuevos with the verified first, año, A-Z) and "Limpiar filtros", with a
   count and a `titleGrid` of 60 per page that grows by scrolling. The lists are `facets` (kind, year and language buckets,
   600 ids per part) and `genres`, intersected; the titles are read to check every filter and sorted in memory (A-Z is a
@@ -124,13 +124,40 @@ and ~120 days of chunks stay in the release.
 - **Curated rows** (`index.home`, a small sealed file read with the index and kept in `kino.storage` under `home`, at most 50 KB):
   `{ v: 1, at, rows: [{ r, ids }] }`, row codes 1 Tendencias, 2 Películas en tendencia, 3 Series en tendencia, 4 Nuevos
   capítulos este mes, 5 Estrenos, 6 Series estrenadas este mes, 7 y 8 Las más vistas (películas, series), at most 40 ids each.
-  They come first on Kino's home and on the Películas / Series tabs (the rows of the tab's kind, and the mixed row cut to
-  it): only titles that are imported and not hidden, and only rows with 4 or more. "Ver todo": `browse:h:<m|s|a>:<row>`.
+  They come first on Kino's home; the Cine home reads rows 1, 4 and 5 and the Películas / Series sections also 2 and 3 (their own
+  Top 10 and hero), with the mixed row cut to the section's kind: only titles that are imported and not hidden, and only rows with 4 or more. "Ver todo": `browse:h:<m|s|a>:<row>`.
   An index without `home`, a download that fails or a file that does not match keeps the last rows.
 - **Seguir viendo**: the plugin's own history (no `library` permission): a `resolve` that gives a stream stores
   `{ id, kind, s?, e?, at }` in `kino.storage` (`seen1`, 40 titles, newest first, a series by its latest episode; Kino
-  sometimes preloads the next one, which counts). First row on home() and on the kind's tab (and the category's), a series
-  card with the badge "T1 · E5" ("S1 · E5"). A card cannot carry an episode ref (it opens the title's page).
+  sometimes preloads the next one, which counts). First row on home() and on the kind's and category's sections, and the whole list as a grid in Seguir viendo; a series
+  card has the badge "T1 · E5" ("S1 · E5"; the badge is written at load, so a change of the app's language reads the data again).
+  A card cannot carry an episode ref (it opens the title's page); "Ver ahora" on a series is `go.play` of its `s:<id>` ref, and Kino
+  opens the series page, which offers to go on.
+
+### The Cine interface (`src/ui/`)
+
+MegaVideo draws its own screens (std stays for the resolver's install gate and Settings): a phone and a TV layout over the same
+data, with Kino's apiVersion 35 screen capabilities detected at run time.
+
+- **Frame** (`shell.js`): with `caps` `immersive` (Kino 0.9.94) the screen is full bleed: a floating pill "MEGAVIDEO ▾" top left opens the
+  menu, Search (Kino's own `go.searchScreen`) sits left of Kino's floating Close, all clear of `insets`. The TV has a top text nav
+  (Inicio · Películas · Series · Anime · Doramas · Explorar · Buscar · Más). Without the capabilities (an older Kino, or a build that
+  lacks them) it degrades to one merged AppBar (arrow, wordmark, menu, Search, Ajustes), a static backdrop and no safe-area
+  padding; nothing is unreachable. `searchScreen` opens Kino's search, which is not narrowed to MegaVideo.
+- **Home and sections** (`home.js`, `tv.js`, `section.js`, `rows.js`, `hero.js`): the hero carousel, Seguir viendo, Top 10 (giant
+  numbers: small PNGs from `scripts/render-ui-art.mjs`), Nuevos capítulos, "¿Qué te provoca?", Estrenos and the rest. On the TV
+  with `focusDetails` the backdrop, title, line and play button are slots Kino fills from the focused card's `focusData` (no call to
+  the plugin). Menu (`menu.js`): every destination plus Ajustes, Back returns to where it was opened.
+- **Data** (`src/data/home.js`): a pure view of `HomeData`, read by an event (`homeTick`) and kept in memory and in `kino.storage`
+  (`ui1:home`, up to 900 000 characters; a copy that had to be cut is marked `partial` and read again after a restart). The data
+  is read again when the catalog, the curated rows, the history, the hidden titles or the language change, or after 10 minutes.
+- **Limits and cache**: every tree has at most 600 nodes, 24 animated nodes and depth headroom of 2; `sectionTree` keeps the tree of
+  each (section, device, caps, data version) so a revisit is the same object.
+- **Insets**: the rows clear side insets up to 48 dp (the top of Kino's spacing scale: a padding off it is dropped); the hero's text is
+  positioned and clears any inset.
+- **Measured** (`test/ui-sections.test.mjs`, a 40 000-title catalog, Node): a `nav.*` event answers in under 1 ms; with the data load and
+  the first draw a section switch takes about 10-35 ms; the home data is about 79 000 characters. Largest trees: phone 123 nodes
+  (Inicio, caps off; 122 with caps), a kind section 88; TV 79 (Inicio).
 
 ## Develop
 
