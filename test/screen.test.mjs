@@ -39,7 +39,7 @@ function fresh({ lang, broken = false, chunk = false } = {}) {
 
 /** The index with a chunk (seq 6..7: a second copy for title 1) after the base. */
 function pendingChunk(rel, part) {
-  const c = rel.put("chunk-1-6-7.json.gz.enc", { v: 1, type: "chunk", n: 1, from: 6, to: 7, pre: PRE, img: IMG, titles: [], servers: [["1", null, null, 0, "m1b", "E4", 1]] }, { n: 1, from: 6, to: 7, sealed: false });
+  const c = rel.put("chunk-1-6-7.json.gz.enc", { v: 1, type: "chunk", n: 1, from: 6, to: 7, pre: PRE, img: IMG, titles: [{ i: "99", k: "m", t: "Peli 99", y: 2001, g: "Drama", p: [0, "99.jpg"] }], servers: [["1", null, null, 0, "m1b", "E4", 1], ["99", null, null, 0, "m99", "L8", 1]] }, { n: 1, from: 6, to: 7, sealed: false });
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 7, at: "2026-12-02T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [c], oldest: 6 });
 }
 
@@ -206,4 +206,49 @@ test("the gate shows the step's label, and an indeterminate bar until the first 
   const bar = t0.find((n) => n.type === "LinearProgressIndicator");
   assert.equal(bar.value, undefined);
   assert.ok(t0.some((n) => n.type === "Text" && n.text === "Descargando…"), "the step's label");
+});
+
+const gateTicks = async (state) => (await tickUntilReady({ ...state, syncing: true })).state;
+
+test("a catch-up tick whose step reinstalls the base sends the person to the gate, whose ticks finish it", async () => {
+  const { kino, rel } = fresh();
+  await tickUntilReady((await open()).state);
+  rel.setIndex({ ...rel.index, schema: 2 }); // the catalog's format changed: the next step clears and reinstalls
+  kino.storage.remove("indexAt");
+  const o = await open();
+  assert.ok(!o.state.syncing, "open stays local");
+  const t = await screenEvent({ name: "catchUp", state: o.state, route: main, device: "phone" });
+  assert.equal(t.state.syncing, true);
+  assert.equal(t.state.catchUp, false);
+  const end = await gateTicks({ ...o.state, ...t.state });
+  assert.equal(end.syncing, false);
+  assert.equal(kino.storage.get("schema"), "2");
+});
+
+test("`open` never reads the index (no network wait); the first catchUp tick does when it is stale", async () => {
+  const { kino, rel } = fresh();
+  await tickUntilReady((await open()).state);
+  kino.storage.remove("indexAt");
+  rel.reset();
+  const o = await open();
+  assert.equal(o.state.catchUp, true);
+  assert.equal(rel.fetches["index.json"], undefined);
+  await screenEvent({ name: "catchUp", state: o.state, route: main, device: "phone" });
+  assert.equal(rel.fetches["index.json"], 1);
+});
+
+test("when the catch-up ends having applied changes, the rows reload and the new title shows", async () => {
+  const { kino, publish } = fresh();
+  let state = (await tickUntilReady((await open()).state)).state;
+  const before = JSON.stringify(await screen({ state, device: "phone", installed, route: main }));
+  assert.ok(!before.includes("Peli 99"));
+  publish();
+  kino.storage.remove("indexAt");
+  state = { ...state, ...(await open()).state };
+  for (let n = 0; n < 20 && state.catchUp; n++) state = { ...state, ...(await screenEvent({ name: "catchUp", state, route: main, device: "phone" })).state };
+  assert.equal(state.catchUp, false);
+  assert.ok(Array.isArray(state.pending) && state.pending.length, "the tab is queued to load again");
+  for (let n = 0; n < 5 && state.pending.length; n++) state = { ...state, ...((await screenEvent({ name: "tick", state, route: main, device: "phone" })) || {}).state };
+  const fin = JSON.stringify(await screen({ state, device: "phone", installed, route: main }));
+  assert.ok(fin.includes("Peli 99"));
 });

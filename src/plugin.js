@@ -445,16 +445,23 @@ export async function screenEvent(ev) {
       case "open": {
         // No catalog (or an import in flight): the gate prepares it, with no tap needed.
         if (!status().ready) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
-        // A catalog the person can already use: its rows at once; the changes are taken in by the catchUp timer.
-        try { await ensureFresh(); } catch (e) { try { kino.log("refresh failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ } }
+        // A catalog the person can already use: its rows at once, all local; the catchUp timer reads the index and takes in changes.
         return ready(ev, { syncing: false, catchUp: true });
       }
       case "catchUp": {
         // Only a catalog that went away (a new base cleared it) sends the person back to the gate.
-        if (!status().ready) return { state: { syncing: true, syncFailed: false, catchUp: false, progress: progressNow() } };
+        const gate = (label) => ({ state: { syncing: true, syncFailed: false, catchUp: false, progress: progressNow(), ...(label ? { label } : {}) } });
+        if (!status().ready) return gate();
         try {
+          try { await ensureFresh(); } catch (e) { try { kino.log("refresh failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ } }
+          const seq = kino.storage.get("seq");
           const r = await step();
-          return { state: { catchUp: !r.done && status().ready } };
+          if (!status().ready) return gate(r.label); // the step started a new base: the gate's ticks finish it
+          if (!r.done) return { state: { catchUp: true } };
+          if (kino.storage.get("seq") === seq) return { state: { catchUp: false } };
+          // changes were applied: the loaded rows are read again, so the new titles show without reopening
+          const o = await standard().screenEvent({ ...ev, name: "retry" });
+          return { state: { catchUp: false, ...((o && o.state) || {}) } };
         } catch (e) {
           try { kino.log("catchUp failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
           return { state: { catchUp: false } };

@@ -1937,21 +1937,27 @@ async function screenEvent(ev) {
     switch (name) {
       case "open": {
         if (!status().ready) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
-        try {
-          await ensureFresh();
-        } catch (e) {
-          try {
-            kino.log("refresh failed: " + (e && (e.code || e.message) || e));
-          } catch {
-          }
-        }
         return ready(ev, { syncing: false, catchUp: true });
       }
       case "catchUp": {
-        if (!status().ready) return { state: { syncing: true, syncFailed: false, catchUp: false, progress: progressNow() } };
+        const gate = (label2) => ({ state: { syncing: true, syncFailed: false, catchUp: false, progress: progressNow(), ...label2 ? { label: label2 } : {} } });
+        if (!status().ready) return gate();
         try {
+          try {
+            await ensureFresh();
+          } catch (e) {
+            try {
+              kino.log("refresh failed: " + (e && (e.code || e.message) || e));
+            } catch {
+            }
+          }
+          const seq = kino.storage.get("seq");
           const r = await step();
-          return { state: { catchUp: !r.done && status().ready } };
+          if (!status().ready) return gate(r.label);
+          if (!r.done) return { state: { catchUp: true } };
+          if (kino.storage.get("seq") === seq) return { state: { catchUp: false } };
+          const o = await standard().screenEvent({ ...ev, name: "retry" });
+          return { state: { catchUp: false, ...o && o.state || {} } };
         } catch (e) {
           try {
             kino.log("catchUp failed: " + (e && (e.code || e.message) || e));
