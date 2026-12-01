@@ -4,8 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkScreenTree, countNodes } from "../sdk/screen.mjs";
 import { heroSlides } from "../src/ui/hero.js";
-import { top10, moodTiles } from "../src/ui/rows.js";
-import { homeView } from "../src/ui/home.js";
+import { top10, moodTiles, moodsNode } from "../src/ui/rows.js";
+import { homeView, isHomeTick, homeTickEvent } from "../src/ui/home.js";
 
 const INSETS = { top: 37, bottom: 24, left: 8, right: 12 };
 const ctx = (on, state = {}) => ({ device: "phone", state, ...(on ? { caps: ["immersive", "focusDetails"], insets: INSETS } : {}) });
@@ -253,7 +253,7 @@ test("home data: the languages of a title, its first genre and the episode of a 
   assert.equal(all.find((n) => n.key === "slideLangs-m1").text, "Latino · Subtitulado", "in the fixed order, whatever the order of the record");
   assert.ok(!all.some((n) => n.key === "slideLangs-m3"), "no languages known, no line");
   assert.equal(all.find((n) => n.key === "slideSub-s4").text, "Serie · 2010 · Drama");
-  assert.deepEqual(all.find((n) => n.key === "watch-s4").onPressed.go.play.ref, "e:4:1:1", "a series with history goes on from its episode");
+  assert.deepEqual(all.find((n) => n.key === "watch-s4").onPressed.go.title.ref, "s:4", "a series with history opens its own page (Kino offers the resume)");
 });
 
 // ---- review follow-ups: depth, the timer, the data's freshness, the mosaic, the insets ----
@@ -322,4 +322,18 @@ test("degraded phone: the arrow in the bar is labelled Atrás / Back (it leaves 
   assert.equal(lead.icon, "arrow_back");
   assert.equal(lead.labelText, "Atrás");
   assert.equal(lead.labelTextEn, "Back");
+});
+
+test("moods on the phone: each tile of the 2-column mosaic fills its cell (text would wrap it); the TV's row keeps its width", () => {
+  const tiles = nodes(homeView(ctx(true), full())).filter((n) => n.key && n.key.startsWith("mood-") && n.onTap);
+  assert.equal(tiles.length, 6);
+  assert.ok(tiles.every((n) => n.fill === true));
+  const row = nodes(moodsNode({ row: true })).filter((n) => n.key && n.key.startsWith("mood-") && n.onTap);
+  assert.ok(row.every((n) => n.w === 160 && !n.fill));
+});
+
+test("isHomeTick: homeTick and homeTick.<n> only (the names homeTickEvent gives), not homeTick-1 or other text", () => {
+  for (const n of ["homeTick", "homeTick.1", "homeTick.42"]) assert.equal(isHomeTick(n), true, n);
+  for (const n of ["homeTick-1", "homeTick.", "homeTick.x", "homeTicks", "xhomeTick", "tick", undefined, 7]) assert.equal(isHomeTick(n), false, String(n));
+  assert.equal(isHomeTick(homeTickEvent({ homeGen: 3 })), true);
 });

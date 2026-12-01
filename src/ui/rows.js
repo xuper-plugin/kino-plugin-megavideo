@@ -68,7 +68,7 @@ export function top10Node(items, { h = 160, focus } = {}) {
  * (the TV: a D-pad moves along a row).
  */
 export function moodsNode({ row = false } = {}) {
-  const tile = (m, i) => ({ type: "Column", key: "mood-" + m.code, ...(row ? { w: 160 } : {}), h: 80, radius: "medium", background: MOOD_ROLES[i % MOOD_ROLES.length], align: "center", justify: "center",
+  const tile = (m, i) => ({ type: "Column", key: "mood-" + m.code, ...(row ? { w: 160 } : { fill: true }), h: 80, radius: "medium", background: MOOD_ROLES[i % MOOD_ROLES.length], align: "center", justify: "center",
     onTap: { go: { browse: { ref: "browse:g:a:" + m.code, title: nameOf(m.code, true), titleEn: nameOf(m.code, false) } } },
     children: [{ type: "Text", key: "moodLabel-" + m.code, style: "h5", bold: true, textAlign: "center", ...twin(m.label, m.labelEn) }] });
   return { type: "Column", key: "moods", gap: 8, children: [

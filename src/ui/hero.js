@@ -65,13 +65,11 @@ const twin = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
 const titleGo = (s) => ({ ref: s.ref, kind: s.kind, id: s.id, title: s.title });
 
 /**
- * What "Ver ahora" does: a movie plays; a series opens its title page, or goes on from the episode in Seguir viendo when the
- * person has history for it (the episode's own ref, as the plugin's resolve reads it).
+ * What "Ver ahora" does: a movie plays; a series opens its title page (its own `s:<id>` ref), where Kino offers to go on from the
+ * episode in the history. A screen's go cannot start one of the plugin's own episodes (`e:` refs), so none is named here.
  */
 export function watchAction(s) {
-  if (s.kind !== "series") return { go: { play: titleGo(s) } };
-  if (s.resume) return { go: { play: { ref: `e:${s.ref.slice(2)}:${s.resume[0]}:${s.resume[1]}`, kind: s.kind, id: s.id, title: s.title } } };
-  return { go: { title: titleGo(s) } };
+  return s.kind !== "series" ? { go: { play: titleGo(s) } } : { go: { title: titleGo(s) } };
 }
 const FILL = { top: 0, left: 0, right: 0, bottom: 0 };
 

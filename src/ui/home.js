@@ -16,7 +16,7 @@ const gen = (state) => { const n = Math.trunc(Number(state && state.homeGen)); r
  */
 export const homeTickEvent = (state) => (gen(state) > 0 ? `${HOME_TICK}.${gen(state)}` : HOME_TICK);
 /** Whether [name] is a load timer's event (any generation). */
-export const isHomeTick = (name) => /^homeTick([.-]\d+)?$/.test(String(name));
+export const isHomeTick = (name) => /^homeTick(\.\d+)?$/.test(String(name));
 /** The next generation of the timer's name, for Retry. */
 export const nextHomeGen = (state) => gen(state) + 1;
 

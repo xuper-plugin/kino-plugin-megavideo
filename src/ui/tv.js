@@ -18,18 +18,16 @@ const twin = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
 const titleGo = (s) => ({ ref: s.ref, kind: s.kind, id: s.id, title: s.title });
 
 /**
- * What Kino shows when [card] has the focus: its backdrop, title, line (type, year, genre, languages) and the ref its play button
- * opens. A series has no ref but the episode to go on from: "Ver ahora" never plays a series' own ref (it has no stream).
+ * What Kino shows when [card] has the focus: its backdrop, title, line (type, year, genre, languages) and what its play button
+ * opens: the card's own ref, kind and id (a series' own `s:<id>`: its page offers to go on from the history).
  */
 export function focusDataOf(data, card) {
   const l = lineOf(data, card);
-  const resume = card.kind === "series" && data && data.resume ? data.resume[card.id] : null;
-  const ref = card.kind === "series" ? (resume ? `e:${card.ref.slice(2)}:${resume[0]}:${resume[1]}` : "") : card.ref;
   return {
     ...(card.backdrop ? { backdrop: card.backdrop } : {}),
     title: card.title, titleEn: card.title,
     subtitle: [l.sub, l.langs].filter(Boolean).join(" · "), subtitleEn: [l.subEn, l.langsEn].filter(Boolean).join(" · "),
-    ...(ref ? { ref } : {}),
+    ref: card.ref, kind: card.kind, id: card.id,
   };
 }
 
@@ -42,17 +40,21 @@ export function tvHomeView(ctx, data, { section = "home", kind } = {}) {
   const slides = heroSlides(data, kind);
 
   let first = null; // the first card that took part: what Kino shows before anything has the focus
-  const focus = (card) => { const f = focusDataOf(data, card); if (!first) first = { card, f }; return f; };
+  let firstBackdrop = ""; // the first backdrop of any card: the slot's picture when the first card has none
+  const focus = (card) => { const f = focusDataOf(data, card); if (!first) first = { card, f }; if (!firstBackdrop && f.backdrop) firstBackdrop = f.backdrop; return f; };
   const rows = homeRows(data, kind, { topH: POSTER_H, moodsRow: true, ...(fd ? { focus } : {}) });
 
   // what the slots hold at first (Kino reads the first focusData itself; the same here keeps the screen right until it does)
-  const lead = fd && first ? { title: first.f.title, sub: first.f.subtitle, subEn: first.f.subtitleEn, backdrop: first.f.backdrop, slide: { ...first.card, resume: data.resume && data.resume[first.card.id] } }
+  const lead = fd && first ? { title: first.f.title, sub: first.f.subtitle, subEn: first.f.subtitleEn, backdrop: first.f.backdrop, slide: first.card }
     : slides[0] ? { title: slides[0].title, sub: [slides[0].sub, slides[0].langs].filter(Boolean).join(" · "), subEn: [slides[0].subEn, slides[0].langsEn].filter(Boolean).join(" · "), backdrop: slides[0].backdrop, slide: slides[0] }
       : null;
   const slot = (name) => (fd ? { focusSlot: name } : {});
 
+  // with the slots the backdrop is always there (Kino swaps its picture on focus, and a card with none keeps the last): the first
+  // picture of any card or slide, none only when nothing has one
+  const backdrop = lead && (lead.backdrop || (fd ? firstBackdrop || (slides.find((s) => s.backdrop) || {}).backdrop : "")) || "";
   const back = [
-    ...(lead && lead.backdrop ? [{ type: "Image", key: "tvBackdrop", url: lead.backdrop, fit: "cover", alt: lead.title, altEn: lead.title, positioned: FILL, ...slot("backdrop") }] : []),
+    ...(lead && backdrop ? [{ type: "Image", key: "tvBackdrop", url: backdrop, fit: "cover", alt: lead.title, altEn: lead.title, positioned: FILL, ...slot("backdrop") }] : []),
     { type: "Image", key: "tvScrimRight", url: scrimRight(), fit: "cover", alt: "", altEn: "", positioned: FILL },
     { type: "Image", key: "tvScrimDown", url: scrimDown(), fit: "cover", alt: "", altEn: "", positioned: { left: 0, right: 0, bottom: 0, height: 320 } },
   ];

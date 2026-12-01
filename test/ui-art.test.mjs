@@ -44,18 +44,18 @@ function decode(buf) {
   return head;
 }
 
-test("art: the scrims fit 2 KB each, the numbers 3 KB each and 30 KB together; all of them are valid PNGs", () => {
-  assert.ok(bytes(SCRIM_DOWN).length <= 2048 && bytes(SCRIM_RIGHT).length <= 2048);
+test("art: the scrims fit 2048 PNG bytes each; each number is at most 3072 data-URL characters (the whole \"data:image/png;base64,...\" string) and all together 30720; all valid PNGs", () => {
+  assert.ok(bytes(SCRIM_DOWN).length <= 2048 && bytes(SCRIM_RIGHT).length <= 2048, "scrims: PNG bytes");
   let total = 0;
   for (const [url, aspect] of NUMBERS) {
-    const n = bytes(url).length;
-    assert.ok(n <= 3072, "number " + n);
+    const n = url.length; // data-URL characters, as Kino counts an image's size
+    assert.ok(n <= 3072, "number: " + n + " data-URL characters");
     total += n;
     const h = decode(bytes(url));
     assert.equal(aspect, `${h.w}:${h.h}`);
   }
   assert.equal(NUMBERS.length, 10);
-  assert.ok(total <= 30 * 1024, "total " + total);
+  assert.ok(total <= 30 * 1024, "total: " + total + " data-URL characters");
   assert.deepEqual(decode(bytes(SCRIM_DOWN)), { w: 1024, h: 64, bits: 8, color: 3 });
   assert.equal(decode(bytes(SCRIM_RIGHT)).w, 64);
 });
@@ -84,13 +84,13 @@ test("hero: the scrim is one stretched picture, not stacked surface boxes; the t
   assert.deepEqual(check({ type: "Scaffold", body: { type: "Column", children: [tree] } }).dropped, []);
 });
 
-test("watchAction: a movie plays; a series opens the title page, or goes on from its episode in Seguir viendo", () => {
+test("watchAction: a movie plays; a series opens its title page by its own s: ref, with or without history (a go cannot start an e: episode)", () => {
   const m = heroSlides(data([card(1)]))[0];
   assert.deepEqual(watchAction(m), { go: { play: { ref: "m:1", kind: "movie", id: "m1", title: "Titulo 1" } } });
   const s = heroSlides(data([card(7, { kind: "series" })]))[0];
   assert.deepEqual(watchAction(s), { go: { title: { ref: "s:7", kind: "series", id: "s7", title: "Titulo 7" } } });
   const r = heroSlides(data([card(7, { kind: "series" })], { resume: { s7: [2, 5] } }))[0];
-  assert.deepEqual(watchAction(r), { go: { play: { ref: "e:7:2:5", kind: "series", id: "s7", title: "Titulo 7" } } });
+  assert.deepEqual(watchAction(r), { go: { title: { ref: "s:7", kind: "series", id: "s7", title: "Titulo 7" } } });
   const all = nodes(heroView(ctx, [s]));
   assert.ok(all.find((n) => n.key === "watch-s7").onPressed.go.title, "the button of a series with no history opens its page");
 });

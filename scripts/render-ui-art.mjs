@@ -62,7 +62,7 @@ function ramp(w, h, stops, across) {
 // ---- the digits: strokes (centre lines in a 40 x 80 box) thickened to a rounded stroke, with an outline around ----
 const R = 8; // half the stroke
 const O = 3; // outline width
-const S = 2.5; // pixels per unit
+const S = 1.9; // pixels per unit
 const PAD = R + O + 1;
 const ADVANCE = 62; // from one digit to the next
 const arc = (cx, cy, rx, ry, a0, a1, n = 24) => Array.from({ length: n + 1 }, (_, i) => { const a = ((a0 + ((a1 - a0) * i) / n) * Math.PI) / 180; return [cx + rx * Math.cos(a), cy - ry * Math.sin(a)]; });

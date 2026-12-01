@@ -77,16 +77,18 @@ test("focusDetails on: every card carries focusData with its backdrop, title, li
   assert.ok(!tops.find((n) => n.key === "top-m2").focusData.backdrop, "a title with no backdrop sends none: the slot keeps the last one");
 });
 
-test("focusData: the line has type, year, genre and the languages (both languages of the app); a series goes on from its episode", () => {
+test("focusData: the line has type, year, genre and the languages (both languages of the app); kind, id and the card's own ref (a series' s:<id>)", () => {
   const d = full();
   const m = focusDataOf(d, card(1));
   assert.equal(m.subtitle, "Película · 2020 · Drama · Latino · Castellano");
   assert.equal(m.subtitleEn, "Movie · 2020 · Drama · Latin Spanish · Castilian");
   assert.equal(m.ref, "m:1");
-  assert.equal(focusDataOf(d, card(30, { kind: "series" })).ref, "e:30:1:2", "with history: the episode");
-  const bare = focusDataOf(d, card(40, { kind: "series" }));
-  assert.ok(!("ref" in bare), "no history: no ref, so the play slot never plays a series' own ref");
-  assert.equal(bare.subtitle, "Serie · 2020");
+  assert.deepEqual([m.kind, m.id], ["movie", "m1"]);
+  for (const c of [card(30, { kind: "series" }), card(40, { kind: "series" })]) {
+    const f = focusDataOf(d, c);
+    assert.deepEqual([f.ref, f.kind, f.id], ["s:" + c.id.slice(1), "series", c.id], "history or not: the series' own ref");
+  }
+  assert.equal(focusDataOf(d, card(40, { kind: "series" })).subtitle, "Serie · 2020");
 });
 
 test("focusDetails on: the slots start on the first card (what Kino reads itself), the play button opens it, a series' page", () => {
@@ -97,7 +99,9 @@ test("focusDetails on: the slots start on the first card (what Kino reads itself
   assert.equal(all.find((n) => n.focusSlot === "backdrop").url, first.focusData.backdrop);
   assert.equal(all.find((n) => n.focusSlot === "title").text, "Titulo 30");
   assert.equal(all.find((n) => n.focusSlot === "subtitle").text, first.focusData.subtitle);
-  assert.equal(all.find((n) => n.focusSlot === "play").onPressed.go.play.ref, "e:30:1:2");
+  const play = all.find((n) => n.focusSlot === "play");
+  assert.deepEqual(play.onPressed, { go: { title: { ref: "s:30", kind: "series", id: "s30", title: "Titulo 30" } } }, "a series: its page, the same ref as the slot's focusData");
+  assert.equal(first.focusData.ref, play.onPressed.go.title.ref, "the button and the slot agree");
   const d = full();
   d.rows = d.rows.filter((r) => r.id !== "seen");
   const t2 = nodes(tvHomeView(ctx(ON), d));
@@ -237,4 +241,30 @@ test("the import line (Importando catálogo… N %) tops the rows of the phone's
     assert.deepEqual(check(tree).dropped, []);
   }
   assert.ok(!nodes(tvHomeView(ctx(ON, { importing: false }), full())).some((n) => n.key === "importing"));
+});
+
+test("every card and Top 10 cell carries focusData with its own ref, kind and id (the play slot works from any of them)", () => {
+  const all = nodes(tvHomeView(ctx(ON), full()));
+  const withFd = [...all.filter((n) => n.type === "titleRail").flatMap((r) => r.items), ...all.filter((n) => n.key && n.key.startsWith("top-"))];
+  assert.ok(withFd.length > 20);
+  for (const x of withFd) {
+    const f = x.focusData;
+    assert.ok(f.ref && f.kind && f.id, "ref, kind, id on " + (x.id || x.key));
+    assert.equal(f.ref[0], f.kind === "series" ? "s" : "m");
+    assert.equal(f.ref.slice(2), f.id.slice(1));
+  }
+});
+
+test("the backdrop slot is always there with focusDetails: the first backdrop of any card when the first card has none, none only when nothing has one", () => {
+  const d = full();
+  d.rows = d.rows.map((r) => (r.id === "seen" ? { ...r, items: [card(30, { kind: "series", nob: true }), card(31, { nob: true })] } : r));
+  const slot = (data) => nodes(tvHomeView(ctx(ON), data)).find((n) => n.focusSlot === "backdrop");
+  const tree = nodes(tvHomeView(ctx(ON), d));
+  assert.equal(tree.find((n) => n.key === "tvTitle").text, "Titulo 30", "the first card is one with no backdrop");
+  assert.equal(slot(d).url, "https://img.test/b/1.jpg", "the first backdrop among the cards");
+  assert.equal(nodes(tvHomeView(ctx(ON), d)).filter((n) => n.focusSlot === "backdrop").length, 1);
+  const bare = { ...d, fresh: [], rows: d.rows.map((r) => ({ ...r, items: r.items.map((c) => ({ ...c, backdrop: undefined })) })) };
+  assert.ok(!slot(bare), "no backdrop anywhere: none");
+  const onlySlide = { ...bare, fresh: [card(60)] };
+  assert.equal(slot(onlySlide).url, "https://img.test/b/60.jpg", "a slide's backdrop when the cards have none");
 });
