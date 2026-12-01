@@ -27,6 +27,7 @@ const T = {
     tabSeries: "Series",
     gateIntro: "Películas y series de muchas fuentes en un solo catálogo.",
     preparing: (pct) => `Preparando el catálogo… ${pct} %`,
+    preparingStart: "Preparando el catálogo…",
     retryLabel: "Reintentar",
     prepareFailed: "No se pudo preparar el catálogo; reintenta",
     setupMissing: "Catálogo sin preparar",
@@ -45,6 +46,7 @@ const T = {
     tabSeries: "Series",
     gateIntro: "Movies and series from many sources in a single catalog.",
     preparing: (pct) => `Preparing the catalog… ${pct} %`,
+    preparingStart: "Preparing the catalog…",
     retryLabel: "Retry",
     prepareFailed: "The catalog could not be prepared; try again",
     setupMissing: "Catalog not prepared",
@@ -346,6 +348,7 @@ export async function resolve(ref) {
 
 // ---- screen: the resolver gate (std), the catalog gate and the tabs ----
 
+const CATCHUP_MS = 2500; // the screen's timer while the catalog catches up with the changes
 const VIEW_GENRE_SCAN = 120; // titles of a genre read to fill a tab's row of that kind
 
 /** A tab's rows (movies or series) from the local catalog: the newest, then a row per genre. Runs from screenEvent only. */
@@ -393,7 +396,11 @@ function gateView(state, device, phase) {
   if (phase === "syncing") {
     const p = Math.min(1, Math.max(0, Number(state.progress) || 0));
     const pct = Math.floor(p * 100);
-    children.push({ type: "LinearProgressIndicator", value: p, labelText: T.es.preparing(pct), labelTextEn: T.en.preparing(pct) });
+    // until the first import progress the bar is indeterminate (a download has no percentage), with the step's own line
+    children.push(p > 0
+      ? { type: "LinearProgressIndicator", value: p, labelText: T.es.preparing(pct), labelTextEn: T.en.preparing(pct) }
+      : { type: "LinearProgressIndicator", labelText: T.es.preparingStart, labelTextEn: T.en.preparingStart });
+    if (state.label) children.push({ type: "Text", text: String(state.label), style: "p" });
   } else {
     children.push({ type: "ElevatedButton", labelText: T.es.retryLabel, labelTextEn: T.en.retryLabel, onPressed: "download" });
     children.push(supportNode(device));
@@ -413,7 +420,14 @@ export async function screen(arg) {
     if (state.syncing) return gateView(state, device, "syncing");
     if (state.syncFailed) return gateView(state, device, "failed");
   }
-  return standard().screen(c);
+  const tree = await standard().screen(c);
+  // A usable catalog with changes still to apply: the rows are on show and a timer applies them, one step at a time.
+  if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && !settings && tree && typeof tree === "object") {
+    const own = { ms: CATCHUP_MS, event: "catchUp" };
+    const std = tree.every ? (Array.isArray(tree.every) ? tree.every : [tree.every]) : [];
+    return { ...tree, every: [...std, own] };
+  }
+  return tree;
 }
 
 const progressNow = () => { const s = status(); return s.total ? Math.min(1, s.cursor / s.total) : 0; };
@@ -431,13 +445,20 @@ export async function screenEvent(ev) {
       case "open": {
         // No catalog (or an import in flight): the gate prepares it, with no tap needed.
         if (!status().ready) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
-        // A catalog the person can already use: refresh the index and take what is new, offline or not.
+        // A catalog the person can already use: its rows at once; the changes are taken in by the catchUp timer.
+        try { await ensureFresh(); } catch (e) { try { kino.log("refresh failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ } }
+        return ready(ev, { syncing: false, catchUp: true });
+      }
+      case "catchUp": {
+        // Only a catalog that went away (a new base cleared it) sends the person back to the gate.
+        if (!status().ready) return { state: { syncing: true, syncFailed: false, catchUp: false, progress: progressNow() } };
         try {
-          await ensureFresh();
           const r = await step();
-          if (!r.done) return { state: { ready: true, syncing: true, syncFailed: false, progress: r.progress, label: r.label } };
-        } catch (e) { try { kino.log("refresh failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ } }
-        return ready(ev, { syncing: false });
+          return { state: { catchUp: !r.done && status().ready } };
+        } catch (e) {
+          try { kino.log("catchUp failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
+          return { state: { catchUp: false } };
+        }
       }
       case "download":
         return { state: { syncing: true, syncFailed: false } };
@@ -447,8 +468,9 @@ export async function screenEvent(ev) {
           try { kino.log("syncTick failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
           return { state: { syncing: false, syncFailed: true }, toast: { text: T.es.prepareFailed, textEn: T.en.prepareFailed, role: "error" } };
         }
-        if (!r.done) return { state: { syncing: true, progress: r.progress, label: r.label } };
-        return ready(ev, { syncing: false, syncFailed: false, progress: 1 });
+        // The gate ends once the base is in (the catalog is usable); the changes still pending go on behind the rows.
+        if (!r.done && !status().ready) return { state: { syncing: true, progress: r.progress, label: r.label } };
+        return ready(ev, { syncing: false, syncFailed: false, progress: 1, catchUp: !r.done });
       }
       case "close_screen":
         return { close: true };
@@ -485,7 +507,8 @@ export async function setupRun() {
   try { r = await step(); } catch (e) {
     throw kino.error("unavailable", "catalog step failed: " + ((e && (e.code || e.message)) || e), { userMessage: t("setupFailed") });
   }
-  return r.done ? { done: true, progress: 1 } : { done: false, progress: r.progress, label: r.label };
+  // Done once the base is in (setupStatus is ready then); the changes after it are taken in behind the screen's rows.
+  return r.done || status().ready ? { done: true, progress: 1 } : { done: false, progress: r.progress, label: r.label };
 }
 
 // ---- settings status ----

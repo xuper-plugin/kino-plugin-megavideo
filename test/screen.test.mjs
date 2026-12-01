@@ -26,14 +26,21 @@ test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-screen-")); });
 test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
 
 /** A kino with the release published but nothing downloaded; `lang` es by default. */
-function fresh({ lang, broken = false } = {}) {
+function fresh({ lang, broken = false, chunk = false } = {}) {
   const rel = release();
   const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: PRE, img: IMG, titles: TITLES }, { titles: TITLES.length });
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5 });
+  if (chunk) pendingChunk(rel, part);
   const fetchImpl = broken ? async () => new Response("no", { status: 500 }) : rel.fetchImpl;
   const { kino } = createKino(manifest, { fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`), ...(lang ? { lang } : {}) });
   globalThis.kino = { ...kino, secret: () => key };
-  return { rel };
+  return { rel, kino: globalThis.kino, part, publish: () => pendingChunk(rel, part) };
+}
+
+/** The index with a chunk (seq 6..7: a second copy for title 1) after the base. */
+function pendingChunk(rel, part) {
+  const c = rel.put("chunk-1-6-7.json.gz.enc", { v: 1, type: "chunk", n: 1, from: 6, to: 7, pre: PRE, img: IMG, titles: [], servers: [["1", null, null, 0, "m1b", "E4", 1]] }, { n: 1, from: 6, to: 7, sealed: false });
+  rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 7, at: "2026-12-02T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [c], oldest: 6 });
 }
 
 const nodes = (t, out = []) => {
@@ -146,4 +153,57 @@ test("settingsStatus indexStatus: how many movies and series", async () => {
 test("the manifest has its own theme and color", () => {
   assert.match(manifest.color, /^#[0-9A-Fa-f]{6}$/);
   for (const k of ["accent", "onAccent", "background", "surface", "highlight"]) assert.match(manifest.theme[k], /^#[0-9A-Fa-f]{6}$/);
+});
+
+test("a ready catalog with a chunk pending: `open` shows the rows at once; the catchUp ticks apply the chunk", async () => {
+  const { kino, publish } = fresh();
+  await tickUntilReady((await open()).state);
+  publish();
+  kino.storage.remove("indexAt");
+  const r = await open();
+  assert.equal(r.state.ready, true);
+  assert.ok(!r.state.syncing, "no gate");
+  assert.equal(r.state.catchUp, true);
+  assert.equal(kino.storage.get("seq"), "5", "nothing applied inside open");
+  const tree = await screen({ state: r.state, device: "phone", installed, route: main });
+  assert.ok(JSON.stringify(tree).includes('"event":"catchUp"'), "a catchUp timer");
+  let state = r.state;
+  for (let n = 0; n < 20 && state.catchUp; n++) state = { ...state, ...(await screenEvent({ name: "catchUp", state, route: main, device: "phone" })).state };
+  assert.equal(state.catchUp, false);
+  assert.equal(kino.storage.get("seq"), "7");
+  const after = await screen({ state, device: "phone", installed, route: main });
+  assert.ok(!JSON.stringify(after).includes('"event":"catchUp"'));
+});
+
+test("a reinstall (the catalog no longer ready) shows the gate again", async () => {
+  const { kino } = fresh();
+  await tickUntilReady((await open()).state);
+  kino.storage.remove("seq");
+  const r = await open();
+  assert.equal(r.state.syncing, true);
+});
+
+test("the gate ends as soon as the base is in, even with chunks pending; setupRun never goes back", async () => {
+  fresh({ chunk: true });
+  const { state, } = await tickUntilReady((await open()).state);
+  assert.equal(state.syncing, false);
+  assert.equal(state.catchUp, true);
+  fresh({ chunk: true });
+  let last = -1, r;
+  for (let n = 0; n < 200; n++) {
+    r = await setupRun();
+    assert.ok(r.progress >= last - 1e-9, `progress went back: ${last} -> ${r.progress}`);
+    last = r.progress;
+    if (r.done) break;
+  }
+  assert.equal(r.done, true);
+  assert.deepEqual(await setupStatus(), { ready: true });
+});
+
+test("the gate shows the step's label, and an indeterminate bar until the first progress", async () => {
+  fresh();
+  const t0 = nodes(await screen({ state: { ready: true, syncing: true, progress: 0, label: "Descargando…" }, device: "phone", installed, route: main }));
+  const bar = t0.find((n) => n.type === "LinearProgressIndicator");
+  assert.equal(bar.value, undefined);
+  assert.ok(t0.some((n) => n.type === "Text" && n.text === "Descargando…"), "the step's label");
 });

@@ -440,3 +440,34 @@ test("a step killed after its first group keeps it: the chunk cursor is saved pe
   await untilDone({ key, batch: 3, batches: 100 });
   assert.equal(k.storage.get("seq"), "12");
 });
+
+// ---- the lists are not rewritten after every group ----
+
+/** The import cursor left by a step killed on the `from`th upsert; `tick` ms of fake time pass per upsert. */
+async function cursorAfterKill(from, tick) {
+  const { rel } = published();
+  const k = kinoFor(rel);
+  await step({ key, batch: 2 }); // downloads part 0
+  const real = Date.now;
+  let extra = 0;
+  Date.now = () => real() + extra;
+  let n = 0;
+  globalThis.kino = { ...k, catalog: { ...k.catalog, upsert: async (...a) => {
+    if (++n >= from) throw Object.assign(new Error("killed"), { code: "killed" });
+    extra += tick;
+    return k.catalog.upsert(...a);
+  } } };
+  try { await assert.rejects(step({ key, batch: 2 }), (e) => e.code === "killed"); } finally { Date.now = real; }
+  return { cursor: Number(k.storage.get("importCursor")), lists: json(k, "recentM").length + json(k, "recentS").length };
+}
+
+test("the cursor and the lists are saved after the first group, then every ~2 s, never after each group", async () => {
+  const early = await cursorAfterKill(2, 0);
+  const quick = await cursorAfterKill(4, 0); // 3 groups done, no time passed: only the first was saved
+  assert.ok(early.cursor > 0);
+  assert.equal(quick.cursor, early.cursor);
+  const slow = await cursorAfterKill(4, 2500); // 2.5 s per group: each group is saved
+  assert.ok(slow.cursor > quick.cursor, "saved as time passes");
+  assert.equal(slow.lists, slow.cursor, "lists agree with the cursor");
+  assert.equal(quick.lists, quick.cursor);
+});

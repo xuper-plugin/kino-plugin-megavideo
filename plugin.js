@@ -324,6 +324,7 @@ var BATCH = 500;
 var BATCHES = 40;
 var BUDGET_MS = 1e4;
 var SLICE = 100;
+var SAVE_MS = 2e3;
 var REFRESH_MS = 6 * 3600 * 1e3;
 var PIECE = 15e5;
 var sGet = (k) => kino.storage.get(k);
@@ -488,6 +489,15 @@ async function importStep(ix, o) {
     const titles2 = Array.isArray(doc.titles) ? doc.titles : [];
     let cursor = Math.min(int(sGet(K.importCursor)), titles2.length);
     const L = loadLists();
+    let savedAt = 0, saved = cursor, unsaved = { dropped: 0, skipped: 0 };
+    const save = () => {
+      saveLists(L);
+      tally(unsaved.dropped, unsaved.skipped);
+      unsaved = { dropped: 0, skipped: 0 };
+      sSet(K.importCursor, cursor);
+      saved = cursor;
+      savedAt = Date.now();
+    };
     for (let n = 0; cursor < titles2.length && (n === 0 || n < o.batches && Date.now() - o.t0 < BUDGET_MS); ) {
       const stats = {};
       const records = [], added = [];
@@ -504,10 +514,11 @@ async function importStep(ix, o) {
       }
       for (const t2 of added) listAdd(L, String(t2.i), t2.k === "s" ? "s" : "m", t2.g);
       cursor = j;
-      saveLists(L);
-      tally(stats.dropped, stats.skipped);
-      sSet(K.importCursor, cursor);
+      unsaved.dropped += stats.dropped || 0;
+      unsaved.skipped += stats.skipped || 0;
+      if (!savedAt || Date.now() - savedAt >= SAVE_MS) save();
     }
+    if (cursor !== saved) save();
     if (cursor >= titles2.length) {
       sSet(K.importCursor, 0);
       sSet(K.importPart, p + 1);
@@ -610,7 +621,15 @@ async function chunkStep(ix, c, o) {
   let cursor = Math.min(int(sGet(K.chunkCursor)), ids.length);
   const pend = new Set(parse(sGet(K.chunkRemove), []));
   const L = loadLists();
-  let calls = 0;
+  let calls = 0, savedAt = 0, saved = cursor;
+  const save = () => {
+    saveLists(L);
+    if (pend.size) sSet(K.chunkRemove, JSON.stringify([...pend]));
+    else sDel(K.chunkRemove);
+    sSet(K.chunkCursor, cursor);
+    saved = cursor;
+    savedAt = Date.now();
+  };
   const more = () => calls === 0 || calls < o.batches && Date.now() - o.t0 < BUDGET_MS;
   while (cursor < ids.length && more()) {
     const built = await buildTitles(ids.slice(cursor, cursor + SLICE), metaById, serversOf2);
@@ -638,12 +657,10 @@ async function chunkStep(ix, c, o) {
         if (t2.kind) listAdd(L, t2.id, t2.kind, t2.g);
       }
       cursor += group.length;
-      saveLists(L);
-      if (pend.size) sSet(K.chunkRemove, JSON.stringify([...pend]));
-      else sDel(K.chunkRemove);
-      sSet(K.chunkCursor, cursor);
+      if (!savedAt || Date.now() - savedAt >= SAVE_MS) save();
     }
   }
+  if (cursor !== saved) save();
   if (cursor < ids.length) {
     return chunksStatus(ix, ids.length ? cursor / ids.length : 0);
   }
@@ -1517,6 +1534,7 @@ var T = {
     tabSeries: "Series",
     gateIntro: "Pel\xEDculas y series de muchas fuentes en un solo cat\xE1logo.",
     preparing: (pct) => `Preparando el cat\xE1logo\u2026 ${pct} %`,
+    preparingStart: "Preparando el cat\xE1logo\u2026",
     retryLabel: "Reintentar",
     prepareFailed: "No se pudo preparar el cat\xE1logo; reintenta",
     setupMissing: "Cat\xE1logo sin preparar",
@@ -1535,6 +1553,7 @@ var T = {
     tabSeries: "Series",
     gateIntro: "Movies and series from many sources in a single catalog.",
     preparing: (pct) => `Preparing the catalog\u2026 ${pct} %`,
+    preparingStart: "Preparing the catalog\u2026",
     retryLabel: "Retry",
     prepareFailed: "The catalog could not be prepared; try again",
     setupMissing: "Catalog not prepared",
@@ -1828,6 +1847,7 @@ async function resolve(ref) {
   }
   throw kino.error("not_found", "no copy loaded for " + s, { userMessage: t("noStreams") });
 }
+var CATCHUP_MS = 2500;
 var VIEW_GENRE_SCAN = 120;
 async function loadRows(tab) {
   const tv = tab === "series";
@@ -1877,7 +1897,8 @@ function gateView2(state, device, phase) {
   if (phase === "syncing") {
     const p = Math.min(1, Math.max(0, Number(state.progress) || 0));
     const pct = Math.floor(p * 100);
-    children.push({ type: "LinearProgressIndicator", value: p, labelText: T.es.preparing(pct), labelTextEn: T.en.preparing(pct) });
+    children.push(p > 0 ? { type: "LinearProgressIndicator", value: p, labelText: T.es.preparing(pct), labelTextEn: T.en.preparing(pct) } : { type: "LinearProgressIndicator", labelText: T.es.preparingStart, labelTextEn: T.en.preparingStart });
+    if (state.label) children.push({ type: "Text", text: String(state.label), style: "p" });
   } else {
     children.push({ type: "ElevatedButton", labelText: T.es.retryLabel, labelTextEn: T.en.retryLabel, onPressed: "download" });
     children.push(supportNode(device));
@@ -1894,7 +1915,13 @@ async function screen(arg) {
     if (state.syncing) return gateView2(state, device, "syncing");
     if (state.syncFailed) return gateView2(state, device, "failed");
   }
-  return standard().screen(c);
+  const tree = await standard().screen(c);
+  if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && !settings && tree && typeof tree === "object") {
+    const own = { ms: CATCHUP_MS, event: "catchUp" };
+    const std2 = tree.every ? Array.isArray(tree.every) ? tree.every : [tree.every] : [];
+    return { ...tree, every: [...std2, own] };
+  }
+  return tree;
 }
 var progressNow = () => {
   const s = status();
@@ -1912,15 +1939,26 @@ async function screenEvent(ev) {
         if (!status().ready) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
         try {
           await ensureFresh();
-          const r = await step();
-          if (!r.done) return { state: { ready: true, syncing: true, syncFailed: false, progress: r.progress, label: r.label } };
         } catch (e) {
           try {
             kino.log("refresh failed: " + (e && (e.code || e.message) || e));
           } catch {
           }
         }
-        return ready(ev, { syncing: false });
+        return ready(ev, { syncing: false, catchUp: true });
+      }
+      case "catchUp": {
+        if (!status().ready) return { state: { syncing: true, syncFailed: false, catchUp: false, progress: progressNow() } };
+        try {
+          const r = await step();
+          return { state: { catchUp: !r.done && status().ready } };
+        } catch (e) {
+          try {
+            kino.log("catchUp failed: " + (e && (e.code || e.message) || e));
+          } catch {
+          }
+          return { state: { catchUp: false } };
+        }
       }
       case "download":
         return { state: { syncing: true, syncFailed: false } };
@@ -1935,8 +1973,8 @@ async function screenEvent(ev) {
           }
           return { state: { syncing: false, syncFailed: true }, toast: { text: T.es.prepareFailed, textEn: T.en.prepareFailed, role: "error" } };
         }
-        if (!r.done) return { state: { syncing: true, progress: r.progress, label: r.label } };
-        return ready(ev, { syncing: false, syncFailed: false, progress: 1 });
+        if (!r.done && !status().ready) return { state: { syncing: true, progress: r.progress, label: r.label } };
+        return ready(ev, { syncing: false, syncFailed: false, progress: 1, catchUp: !r.done });
       }
       case "close_screen":
         return { close: true };
@@ -1971,7 +2009,7 @@ async function setupRun() {
   } catch (e) {
     throw kino.error("unavailable", "catalog step failed: " + (e && (e.code || e.message) || e), { userMessage: t("setupFailed") });
   }
-  return r.done ? { done: true, progress: 1 } : { done: false, progress: r.progress, label: r.label };
+  return r.done || status().ready ? { done: true, progress: 1 } : { done: false, progress: r.progress, label: r.label };
 }
 async function settingsStatus(key) {
   await null;

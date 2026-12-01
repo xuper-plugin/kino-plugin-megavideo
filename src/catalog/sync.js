@@ -38,6 +38,7 @@ const BATCH = 500; // kino.catalog's most per upsert / get / remove
 const BATCHES = 40; // upsert calls per step (the time budget usually ends it first)
 const BUDGET_MS = 10000; // the whole step, from its very start, opening the stored file included (Kino gives a setup step 20 s)
 const SLICE = 100; // chunk titles read from kino.catalog at a time
+const SAVE_MS = 2000; // the lists and the cursor are written after the first group, then at most this often (and at the step's end)
 const REFRESH_MS = 6 * 3600 * 1000;
 const PIECE = 1500000; // characters per stash value (base64: bytes), under the 2 MB per value
 
@@ -230,6 +231,15 @@ async function importStep(ix, o) {
     const titles = Array.isArray(doc.titles) ? doc.titles : [];
     let cursor = Math.min(int(sGet(K.importCursor)), titles.length);
     const L = loadLists();
+    let savedAt = 0, saved = cursor, unsaved = { dropped: 0, skipped: 0 };
+    const save = () => { // the lists, the counts and the cursor go together: a cut redoes the groups after the last save, never skips
+      saveLists(L);
+      tally(unsaved.dropped, unsaved.skipped);
+      unsaved = { dropped: 0, skipped: 0 };
+      sSet(K.importCursor, cursor);
+      saved = cursor;
+      savedAt = Date.now();
+    };
     // the first group always runs (a slow open must not leave a step with no progress); then the step's own budget
     for (let n = 0; cursor < titles.length && (n === 0 || (n < o.batches && Date.now() - o.t0 < BUDGET_MS));) {
       const stats = {};
@@ -244,11 +254,11 @@ async function importStep(ix, o) {
       for (let a = 0; a < records.length; a += o.batch) { await kino.catalog.upsert(records.slice(a, a + o.batch)); n++; }
       for (const t of added) listAdd(L, String(t.i), t.k === "s" ? "s" : "m", t.g);
       cursor = j;
-      // after each group: a step cut here keeps the groups it finished (cursor, lists and counts agree)
-      saveLists(L);
-      tally(stats.dropped, stats.skipped);
-      sSet(K.importCursor, cursor);
+      unsaved.dropped += stats.dropped || 0;
+      unsaved.skipped += stats.skipped || 0;
+      if (!savedAt || Date.now() - savedAt >= SAVE_MS) save();
     }
+    if (cursor !== saved) save();
     if (cursor >= titles.length) {
       sSet(K.importCursor, 0); // before the part moves on: a cut here imports this part again, never skips the next
       sSet(K.importPart, p + 1);
@@ -352,7 +362,14 @@ async function chunkStep(ix, c, o) {
   // ids a cut try of these same titles meant to remove: removed once their title is written again
   const pend = new Set(parse(sGet(K.chunkRemove), []));
   const L = loadLists();
-  let calls = 0;
+  let calls = 0, savedAt = 0, saved = cursor;
+  const save = () => { // lists, removals still owed and cursor together: a cut redoes the groups after the last save
+    saveLists(L);
+    if (pend.size) sSet(K.chunkRemove, JSON.stringify([...pend])); else sDel(K.chunkRemove);
+    sSet(K.chunkCursor, cursor);
+    saved = cursor;
+    savedAt = Date.now();
+  };
   const more = () => calls === 0 || (calls < o.batches && Date.now() - o.t0 < BUDGET_MS);
   while (cursor < ids.length && more()) {
     const built = await buildTitles(ids.slice(cursor, cursor + SLICE), metaById, serversOf);
@@ -378,12 +395,10 @@ async function chunkStep(ix, c, o) {
         if (t.kind) listAdd(L, t.id, t.kind, t.g);
       }
       cursor += group.length;
-      // after each group: a step cut here keeps the groups it finished
-      saveLists(L);
-      if (pend.size) sSet(K.chunkRemove, JSON.stringify([...pend])); else sDel(K.chunkRemove);
-      sSet(K.chunkCursor, cursor);
+      if (!savedAt || Date.now() - savedAt >= SAVE_MS) save();
     }
   }
+  if (cursor !== saved) save();
   if (cursor < ids.length) {
     return chunksStatus(ix, ids.length ? cursor / ids.length : 0);
   }
