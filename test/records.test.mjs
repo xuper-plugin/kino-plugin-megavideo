@@ -274,3 +274,24 @@ test("the index is read with an 8 s timeout and a file with 15 s at most (a step
   } finally { delete globalThis.kino; }
   assert.deepEqual(asked, [["index.json", 8000], ["index.json", 4000], ["f.json.gz.enc", 15000]]);
 });
+
+// ---- home rico: `ok` (verified) and the richer `g` ----
+
+test("titleRecords: `ok` is kept as 1 (absent when not verified) and `g` whole", () => {
+  const a = titleRecords(base, { ...movie, ok: 1, g: "Anime, Acción, Aventura" });
+  assert.equal(a[0].data.ok, 1);
+  assert.equal(a[0].data.g, "Anime, Acción, Aventura");
+  assert.equal("ok" in titleRecords(base, movie)[0].data, false);
+  assert.equal("ok" in titleRecords(base, { ...movie, ok: 0 })[0].data, false);
+  assert.equal(titleRecords(base, { ...movie, ok: true })[0].data.ok, 1);
+});
+
+test("titleRecord / chunkChanges carry `ok` too (a stored record's data is a valid meta)", () => {
+  const { records } = titleRecord({ i: "5", k: "m", t: "X", ok: 1, g: "Drama" }, { vb: 1 });
+  assert.equal(records[0].data.ok, 1);
+  const again = titleRecord({ ...records[0].data, i: "5" }, { vb: 1 });
+  assert.equal(again.records[0].data.ok, 1);
+  const ch = chunkChanges({ ...chunk, titles: [{ i: "100", k: "m", t: "A", ok: 1 }, { i: "101", k: "m", t: "B" }] });
+  assert.equal(ch.titles[0].ok, 1);
+  assert.equal("ok" in ch.titles[1], false);
+});

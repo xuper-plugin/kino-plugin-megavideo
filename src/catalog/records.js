@@ -1,6 +1,6 @@
 // MegaVideo catalog format (README "File format") -> kino.catalog records. Pure: no `kino`, no Node APIs.
 //
-//   t:<i>        title: searchable `title`, data { k, t, o?, y?, tm?, im?, g?, p?, b?, vb | eb, e? | n? }
+//   t:<i>        title: searchable `title`, data { k, t, o?, y?, tm?, im?, g?, ok?, p?, b?, vb | eb, e? | n? }
 //   t:<i>:k<j>   a page of the episode-key list when it does not fit in t:<i> (data { e })
 //   v:<i>:<n>    movie servers, data { s: [server] }
 //   e:<i>:<n>    series servers, data { "S.E": [server] }, episodes in season/episode order
@@ -56,11 +56,14 @@ function expandServer(pre, sv) {
 
 const picture = (img, pic) => (Array.isArray(pic) && typeof img[pic[0]] === "string" && typeof pic[1] === "string" ? img[pic[0]] + pic[1] : undefined);
 
-const META = ["o", "y", "tm", "im", "g"];
+// ok: 1 when the title has a server verified in the last 30 days (absent when not); g: the display-ready, comma-separated
+// category and genres ("Anime, Acción, Aventura"). Both come from the catalog and change with it.
+const META = ["o", "y", "tm", "im", "g", "ok"];
 
 function metaOf(doc, t) {
   const m = { i: String(t.i), k: t.k === "s" ? "s" : "m", t: t.t == null ? "" : t.t };
   for (const f of META) if (has(t[f])) m[f] = t[f];
+  if (m.ok) m.ok = 1; else delete m.ok; // 1 or absent, whatever the file says
   const p = picture(doc.img || [], t.p);
   const b = picture(doc.img || [], t.b);
   if (p) m.p = p;
@@ -132,6 +135,7 @@ export function titleRecord(meta, { vb = 0, eb = 0, keys = [], pages = 0 } = {})
   const series = meta.k === "s";
   const data = { k: series ? "s" : "m", t: cut(meta.t == null ? "" : meta.t, MAX_TITLE) };
   for (const f of [...META, "p", "b"]) if (has(meta[f])) data[f] = meta[f];
+  if (data.ok) data.ok = 1; else delete data.ok;
   // a year is a number or a short text (a bad one would get the whole upsert call refused)
   if (!((typeof data.y === "number" && Number.isFinite(data.y)) || (typeof data.y === "string" && data.y.length <= 10))) delete data.y;
   const extra = [];
