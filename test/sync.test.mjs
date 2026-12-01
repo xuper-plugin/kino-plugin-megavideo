@@ -12,42 +12,8 @@ import { step, ensureFresh, status } from "../src/catalog/sync.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
-const KEY = randomBytes(32);
-const key = KEY.toString("hex");
-const REL = "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/";
+import { KEY, key, REL, release } from "./helpers.mjs";
 const SMALL = { key, batch: 2, batches: 1 }; // about one title per step, so a part takes several steps
-
-function seal(doc) {
-  const iv = randomBytes(12);
-  const c = createCipheriv("aes-256-gcm", KEY, iv);
-  const body = Buffer.concat([c.update(gzipSync(JSON.stringify(doc))), c.final(), c.getAuthTag()]);
-  return { body, iv: iv.toString("hex"), sha256: createHash("sha256").update(body).digest("hex") };
-}
-
-/** A release in memory: its files by name, its index, and how many times each name was fetched. */
-function release() {
-  const files = new Map();
-  const tamper = new Set();
-  let fetches = {};
-  let index = null;
-  const fetchImpl = async (url) => {
-    const name = String(url).slice(REL.length);
-    fetches[name] = (fetches[name] || 0) + 1;
-    if (name === "index.json") return new Response(JSON.stringify(index), { status: 200, headers: { "content-type": "application/json" } });
-    let body = files.get(name);
-    if (!body) return new Response("missing", { status: 404 });
-    if (tamper.has(name)) { body = Buffer.from(body); body[3] ^= 1; }
-    return new Response(body, { status: 200, headers: { "content-type": "application/octet-stream" } });
-  };
-  return {
-    fetchImpl, tamper,
-    put(name, doc, extra = {}) { const s = seal(doc); files.set(name, s.body); return { name, url: REL + name, sha256: s.sha256, bytes: s.body.length, iv: s.iv, ...extra }; },
-    setIndex(ix) { index = ix; },
-    get index() { return index; },
-    get fetches() { return fetches; },
-    reset() { fetches = {}; },
-  };
-}
 
 const PRE = [["https://cdn.a.test/", "cdn.a.test", null], ["https://cdn.b.test/v/", "cdn.b.test", "https://ref.test/"]];
 const IMG = ["https://img.test/p/"];

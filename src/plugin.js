@@ -1,33 +1,322 @@
 // @ts-check
 /// <reference path="../kino.d.ts" />
 // MegaVideo: a Kino plugin whose catalog lives in this repository's "catalog" release (index.json, the base parts and the
-// chunks of changes; the format is in README.md). Skeleton (owner, 2026-11-30): nothing is read or played yet.
+// chunks of changes; the format is in README.md). The catalog is kept in kino.catalog by src/catalog/sync.js.
+//
+// Refs:  m:<id>  a movie        s:<id>  a series        e:<id>:<season>:<episode>  one episode
+//        c:m:<id>:<h>  or  c:e:<id>:<season>:<episode>:<h>   one copy (h = a short hash of its URL) as an alternative
+//        browse:recent | browse:recentTv | browse:genre:<name>
 // Docs: https://kinotvapp.github.io/kino-plugins/
 
-export async function search() {
-  await null;
-  return [];
+import { ensureFresh } from "./catalog/sync.js";
+
+// ---- texts ----
+
+const T = {
+  es: {
+    recent: "Películas agregadas a MegaVideo",
+    recentTv: "Series agregadas a MegaVideo",
+    episode: "Episodio",
+    noStreams: "Este título no tiene una copia que cargue ahora.",
+    needResolver: "Para reproducir, abre MegaVideo desde el menú e instala el motor de reproducción que te pedirá.",
+    notFound: "No encontramos ese título.",
+    lang: { E: "Castellano", L: "Latino", S: "Subtitulado", O: "Original" },
+  },
+  en: {
+    recent: "Movies added to MegaVideo",
+    recentTv: "Series added to MegaVideo",
+    episode: "Episode",
+    noStreams: "This title has no copy that loads right now.",
+    needResolver: "To play, open MegaVideo from the menu and install the playback engine it asks for.",
+    notFound: "We could not find that title.",
+    lang: { E: "Spanish (Spain)", L: "Latin American Spanish", S: "Subtitled", O: "Original" },
+  },
+};
+const isEs = () => kino.language !== "en";
+const t = (k) => (isEs() ? T.es : T.en)[k];
+
+function cfg(key, fallback) {
+  try {
+    const v = kino.config.get(key);
+    return v === null || v === undefined || v === "" ? fallback : v;
+  } catch { return fallback; }
 }
+
+// ---- the catalog ----
+
+const PAGE = 20;
+const HOME_RECENT = 12;
+const HOME_GENRE_ITEMS = 12;
+const HOME_GENRES = 8;
+const MIN_GENRE = 3; // a genre row needs at least this many titles
+const GET_BATCH = 500; // kino.catalog.get's most ids per call
+const SEARCH_PAGE = 100;
+const SEARCH_PAGES = 3;
+const MAX_TRIES = 6; // copies tried per play
+
+function stored(name, fallback) {
+  try { const v = kino.storage.get(name); return v ? JSON.parse(v) : fallback; } catch { return fallback; }
+}
+
+/** Title records ("t:<id>" data plus `i`) for some ids, in the order asked; the ones the catalog lacks are left out. */
+async function titles(ids) {
+  const out = new Map();
+  for (let at = 0; at < ids.length; at += GET_BATCH) {
+    const got = await kino.catalog.get(ids.slice(at, at + GET_BATCH).map((i) => "t:" + i));
+    for (const it of got) if (it && it.data && /^t:[^:]+$/.test(it.id)) out.set(it.id.slice(2), { ...it.data, i: it.id.slice(2) });
+  }
+  return ids.map((i) => out.get(String(i))).filter(Boolean);
+}
+
+const num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : undefined; };
+const yearOf = (y) => { const n = num(y); return n !== undefined && n > 0 ? Math.trunc(n) : undefined; };
+const idsOf = (m) => {
+  const ids = {};
+  const tm = num(m.tm);
+  if (tm !== undefined && tm > 0) ids.tmdb = tm;
+  if (/^tt\d{5,10}$/.test(String(m.im || ""))) ids.imdb = m.im;
+  return ids;
+};
+const genresOf = (m) => (typeof m.g === "string" ? m.g.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 5) : []);
+
+/** A card from a title record. */
+function card(m) {
+  const tv = m.k === "s";
+  return {
+    id: (tv ? "s" : "m") + m.i,
+    ref: (tv ? "s:" : "m:") + m.i,
+    title: m.t,
+    kind: /** @type {"movie" | "series"} */ (tv ? "series" : "movie"),
+    year: yearOf(m.y),
+    poster: m.p,
+    backdrop: m.b,
+    ids: idsOf(m),
+  };
+}
+
+const cards = async (ids) => (await titles(ids)).map(card);
+
+// ---- home / browse / search ----
 
 export async function home() {
-  await null;
-  return [];
-}
-
-export async function browse() {
-  await null;
-  return { items: [] };
+  const recentM = stored("recentM", []);
+  const recentS = stored("recentS", []);
+  const genres = stored("genres", {});
+  if (!recentM.length && !recentS.length) return [];
+  const rows = [];
+  const add = (row) => { if (row.items.length) rows.push(row); };
+  add({ id: "recent", title: t("recent"), ref: "browse:recent", items: await cards(recentM.slice(0, HOME_RECENT)), genre: /** @type {"peliculas"} */ ("peliculas") });
+  add({ id: "recentTv", title: t("recentTv"), ref: "browse:recentTv", items: await cards(recentS.slice(0, HOME_RECENT)), genre: /** @type {"series"} */ ("series") });
+  const names = Object.keys(genres)
+    .filter((n) => Array.isArray(genres[n]) && genres[n].length >= MIN_GENRE)
+    .sort((a, b) => genres[b].length - genres[a].length || (a < b ? -1 : 1))
+    .slice(0, HOME_GENRES);
+  for (const name of names) {
+    add({ id: "genre:" + name, title: name, ref: "browse:genre:" + encodeURIComponent(name), items: await cards(genres[name].slice(0, HOME_GENRE_ITEMS)) });
+  }
+  return rows;
 }
 
 export async function section() {
-  await null;
-  return [];
+  const rows = await home();
+  const first = rows[0] && rows[0].items.find((i) => i.backdrop);
+  return { rows, ...(first ? { hero: { title: first.title, image: first.backdrop } } : {}) };
 }
 
-export async function episodes() {
-  await null;
-  return [];
+export async function browse(ref, cursor) {
+  const parts = String(ref).split(":");
+  let list;
+  if (parts[1] === "recent") list = stored("recentM", []);
+  else if (parts[1] === "recentTv") list = stored("recentS", []);
+  else if (parts[1] === "genre" && parts.length >= 3) {
+    let name;
+    try { name = decodeURIComponent(parts.slice(2).join(":")); } catch { name = parts.slice(2).join(":"); }
+    const g = stored("genres", {});
+    list = Object.prototype.hasOwnProperty.call(g, name) && Array.isArray(g[name]) ? g[name] : [];
+  } else throw kino.error("not_found", "unknown browse ref: " + ref, { userMessage: t("notFound") });
+  const from = Math.max(0, parseInt(cursor || "0", 10) || 0);
+  const items = await cards(list.slice(from, from + PAGE));
+  return { items, next: from + PAGE < list.length ? String(from + PAGE) : undefined };
 }
+
+export async function search(query) {
+  const q = (typeof query === "string" ? query : (query && query.q) || "").trim();
+  if (!q) return [];
+  const ids = [];
+  for (let page = 0; page < SEARCH_PAGES; page++) {
+    const r = await kino.catalog.search({ q, limit: SEARCH_PAGE, offset: page * SEARCH_PAGE });
+    for (const it of r.items) if (/^t:[^:]+$/.test(it.id)) ids.push(it.id.slice(2));
+    if ((page + 1) * SEARCH_PAGE >= r.total || !r.items.length) break;
+  }
+  return cards(ids);
+}
+
+// ---- details / episodes ----
+
+const parseRef = (ref) => {
+  const m = /^([ms]):([^:]+)$/.exec(String(ref || ""));
+  return m ? { kind: m[1], id: m[2] } : null;
+};
+
+async function titleOf(id, kind) {
+  const [m] = await titles([id]);
+  if (!m || (kind && m.k !== kind)) return null;
+  return m;
+}
+
+const info = (m) => ({
+  title: m.t,
+  poster: m.p,
+  backdrop: m.b,
+  genres: genresOf(m),
+  year: yearOf(m.y),
+  ids: idsOf(m),
+});
+
+export async function details(ref) {
+  const r = parseRef(ref);
+  if (!r) return null;
+  const m = await titleOf(r.id, r.kind === "s" ? "s" : "m");
+  if (!m) throw kino.error("not_found", "not in catalog: " + ref, { userMessage: t("notFound") });
+  return { ...info(m), ...(m.o && m.o !== m.t ? { originalTitle: m.o } : {}) };
+}
+
+/** A series' "S.E" keys in order (inline in its record, or in its key pages). */
+async function keysOf(m) {
+  let joined = typeof m.e === "string" ? m.e : "";
+  if (!joined && m.n > 0) {
+    const pages = await kino.catalog.get(Array.from({ length: m.n }, (_, j) => `t:${m.i}:k${j}`));
+    const byId = new Map(pages.map((p) => [p.id, p]));
+    joined = Array.from({ length: m.n }, (_, j) => (byId.get(`t:${m.i}:k${j}`)?.data?.e) || "").filter(Boolean).join(",");
+  }
+  return joined.split(",").filter(Boolean);
+}
+
+export async function episodes(ref) {
+  const r = parseRef(ref);
+  if (!r || r.kind !== "s") throw kino.error("not_found", "not a series ref", { userMessage: t("notFound") });
+  const m = await titleOf(r.id, "s");
+  if (!m) throw kino.error("not_found", "series not in catalog: " + r.id, { userMessage: t("notFound") });
+  const out = [];
+  for (const key of await keysOf(m)) {
+    const [s, e] = key.split(".").map(Number);
+    if (!Number.isFinite(s) || !Number.isFinite(e)) continue;
+    out.push({ season: s, number: e, ref: `e:${m.i}:${s}:${e}`, title: `${t("episode")} ${e}` });
+  }
+  out.sort((x, y) => x.season - y.season || x.number - y.number);
+  return { series: info(m), episodes: out };
+}
+
+// ---- resolve ----
+
+const HOST_LABEL = /^[a-z0-9-]+$/i;
+/** "voe.sx" -> "Voe", "dl.streamtape.com" -> "Streamtape": the name before the extension, capitalized. */
+function hostName(host) {
+  const labels = String(host || "").toLowerCase().replace(/^www\./, "").split(".").filter((x) => HOST_LABEL.test(x));
+  const name = labels.length >= 2 ? labels[labels.length - 2] : labels[0] || "";
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+const label = (sv) => `${(isEs() ? T.es : T.en).lang[sv[1]] || sv[1]} · ${hostName(sv[5])}`;
+
+/** A short stable hash of a URL (FNV-1a, 32 bits, hex): names a copy inside its title or episode. */
+function hash(url) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < url.length; i++) { h ^= url.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, "0");
+}
+
+/** The preferred language first, then the faster (kbps), then the better quality; the catalog's order breaks ties. */
+function ranked(list) {
+  const pref = String(cfg("audio", "L"));
+  const speed = (sv) => (typeof sv[3] === "number" ? sv[3] : -1);
+  return list
+    .map((sv, at) => ({ sv, at }))
+    .sort((a, b) => Number(b.sv[1] === pref) - Number(a.sv[1] === pref) || speed(b.sv) - speed(a.sv) || (b.sv[2] || 0) - (a.sv[2] || 0) || a.at - b.at)
+    .map((x) => x.sv);
+}
+
+/** Every server of a movie (key "s") or of an episode (key "S.E"), from the title's stored blocks; null: no such title. */
+async function serversOf(id, kind, key) {
+  const m = await titleOf(id, kind);
+  if (!m) return null;
+  const prefix = kind === "s" ? "e" : "v";
+  const count = Number(kind === "s" ? m.eb : m.vb) || 0;
+  const blocks = await kino.catalog.get(Array.from({ length: count }, (_, n) => `${prefix}:${id}:${n}`));
+  const byId = new Map(blocks.map((b) => [b.id, b]));
+  const out = [];
+  for (let n = 0; n < count; n++) {
+    const data = byId.get(`${prefix}:${id}:${n}`)?.data || {};
+    const list = data[key];
+    if (Array.isArray(list)) out.push(...list);
+  }
+  return out;
+}
+
+function resolverMissingError() {
+  const e = kino.error("unavailable", "kino-resolver not installed", { userMessage: t("needResolver") });
+  try { /** @type {any} */ (e).resolverMissing = true; } catch { /* sealed */ }
+  return e;
+}
+
+/** One copy through the shared resolver, the catalog's URL and referer exactly as stored. */
+async function play(sv) {
+  let res;
+  try { res = await kino.plugins.call("resolver", "resolve", { url: sv[0], referer: sv[4] || null }); }
+  catch (e) {
+    if (e && e.code === "provider_missing") throw resolverMissingError();
+    throw kino.error("unavailable", "resolver " + ((e && e.code) || "call failed"));
+  }
+  const s = (res && Array.isArray(res.streams) ? res.streams : []).find((x) => x && x.url);
+  if (!s) throw kino.error("unavailable", "no stream" + (res && res.error ? ": " + res.error : ""));
+  const headers = {};
+  if (s.referer) headers.Referer = s.referer;
+  if (Array.isArray(s.headers)) { for (const h of s.headers) if (h && h.name) headers[h.name] = String(h.value); }
+  else if (s.headers && typeof s.headers === "object") Object.assign(headers, s.headers);
+  return { url: s.url, mime: s.kind === "hls" ? "application/x-mpegURL" : "video/mp4", headers, expiresInSeconds: 3600 };
+}
+
+/** ref -> { kind, id, key, copy } where copy is the alternative's hash ("" for a title or an episode). */
+function parsePlay(ref) {
+  let m = /^m:([^:]+)$/.exec(ref);
+  if (m) return { kind: "m", id: m[1], key: "s", copy: "" };
+  m = /^e:([^:]+):(\d+):(\d+)$/.exec(ref);
+  if (m) return { kind: "s", id: m[1], key: `${m[2]}.${m[3]}`, copy: "" };
+  m = /^c:m:([^:]+):([0-9a-f]{8})$/.exec(ref);
+  if (m) return { kind: "m", id: m[1], key: "s", copy: m[2] };
+  m = /^c:e:([^:]+):(\d+):(\d+):([0-9a-f]{8})$/.exec(ref);
+  if (m) return { kind: "s", id: m[1], key: `${m[2]}.${m[3]}`, copy: m[4] };
+  return null;
+}
+
+const copyRef = (p, sv) => (p.kind === "m" ? `c:m:${p.id}:${hash(sv[0])}` : `c:e:${p.id}:${p.key.replace(".", ":")}:${hash(sv[0])}`);
+
+export async function resolve(ref) {
+  const s = String(ref || "");
+  const p = parsePlay(s);
+  if (!p) throw kino.error("not_found", "bad ref: " + s, { userMessage: t("notFound") });
+  const all = await serversOf(p.id, p.kind, p.key);
+  if (!all || !all.length) throw kino.error("not_found", "not in catalog: " + s, { userMessage: t("notFound") });
+  if (p.copy) {
+    const sv = all.find((x) => hash(x[0]) === p.copy);
+    if (!sv) throw kino.error("not_found", "copy gone: " + s, { userMessage: t("notFound") });
+    try { return await play(sv); } catch (e) {
+      if (e && e.resolverMissing) throw e;
+      throw kino.error("unavailable", "copy failed", { userMessage: t("noStreams") });
+    }
+  }
+  const list = ranked(all);
+  for (let i = 0; i < Math.min(list.length, MAX_TRIES); i++) {
+    let stream;
+    try { stream = await play(list[i]); } catch (e) { if (e && e.resolverMissing) throw e; continue; }
+    const rest = list.filter((_, j) => j !== i);
+    return { ...stream, alternatives: rest.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
+  }
+  // none loaded: the catalog may be stale (servers change), so read the index again for the next try
+  try { await ensureFresh({ force: true }); } catch { /* offline: the answer below is the same */ }
+  throw kino.error("not_found", "no copy loaded for " + s, { userMessage: t("noStreams") });
+}
+
+// ---- the rest of the plugin (screen and setup come with their own task) ----
 
 export async function screen() {
   await null;
@@ -52,9 +341,4 @@ export async function setupRun() {
 export async function settingsStatus() {
   await null;
   return "";
-}
-
-export async function resolve() {
-  await null;
-  throw kino.error("not_found", "MegaVideo todavía no reproduce", { userMessage: "MegaVideo todavía está en preparación." });
 }
