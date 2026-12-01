@@ -53,19 +53,21 @@ test("with history: Seguir viendo, newest first, a series with its episode as th
   assert.equal(en.items[0].subtitle, "S2 · E5");
 });
 
-test("no history: Nuevos capítulos (row 4), else Tendencias (row 1); at most 6; hidden titles skipped; series ref s:<id>", async () => {
-  const { plugin, kino } = await setup({ curated: [{ r: 1, ids: ["1", "2", "3"] }, { r: 4, ids: ["21", "22", "23", "24", "25", "26", "27", "28"] }] });
+test("no history: \"Populares en Kino\" from Tendencias (row 1), else the most watched (7 and 8), else the newest; at most 6; hidden titles skipped; series ref s:<id>", async () => {
+  const { plugin, kino } = await setup({ curated: [{ r: 1, ids: ["21", "22", "23", "24", "25", "26", "27", "28"] }, { r: 7, ids: ["1", "2"] }, { r: 4, ids: ["29", "30"] }] });
   kino.storage.set("noCopy", JSON.stringify([["23", Date.now()]]));
   const w = await plugin.widget();
-  assert.equal(w.title, "Nuevos capítulos");
-  assert.deepEqual(w.items.map((i) => i.ref), ["s:21", "s:22", "s:24", "s:25", "s:26", "s:27"]);
-  assert.ok(w.items.every((i) => i.kind === "series" && /^s\d+$/.test(i.id) && i.subtitle));
-  const t = await setup({ curated: [{ r: 1, ids: ["1", "2", "3", "999"] }] });
-  const w2 = await t.plugin.widget();
-  assert.equal(w2.title, "Tendencias");
-  assert.deepEqual(w2.items.map((i) => i.ref), ["m:1", "m:2", "m:3"], "a title the catalog lacks is left out");
-  const none = await (await setup()).plugin.widget();
-  assert.deepEqual(none.items, []);
+  assert.equal(w.title, "Populares en Kino");
+  assert.deepEqual(w.items.map((i) => i.ref), ["s:21", "s:22", "s:24", "s:25", "s:26", "s:27"], "row 1, not Nuevos capítulos");
+  assert.ok(w.items.every((i) => i.kind === "series" && /^s[0-9]+$/.test(i.id)));
+  kino.lang = "en";
+  assert.equal((await plugin.widget()).title, "Popular on Kino");
+  const t7 = await setup({ curated: [{ r: 7, ids: ["1", "2"] }, { r: 8, ids: ["21"] }] });
+  assert.deepEqual((await t7.plugin.widget()).items.map((i) => i.ref), ["m:1", "m:2", "s:21"], "most watched when there is no Tendencias");
+  const newest = await (await setup()).plugin.widget();
+  assert.equal(newest.title, "Populares en Kino");
+  assert.ok(newest.items.length > 0 && newest.items.length <= 6, "the newest when there is no curated file");
+  assert.deepEqual((await (await setup({ curated: [{ r: 1, ids: ["999"] }] })).plugin.widget()).items.length > 0, true);
 });
 
 test("the contract: titles and subtitles at most 60, the picture an https address on a declared host, ids valid", async () => {
