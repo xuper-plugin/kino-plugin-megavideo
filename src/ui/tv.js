@@ -7,7 +7,7 @@ import { shell, sp } from "./shell.js";
 import { scrimDown, scrimRight } from "./brand.js";
 import { heroSlides, lineOf, watchAction } from "./hero.js";
 import { homeRows } from "./rows.js";
-import { homeView, loadRoot, importingRows } from "./home.js";
+import { homeView, sectionRoot, importingRows } from "./home.js";
 
 export const INFO_H = 240; // dp: the top left block (clear of the nav, the title, its line, the button)
 const NAV_CLEAR = 64; // dp under the screen's top: the nav's row
@@ -72,5 +72,5 @@ export function tvHomeView(ctx, data, { section = "home", kind } = {}) {
   // the rows scroll under the head, which stays: one row at a time at the bottom, as the mockup
   const list = { type: "SingleChildScrollView", key: "tvRows", gap: 24, padding: { top: 0, bottom: 24, start: side, end: sp(16 + c.insets.right) },
     positioned: { top: INFO_H, left: 0, right: 0, bottom: 0 }, children: [...importingRows(ctx && ctx.state), ...rows] };
-  return shell(ctx, { section, body: [info, list], back, root: loadRoot(ctx && ctx.state), inset: false });
+  return shell(ctx, { section, body: [info, list], back, root: sectionRoot(ctx && ctx.state, section), inset: false });
 }

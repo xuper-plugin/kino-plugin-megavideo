@@ -28,6 +28,9 @@ const railSkeleton = (n) => ({ type: "Column", key: "skel" + n, gap: 8, children
   { type: "Row", key: `skelR${n}`, gap: 12, children: [1, 2, 3].map((i) => ({ type: "Skeleton", key: `sk${n}c${i}`, shape: "card", flex: 1 })) },
 ] });
 
+/** The root fields of a section's screen: the load timer, and Back to the first section from any other one. */
+export const sectionRoot = (state, section, waiting = false) => ({ ...loadRoot(state, waiting), ...(section === "home" ? {} : { onBack: "nav.home" }) });
+
 const pctOf = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
 /** "Importando catálogo… N %": the discreet line while the rest of the base is still coming in (`state.importing`); `[]` when not. */
 export const importingRows = (state) => (state && state.importing ? [{ type: "Text", key: "importing", style: "caption", color: "muted",
@@ -52,5 +55,5 @@ export function homeView(ctx, data, { section = "home", kind } = {}) {
     { type: "Column", key: "homeRows", gap: 24, padding: side, crossAxisAlignment: "stretch", children: rows },
     { type: "Spacer", key: "homeEnd", h: snap(c.insets.bottom + 16) },
   ] };
-  return shell(ctx, { section, body, root: loadRoot(state, !data && !failed), inset: false });
+  return shell(ctx, { section, body, root: sectionRoot(state, section, !data && !failed), inset: false });
 }

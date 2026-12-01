@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { step, status } from "../src/catalog/sync.js";
 import { key, release, gc } from "./helpers.mjs";
-import { screen, screenEvent, setupStatus, setupRun, search } from "../src/plugin.js";
+import { screen, stdTabScreen, screenEvent, setupStatus, setupRun, search } from "../src/plugin.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
@@ -112,7 +112,7 @@ test("the gate ends once part 1 is in; the rest imports behind the rows with a d
   const tree = await screen({ state, device: "phone", installed, route: main });
   const all = nodes(tree);
   assert.ok(!all.some((n) => n.type === "LinearProgressIndicator"), "no gate");
-  const rowsTree = nodes(await screen({ state: { ...state, section: "kind.m" }, device: "phone", installed, route: main }));
+  const rowsTree = nodes(await stdTabScreen({ state, device: "phone", installed, route: main }));
   assert.ok(rowsTree.some((n) => n.type === "titleRail" && n.items.length > 0), "rows from what is in");
   // the label is on the default home section (the Cine home), the phone's and the TV's
   const tv = nodes(await screen({ state, device: "tv", installed, route: main }));

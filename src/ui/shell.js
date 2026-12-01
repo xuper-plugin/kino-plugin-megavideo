@@ -72,8 +72,9 @@ function tvNav(section) {
  * of the frame's Stack (one level less, and the caller positions them: `positioned`); the default pads the top so the first row
  * clears the pill, Search and the status bar. `back`: nodes drawn behind the body (the TV's backdrop and scrims, which need the
  * Stack): a TV with `inset: false` draws the Stack frame even without immersive (Kino's own bar stays above it).
+ * `leading`: what the degraded phone bar's arrow does (default: leaves the screen; a pushed page passes its own "back").
  */
-export function shell(ctx, { section = "home", body, root = {}, inset = true, back = [] } = {}) {
+export function shell(ctx, { section = "home", body, root = {}, inset = true, back = [], leading } = {}) {
   const c = caps(ctx);
   const tv = ctx && ctx.device === "tv";
   const nodes = Array.isArray(body) ? body : [body];
@@ -96,19 +97,9 @@ export function shell(ctx, { section = "home", body, root = {}, inset = true, ba
     return { type: "Scaffold", ...root, body: { type: "Column", key: "cine", children: [tvNav(section), { type: "Column", key: "cineContent", flex: 1, children: nodes }] } };
   }
   const appBar = { type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false,
-    leading: { type: "IconButton", key: "close", icon: "arrow_back", ...twin("Atrás", "Back"), onPressed: { go: { close: true } } },
+    leading: { type: "IconButton", key: "close", icon: "arrow_back", ...twin("Atrás", "Back"), onPressed: leading || { go: { close: true } } },
     title: mark(24),
     actions: [iconButton("menuButton", "list", "Menú", "Menu", "nav.menu"), iconButton("searchButton", "search", "Buscar", "Search", SEARCH),
       iconButton("settingsButton", "settings", "Ajustes", "Settings", "openSettings")] };
   return { type: "Scaffold", ...root, appBar, body: { type: "Column", key: "cine", children: nodes } };
-}
-
-/** A plain list of the destinations (the menu section until menu.js draws its sheet). */
-export function menuBody() {
-  return { type: "Column", key: "menu", gap: 4, padding: 16, children: [
-    { type: "Text", key: "menuTitle", text: "Menú", textEn: "Menu", style: "h4" },
-    ...SECTIONS.map((s) => ({ type: "TextButton", key: "menu-" + s.id, ...twin(s.label, s.labelEn), onPressed: "nav." + s.id })),
-    // the settings page was in std's bar, which the Cine shell does not draw: it is reached from here (std's own "openSettings")
-    { type: "TextButton", key: "menu-settings", icon: "settings", ...twin("Ajustes", "Settings"), onPressed: "openSettings" },
-  ] };
 }

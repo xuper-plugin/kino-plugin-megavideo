@@ -62,7 +62,7 @@ async function load(plugin, tab, state = {}) {
   for (let n = 0; n < 10 && Array.isArray(state.pending) && state.pending.length; n++) state = { ...state, ...((await plugin.screenEvent(ev("tick", { state }))) || {}).state };
   return state;
 }
-const draw = (plugin, state) => plugin.screen({ state: { ...state, section: "kind.m" }, device: "phone", installed, route: main });
+const draw = (plugin, state) => plugin.stdTabScreen({ state, device: "phone", installed, route: main });
 const rails = (tree) => nodes(tree).filter((n) => n.type === "titleRail");
 const refsOf = (rail) => rail.items.map((i) => i.ref);
 // the tabs the catalog has (the Cine shell draws no std tab bar: the sections are the menu's)

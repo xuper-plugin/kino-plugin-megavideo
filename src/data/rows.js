@@ -179,9 +179,9 @@ export async function dress(specs, candidates = []) {
   const byId = new Map((await titles(all)).map((m) => [m.i, m]));
   const cardsOf = (ids) => ids.map((i) => byId.get(i)).filter(Boolean).map(card);
   const fits = (spec, i) => { const m = byId.get(i); return !!m && (!spec.only || m.k === spec.only) && (!spec.has || codesOf(m.g).some((c) => spec.has.includes(c))); };
-  const rows = specs.map(({ ids, only, has, min, badges, badge, ...r }) => {
+  const rows = specs.map(({ ids, only, has, min, badges, badge, max, ...r }) => {
     const spec = { only, has };
-    const items = ids.filter((i) => fits(spec, i)).slice(0, HOME_ROW).map((i) => {
+    const items = ids.filter((i) => fits(spec, i)).slice(0, max || HOME_ROW).map((i) => {
       const m = byId.get(i);
       const b = badges && badges[i] ? badges[i] : badge ? badge(m) : "";
       return b ? { ...card(m), badges: [b] } : card(m);

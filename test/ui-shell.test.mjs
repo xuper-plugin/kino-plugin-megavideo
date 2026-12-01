@@ -12,7 +12,8 @@ import { checkScreenTree } from "../sdk/screen.mjs";
 import { key, release } from "./helpers.mjs";
 import { caps } from "../src/ui/caps.js";
 import { wordmark } from "../src/ui/brand.js";
-import { shell, navSection, SECTIONS, menuBody } from "../src/ui/shell.js";
+import { shell, navSection, SECTIONS } from "../src/ui/shell.js";
+import { menuView } from "../src/ui/menu.js";
 import { screen, screenEvent } from "../src/plugin.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -171,11 +172,11 @@ test("routing: the resolver gate and settings stay std's; the catalog goes throu
 });
 
 test("routing: without the caps the catalog screen is the merged-bar layout, and the body's timer survives", async () => {
-  const state = await ready({ pending: ["movies"], section: "kind.m" });
+  const state = await ready({ section: "kind.m", homeLoad: true });
   const tree = await screen({ state, ...phoneCtx(false), installed, route: main });
   assert.ok(!tree.immersive);
   assert.equal(tree.appBar.mergeWithKinoBar, true);
-  assert.equal(tree.every && tree.every.event, "tick", "std's poll while a tab loads (the sections have no own view yet)");
+  assert.equal(tree.every && tree.every.event, "homeTick", "the section's load timer");
 });
 
 test("routing: the catalog gate keeps its own bar and no shell", async () => {
@@ -189,7 +190,7 @@ test("nav events set the section; the menu section lists the destinations", asyn
   const state = await ready();
   const k = await screenEvent({ name: "nav.kind.s", state, route: main, device: "phone" });
   assert.equal(k.state.section, "kind.s");
-  assert.equal(k.state.tab, "series", "the data of that section is the series tab until the sections are built");
+  assert.equal(typeof k.state.homeLoad, "boolean", "the section's data is the home's, loaded by its timer");
   const m = await screenEvent({ name: "nav.menu", state, route: main, device: "phone" });
   assert.equal(m.state.section, "menu");
   const menu = await screen({ state: { ...state, ...m.state }, ...phoneCtx(true), installed, route: main });
@@ -229,16 +230,16 @@ test("degraded phone: the leading is the back arrow and Settings is reachable", 
 });
 
 test("the menu has Ajustes, and its event opens the settings route", async () => {
-  const menu = nodes({ type: "Column", children: [menuBody()] });
+  const menu = nodes(menuView(phoneCtx(true)));
   const settings = menu.find((n) => n.key === "menu-settings");
-  assert.ok(settings && settings.onPressed === "openSettings");
+  assert.ok(settings && settings.onTap === "openSettings");
   assert.ok(!SECTIONS.some((s) => s.id === "settings"), "not a section");
   const state = await ready();
   const o = await screenEvent({ name: "openSettings", state, route: main, device: "phone" });
   assert.deepEqual(o.route, { push: "settings" });
 });
 
-test("the interim section bodies carry no std tab bar of their own", async () => {
+test("the section screens carry no std tab bar of their own", async () => {
   const state = await ready({ section: "kind.m" });
   const tree = await screen({ state, ...phoneCtx(true), installed, route: main });
   assert.ok(!nodes(tree).some((n) => n.type === "TabBar" || n.key === "tabsRow"));

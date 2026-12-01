@@ -80,7 +80,7 @@ export function moodsNode({ row = false } = {}) {
 
 /**
  * The rows of the home, in order: Seguir viendo (if any) · Top 10 · Nuevos capítulos · ¿Qué te provoca? · Estrenos · the rest
- * (recent, categories). `data.rows` are the rows the catalog gave; a missing one is just left out.
+ * (recent, categories). `data.noMoods` (a category section) leaves the mood tiles out; rows named `sec.*` belong to the sections. `data.rows` are the rows the catalog gave; a missing one is just left out.
  */
 export function homeRows(data, kind, { focus, topH, moodsRow = false } = {}) {
   const rows = data && Array.isArray(data.rows) ? data.rows : [];
@@ -92,10 +92,10 @@ export function homeRows(data, kind, { focus, topH, moodsRow = false } = {}) {
   if (top.length) out.push(top10Node(top, { ...(topH ? { h: topH } : {}), focus }));
   const news = by("home.4");
   if (news && news.items.length) out.push(railNode(news, { focus }));
-  out.push(moodsNode({ row: moodsRow }));
+  if (!(data && data.noMoods)) out.push(moodsNode({ row: moodsRow }));
   const premieres = by("home.5");
   if (premieres && premieres.items.length) out.push(railNode(premieres, { focus }));
   const used = new Set(["seen", "home.1", "home.4", "home.5"]);
-  for (const r of rows) if (!used.has(r.id) && !/^home\./.test(r.id) && r.items.length) out.push(railNode(r, { focus }));
+  for (const r of rows) if (!used.has(r.id) && !/^(home|sec)\./.test(r.id) && r.items.length) out.push(railNode(r, { focus }));
   return out;
 }

@@ -18,9 +18,10 @@ import { exOf, matches, sorted, exploreTree, EX_MAX, DEFAULT as EX_DEFAULT } fro
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
-import { shell, menuBody, navSection } from "./ui/shell.js";
-import { homeView, HOME_TICK, HOME_RETRY, isHomeTick, nextHomeGen } from "./ui/home.js";
-import { tvHomeView } from "./ui/tv.js";
+import { navSection } from "./ui/shell.js";
+import { HOME_TICK, HOME_RETRY, isHomeTick, nextHomeGen } from "./ui/home.js";
+import { sectionTree } from "./ui/section.js";
+import { menuView, fromOf } from "./ui/menu.js";
 import { readHome, loadHome, homeStale } from "./data/home.js";
 import { isEs, MIN_GENRE, stored, hiddenSet, noteFailed, forgetFailed, bucketOf, recentBucket, unique, getAll, titles, yearOf, idsOf, genresOf, card, cards, HOME_ROW_NAMES, curatedRows, curatedSpecs, noteSeen, seenSpec, rowIds, genreNames, genreSpec, dress, slideIds } from "./data/rows.js";
 
@@ -548,41 +549,30 @@ function gateView(state, device, phase) {
 }
 
 /**
- * The screen once the gates are past: std's own page for the resolver gate and Settings; every catalog screen sits in the Cine
- * shell (src/ui/shell.js). Until the sections have their own views (P2-P4) a section's body is std's tab body, so the data and
- * its loading (the tab events, the poll timer) work as before.
+ * The screen once the gates are past: std's own page for the resolver gate and Settings; every catalog screen is a Cine section
+ * (src/ui/section.js: the home, the kinds, the categories, Seguir viendo; src/ui/menu.js: the menu), a pure view of the home data
+ * that the homeTick event loads.
  */
 async function catalogView(c, settings) {
   if (settings || !(c.installed && c.installed[RESOLVER_REPO])) return standard().screen(c);
   const section = typeof (c.state || {}).section === "string" ? c.state.section : "home";
-  // Back from any section but the first goes to the first (Kino closes the screen by itself when this call fails)
-  const root = section === "home" ? {} : { onBack: "nav.home" };
-  if (section === "menu") return shell(c, { section, body: menuBody(), root });
-  // the home is the Cine home, the phone's or the TV's (its data is loaded by the homeTick event); the other sections come later
-  if (section === "home") return (c.device || "phone") === "tv" ? tvHomeView(c, readHome()) : homeView(c, readHome());
-  const t = await standard().screen(c);
-  if (t && t.every) root.every = t.every;
-  // std's phone tab bar has no place in the Cine shell: the sections are the menu's
-  const body = t.body && Array.isArray(t.body.children) ? { ...t.body, children: t.body.children.filter((n) => !(n && n.key === "tabsRow")) } : t.body;
-  return shell(c, { section, body, root });
+  if (section === "menu") return menuView(c);
+  return sectionTree(c, readHome(), section);
 }
 
-/** The std tab a section shows meanwhile: kinds and categories have their own tab, the rest the first. */
-function tabOfSection(section) {
-  const tabs = visibleTabs();
-  const want = section === "kind.m" ? "movies" : section === "kind.s" ? "series" : /^cat\.\d+$/.test(section) ? (TABS.find((x) => x.cat === (Number(section.slice(4)) === 5 ? 1 : Number(section.slice(4)))) || {}).id : null;
-  return (tabs.find((x) => x.id === want) || tabs[0]).id;
-}
+/** std's tab body for a screen context: the catalog's row loading (loadTab) is checked through it; the Cine sections do not draw it. */
+export const stdTabScreen = (c) => standard().screen(c);
 
-/** A "nav.<section>" event: Explorar is its own route, the menu is a section, the others pick a section (and its std tab). */
+/**
+ * A "nav.<section>" event: Explorar is its own route, the others pick a section (the data of every section is the home's, read
+ * again when it is stale). From a pushed page (Explorar, Ajustes) a section also pops it.
+ */
 async function navigate(ev, section) {
-  if (section === "home") return { state: { section, homeLoad: homeStale(), homeFailed: false } };
-  if (section === "explore") return { route: { push: "explore" }, state: { ex: exState(ev && ev.state) } };
-  if (section === "menu") return { state: { section } };
-  if (section === "seen") return { state: { section } };
-  const tab = tabOfSection(section);
-  const o = await standard().screenEvent({ ...ev, name: "tab", value: tab });
-  return { state: { ...((o && o.state) || {}), section } };
+  const state = (ev && ev.state) || {};
+  const route = ev && ev.route && (ev.route.name === "explore" || ev.route.name === "settings") ? ev.route.name : null;
+  if (section === "explore") return route === "explore" ? { state: {} } : { route: { push: "explore" }, state: { ex: exState(state) } };
+  const out = { state: { section, homeLoad: homeStale(), homeFailed: false, ...(section === "menu" ? { from: fromOf(state.section === "menu" ? state : { from: state.section }) } : {}) } };
+  return route ? { ...out, route: { pop: true } } : out;
 }
 
 /** PURE VIEW: only from `state` (Kino forbids network or data access here); screenEvent loads everything. */
@@ -671,7 +661,7 @@ async function exView(c) {
   const state = c.state || {};
   const ex = exState(state);
   const have = exMemo && exMemo.key === exKey(ex);
-  return exploreTree({ ex, genres: exGenres(), items: have ? sorted(exMemo.recs, ex.o).slice(0, ex.n).map(card) : null, total: have ? exMemo.total : 0 });
+  return exploreTree({ ex, genres: exGenres(), items: have ? sorted(exMemo.recs, ex.o).slice(0, ex.n).map(card) : null, total: have ? exMemo.total : 0, ctx: c });
 }
 
 /** The filter events: each sets one filter and starts the list over. */

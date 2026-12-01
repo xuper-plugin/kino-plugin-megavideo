@@ -10,7 +10,7 @@ import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { checkScreenTree } from "../sdk/screen.mjs";
 import { key, release } from "./helpers.mjs";
-import { screen, screenEvent, setupStatus, setupRun, settingsStatus, section } from "../src/plugin.js";
+import { screen, stdTabScreen, screenEvent, setupStatus, setupRun, settingsStatus, section } from "../src/plugin.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
@@ -241,7 +241,7 @@ test("`open` never reads the index (no network wait); the first catchUp tick doe
 test("when the catch-up ends having applied changes, the rows reload and the new title shows", async () => {
   const { kino, publish } = fresh();
   let state = (await tickUntilReady((await open()).state)).state;
-  const before = JSON.stringify(await screen({ state: { ...state, section: "kind.m" }, device: "phone", installed, route: main }));
+  const before = JSON.stringify(await stdTabScreen({ state, device: "phone", installed, route: main }));
   assert.ok(!before.includes("Peli 99"));
   publish();
   kino.storage.remove("indexAt");
@@ -250,7 +250,7 @@ test("when the catch-up ends having applied changes, the rows reload and the new
   assert.equal(state.catchUp, false);
   assert.ok(Array.isArray(state.pending) && state.pending.length, "the tab is queued to load again");
   for (let n = 0; n < 5 && state.pending.length; n++) state = { ...state, ...((await screenEvent({ name: "tick", state, route: main, device: "phone" })) || {}).state };
-  const fin = JSON.stringify(await screen({ state: { ...state, section: "kind.m" }, device: "phone", installed, route: main }));
+  const fin = JSON.stringify(await stdTabScreen({ state, device: "phone", installed, route: main }));
   assert.ok(fin.includes("Peli 99"));
 });
 
@@ -304,12 +304,12 @@ test("while preparing the gate keeps a Retry; Retry renames the timer (Kino swit
 test("a tab's genre row opens that genre in that kind (browse:genre:m:<name> / browse:genre:s:<name>)", async () => {
   fresh();
   const { state } = await tickUntilReady((await open()).state);
-  const movies = JSON.stringify(await screen({ state: { ...state, tab: "movies", section: "kind.m" }, device: "phone", installed, route: main }));
+  const movies = JSON.stringify(await stdTabScreen({ state: { ...state, tab: "movies" }, device: "phone", installed, route: main }));
   assert.ok(movies.includes('"browse:g:m:15"'), "movies tab ref");
   assert.ok(!movies.includes('"browse:g:a:15"'));
   let st = { ...state, ...(await screenEvent({ name: "tab", value: "series", state, route: main, device: "phone" }) || {}).state };
   for (let n = 0; n < 5 && Array.isArray(st.pending) && st.pending.length; n++) st = { ...st, ...((await screenEvent({ name: "tick", state: st, route: main, device: "phone" })) || {}).state };
-  const series = JSON.stringify(await screen({ state: { ...st, tab: "series", section: "kind.m" }, device: "phone", installed, route: main }));
+  const series = JSON.stringify(await stdTabScreen({ state: { ...st, tab: "series" }, device: "phone", installed, route: main }));
   assert.ok(series.includes('"browse:g:s:15"'), "series tab ref");
 });
 

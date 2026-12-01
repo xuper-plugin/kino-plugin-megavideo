@@ -41,7 +41,7 @@ async function tab(plugin, id) {
   let state = (await plugin.screenEvent(ev("open", {}))).state;
   state = { ...state, ...((await plugin.screenEvent({ ...ev("tab", state), value: id })) || {}).state };
   for (let n = 0; n < 10 && state.pending && state.pending.length; n++) state = { ...state, ...((await plugin.screenEvent(ev("tick", state))) || {}).state };
-  return nodes(await plugin.screen({ state: { ...state, section: "kind.m" }, device: "phone", installed, route: main })).filter((n) => n.type === "titleRail");
+  return nodes(await plugin.stdTabScreen({ state, device: "phone", installed, route: main })).filter((n) => n.type === "titleRail");
 }
 const refs = (r) => r.items.map((i) => i.ref);
 const seen = (kino) => JSON.parse(kino.storage.get("seen1") || "[]");

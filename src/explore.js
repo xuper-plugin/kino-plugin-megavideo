@@ -5,6 +5,7 @@
 // v: 1 = only verified, o: "new" | "year" | "az", n: how many results are shown }. "" is "any".
 import { CATS, DECADES, recentYears, decadeOf, yearNum, genresOf } from "./catalog/lists.js";
 import { nameOf, isCode, isCat } from "./genres.js";
+import { shell } from "./ui/shell.js";
 
 export const PAGE_N = 60; // results per page ("Más" adds this many)
 export const EX_MAX = 500; // the most Kino draws and keeps in a grid (its MAX_LIST_ITEMS): the list never grows past it
@@ -79,9 +80,10 @@ export const countText = (n, es) => (n > EX_MAX ? (es ? `más de ${EX_MAX} títu
 
 /**
  * The Explorar page. `ex`: the filters; `genres`: names for the Género list; `items`: the cards shown (null while the results
- * are loading); `total`: how many titles pass.
+ * are loading); `total`: how many titles pass. With a screen context `ctx` the page sits in the Cine shell (src/ui/shell.js: the pill or
+ * the top nav, Kino's own Close), else it has a bar of its own.
  */
-export function exploreTree({ ex, genres, items, total, now = Date.now() }) {
+export function exploreTree({ ex, genres, items, total, now = Date.now(), ctx }) {
   const dd = (key, label, k, options, value) => ({ type: "DropdownButton", key, ...L(label), options: [opt("all", "all"), ...options], value: value || "all", onChanged: key, flex: 1 });
   const years = [...recentYears(now).map((y) => opt(String(y), "", String(y))), ...DECADES.map((d) => (d === "older" ? opt(d, "older") : opt(d, "", d)))];
   const filters = {
@@ -109,6 +111,8 @@ export function exploreTree({ ex, genres, items, total, now = Date.now() }) {
   const body = !items ? { type: "Column", key: "exWait", mainAxisAlignment: "center", children: [{ type: "Text", key: "exWaitText", ...T("loading"), color: "muted" }], flex: 1 }
     : shown.length === 0 ? { type: "Text", key: "exNone", ...T("empty"), color: "muted", padding: 16 }
       : { type: "titleGrid", key: "exGrid", items: shown, flex: 1, onEndReached: { event: "exMore" }, done: shown.length >= Math.min(total, EX_MAX) };
+  const every = items ? [] : [{ ms: 1000, event: "exLoad" }];
+  if (ctx) return shell(ctx, { section: "explore", body: [filters, body], root: every.length ? { every } : {}, leading: "back" });
   return {
     type: "Scaffold",
     appBar: { type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false,
