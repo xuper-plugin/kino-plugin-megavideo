@@ -894,6 +894,8 @@ function validateManifestObject(o, { knownPermissions = contract.permissions } =
   const co = m.catalogOnly;
   if (o.catalogOnly !== undefined && typeof o.catalogOnly !== "boolean") return bad("catalogOnly", co.notBooleanMessage);
   const catalogOnly = o.catalogOnly === true;
+  // "shareCatalog": false (Kino 0.9.94, additive): opts the plugin out of the catalog data Kino shares; only a boolean.
+  if (o.shareCatalog !== undefined && typeof o.shareCatalog !== "boolean") return bad("shareCatalog", m.shareCatalog.notBooleanMessage);
   // "catalogLarge": true (additive, an older Kino ignores it): kino.catalog's large limits, only beside the plugin's own `catalog`.
   const cl = m.catalogLarge;
   if (o.catalogLarge !== undefined && typeof o.catalogLarge !== "boolean") return bad("catalogLarge", cl.notBooleanMessage);
@@ -2239,6 +2241,72 @@ function upNextAnswer(value, drop, servers, imageRefs) {
   if (Array.isArray(value)) drop('upNext: a bare array is read as nothing: answer { "tracks": [...] }');
   if (found.dropped) drop(`upNext: ${found.dropped} track${found.dropped === 1 ? "" : "s"} dropped (no valid ref, or beyond ${contract.kinoQueue.maxPerCall})`);
   return found;
+}
+
+const WIDGET_TEXT_SCRUB = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u061C\u200B-\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+const widgetText = (v) => (typeof v === "string" ? v.replace(/\n/g, " ").replace(WIDGET_TEXT_SCRUB, "").replace(/ {2,}/g, " ").trim() || null : null);
+
+/** An https picture of at most maxImageUrlChars characters on a host the plugin declares, or null (PluginHomeWidget.imageOf). */
+function widgetImage(v, hosts) {
+  const W = contract.kinoHomeWidget;
+  if (typeof v !== "string" || v.length > W.maxImageUrlChars) return null;
+  let u;
+  try { u = new URL(v); } catch { return null; }
+  if (u.protocol !== "https:" || u.username || u.password) return null;
+  return hostMatches(u.hostname, hosts) ? v : null;
+}
+
+/**
+ * What the app keeps of a `widget()` answer (PluginHomeWidget.parse): `{ title, items }` with at most maxItems items; an item that breaks a
+ * rule is dropped (said), a heading that does is replaced by the plugin's name; an answer that is not an object, or has no `items` list, fails.
+ */
+function homeWidgetAnswer(value, drop, manifest) {
+  const W = contract.kinoHomeWidget;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("widget() must answer an object { title, items }");
+  let title = widgetText(value.title);
+  if (title === null || title.length > W.maxTitleChars) {
+    title = String(manifest.name ?? "").slice(0, W.maxTitleChars);
+    drop(`widget: title missing or over ${W.maxTitleChars} characters, the plugin's name stands in`);
+  }
+  if (!Array.isArray(value.items)) throw new Error("widget: items is not a list");
+  const idRule = new RegExp(W.idPattern);
+  const items = [];
+  const seen = new Set();
+  let over = false;
+  value.items.forEach((e, i) => {
+    if (items.length >= W.maxItems) { if (!over) { over = true; drop(`widget: items beyond ${W.maxItems} dropped`); } return; }
+    const no = (why) => drop(`widget: item #${i} ${why}, dropped`);
+    if (e === null || typeof e !== "object" || Array.isArray(e)) return no("is not an object");
+    const t = widgetText(e.title);
+    if (t === null || t.length > W.maxItemTitleChars) return no(`needs a title of 1 to ${W.maxItemTitleChars} characters`);
+    if (typeof e.ref !== "string" || e.ref.length < 1 || e.ref.length > W.maxRefChars) return no(`needs a ref of 1 to ${W.maxRefChars} characters`);
+    if (!W.itemKinds.includes(e.kind)) return no(`kind is not one of ${W.itemKinds.join(", ")}`);
+    if (e.adult === true) return no("is 18+ (the widget never shows 18+ content)");
+    const caps = manifest.capabilities ?? [];
+    if (e.kind === "series" && !caps.includes("episodes")) return no("kind series needs the episodes capability");
+    if (e.kind === "live" && !(manifest.apiVersion >= o().liveKindApiVersion)) return no("kind live needs a higher apiVersion");
+    if ((e.kind === "music" || e.kind === "podcast") && !(manifest.apiVersion >= o().audioKindApiVersion)) return no(`kind ${e.kind} needs a higher apiVersion`);
+    let subtitle = null;
+    if ("subtitle" in e) {
+      subtitle = widgetText(e.subtitle);
+      if (subtitle === null || subtitle.length > W.maxSubtitleChars) return no(`subtitle must be 1 to ${W.maxSubtitleChars} characters`);
+    }
+    let image = null;
+    if ("image" in e) {
+      image = widgetImage(e.image, manifest.hosts ?? []);
+      if (image === null) return no("image must be an https picture on a host the plugin declares");
+    }
+    let id = `w${i}`;
+    if ("id" in e) {
+      if (typeof e.id !== "string" || !idRule.test(e.id)) return no("id is not a card id");
+      id = e.id;
+    }
+    if (seen.has(id)) return;
+    seen.add(id);
+    items.push({ title: t, ...(subtitle !== null ? { subtitle } : {}), ...(image !== null ? { image } : {}), ref: e.ref, kind: e.kind, id });
+  });
+  if (!items.length) drop("widget: no item holds");
+  return { title, items };
 }
 
 function episodes(value, drop, servers, imageRefs = false) {
@@ -3757,6 +3825,8 @@ export function checkOutput(fn, value, manifest, servers = [], { liveChannel = f
     case "episodes": return { value: episodes(parsed, drop, servers, ctx.imageRefs), drops };
     // apiVersion 32's queue: what the app's PluginUpNextSource keeps of an upNext answer.
     case contract.kinoQueue.exports.upNext: return { value: upNextAnswer(parsed, drop, servers, ctx.imageRefs), drops };
+    // apiVersion 35, additive: what the app keeps of a widget() answer (PluginHomeWidget.parse).
+    case contract.kinoHomeWidget.export: return { value: homeWidgetAnswer(parsed, drop, manifest), drops };
     // imageSource (apiVersion 13): what the app keeps of an image answer, or the reason it shows the placeholder.
     case "image": return { value: imageAnswer(parsed), drops };
     // Widevine is the `drm` capability (apiVersion 2 by the manifest rules): without it every DRM-shaped key refuses the stream.

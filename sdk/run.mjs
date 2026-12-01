@@ -174,7 +174,7 @@ import { channelLines, download, guideFor, keepStart, loadPlaylist, summarisePla
 import { jobBudget, jobCaps, jobContext, jobKino, runJob } from "./job.mjs";
 import { createSharedDevices } from "./shared.mjs";
 
-const FUNCTIONS = ["search", "home", "browse", "episodes", "resolve", contract.prepare.export, "migrate", "section", "categories", "subtitles", "track", "segments", "lyrics", "meta", contract.kinoQueue.exports.upNext];
+const FUNCTIONS = ["search", "home", "browse", "episodes", "resolve", contract.prepare.export, "migrate", "section", "categories", "subtitles", "track", "segments", "lyrics", "meta", contract.kinoQueue.exports.upNext, contract.kinoHomeWidget.export];
 // apiVersion 6's settings form: not capabilities, so no capability check; the app runs them even before a required setting is typed.
 const SETTINGS_FUNCTIONS = ["settingsStatus", "action", "validateSettings"];
 // apiVersion 9's player panel: not capabilities either (the manifest's "panel" decides), and Kino calls them with a context.
@@ -204,6 +204,7 @@ const USAGE = "usage: node sdk/run.mjs [--config k=v] [--record f | --replay f] 
   + "       node sdk/run.mjs [--config k=v] <plugin folder> segments <ttID [durationMs] | tmdb:ID season episode [durationMs] | JSON>\n"
   + "       node sdk/run.mjs [--config k=v] <plugin folder> lyrics <title artist [album] [durationMs] | JSON>\n"
   + "       node sdk/run.mjs [--config k=v] <plugin folder> upNext <ref> [title]\n"
+  + "       node sdk/run.mjs [--config k=v] <plugin folder> widget\n"
   + "       node sdk/run.mjs [--config k=v] [--raw] <plugin folder> meta <ttID | tmdb:ID | kitsu:ID | mal:ID | anilist:ID | JSON> [movie|series] [more ids] [lang=xx] [id=<source id>]\n"
   + "       node sdk/run.mjs [--context '<json>'] <plugin folder> <panel <ref> [tab] | panelAction <ref> <key> <press|change|submit|tab|open> ['<value json>'] ['<values json>'] | playerEvent <ref> <type> ['<detail json>']>\n"
   + "       node sdk/run.mjs [--context '<json>'] [--state '<json>'] --screen <plugin folder> panelAction <ref> <name> <press|change|submit> ['<value json>'] ['<arg>']\n"
@@ -437,7 +438,7 @@ async function main() {
   if (SLOT_FUNCTIONS.includes(fn) && !(featureApiVersion(manifest) >= contract.playerSlot.apiVersion && manifest.slot)) return fail(`the manifest does not declare "slot" (apiVersion ${contract.playerSlot.apiVersion}, or an "enhancements" block for it, and the "${contract.playerSlot.capability}" capability with its "slot" block): Kino draws nothing for this plugin`);
   if (fn === "categories" && !(manifest.apiVersion >= contract.output.categories.apiVersion && manifest.capabilities.includes("browse"))) return fail("categories needs apiVersion 6 and the browse capability");
   if ((fn === "storeList" || fn === "storeSearch") && manifest.pluginStore?.mode !== "live") return fail(`${fn} is for a live store: declare "pluginStore": { "mode": "live" } in kino-plugin.json`);
-  const capability = Object.values(LIVE).includes(fn) ? "channels" : STORE_FUNCTIONS.includes(fn) ? contract.kinoStore.capability : fn === "sign" ? "resolve" : fn === contract.prepare.export ? contract.prepare.capability : fn === contract.tracking.export ? contract.tracking.capability : fn === contract.kinoQueue.exports.upNext ? contract.kinoQueue.capability : fn;
+  const capability = Object.values(LIVE).includes(fn) ? "channels" : STORE_FUNCTIONS.includes(fn) ? contract.kinoStore.capability : fn === "sign" ? "resolve" : fn === contract.prepare.export ? contract.prepare.capability : fn === contract.tracking.export ? contract.tracking.capability : fn === contract.kinoQueue.exports.upNext ? contract.kinoQueue.capability : fn === contract.kinoHomeWidget.export ? contract.kinoHomeWidget.capability : fn;
   // `subtitles` may be exported by any plugin without the capability (Kino asks whoever exports it).
   const anyPlugin = contract.capabilities.anyPluginExports.includes(fn);
   if (fn === "meta" && !manifest.capabilities.includes("meta")) return fail(NO_META_CAPABILITY);
@@ -618,6 +619,11 @@ async function main() {
       stderr(value.tracks.length
         ? `Kino appends ${value.tracks.length} track${value.tracks.length === 1 ? "" : "s"} at the end of the queue (at most ${Q.maxPerCall} a call, ${Q.maxUpcoming} upcoming of yours) and asks again when they run out`
         : `an empty answer: Kino stops asking after ${Q.maxEmptyUpNext} in a row (an error or ${Q.timeoutMs / 1000} s without an answer counts too), and playback ends when the queue does`);
+    }
+    if (fn === contract.kinoHomeWidget.export) {
+      const W = contract.kinoHomeWidget;
+      stderr(`the home-screen widget would show "${value.title}" with ${value.items.length} title${value.items.length === 1 ? "" : "s"} (at most ${W.maxItems}); Kino asks every ${W.refreshHours} h, when it opens and on the refresh button, within ${W.timeoutMs / 1000} s, and keeps the last good answer on an error`);
+      if (!value.items.length) stderr("no item holds: Kino keeps the last good answer");
     }
     if (fn === "lyrics") stderr(`Kino shows: ${checked.shown === null ? "nothing (no lyrics Kino can draw for this track)" : checked.shown}`);
     if (fn === "segments") stderr(`Kino's button: ${JSON.stringify(segmentSkip(value))}`);
@@ -1091,6 +1097,20 @@ function applyImageThemeGoLine(go, event) {
 }
 
 /**
+ * apiVersion 35, additive: what the app does with a `go.addShortcut` in [go]: refused (said, false) without the person's own press
+ * (an `open` answer or a change); else Kino asks the launcher to pin a shortcut to THIS plugin, which the launcher confirms itself.
+ */
+export function addShortcutGoLine(go, event) {
+  if (!go?.addShortcut) return false;
+  if (event === null || event.name === "open" || event.trigger === "change") {
+    stderr("· dropped: go.addShortcut: only the person's own tap asks for a launcher shortcut");
+    return false;
+  }
+  stderr("· go.addShortcut: Kino asks the launcher to pin a shortcut to your own plugin (the launcher's own dialog is the person's yes; nothing on a TV). Kino drops it if the answer comes over 5 s after the tap, asks once per screen session, and says «Ya está en tu pantalla de inicio» instead when it is already pinned");
+  return true;
+}
+
+/**
  * apiVersion 18: what the app does with a `go.useTheme` in [go] from [manifest]'s plugin for [event] (null: not an event), its
  * screen's [activeTheme] as the call said it: refused (said, false) without the person's press, for a theme that is not the
  * plugin's, or going back to Kino's while none of its own is active; else Kino acts, shows its toast and calls `screen` again.
@@ -1318,6 +1338,7 @@ function printScreenAnswer(fn, answer, context, manifest, writeConfig = () => {}
   if (checked.answer.go?.setExperience && !setExperienceGoLine(checked.answer.go, manifest, event)) delete checked.answer.go;
   if (checked.answer.go?.installPlugin && !installPluginGoLine(checked.answer.go, event)) delete checked.answer.go;
   if (checked.answer.go?.applyImageTheme && !applyImageThemeGoLine(checked.answer.go, event)) delete checked.answer.go;
+  if (checked.answer.go?.addShortcut && !addShortcutGoLine(checked.answer.go, event)) delete checked.answer.go;
   // As the app (Task 8m, 8s): a change's go.titleByIds or go.url is dropped; only the person's own tap opens one.
   const go = checked.answer.go;
   if (event && event.trigger === "change" && go && (go.titleByIds || go.url)) {
@@ -1716,6 +1737,8 @@ export async function call(plugin, fn, rest, opts = {}) {
   if (fn === "segments") return plugin.segments(segmentsArg(rest));
   if (fn === "lyrics") return plugin.lyrics(lyricsArg(rest));
   if (fn === contract.kinoQueue.exports.upNext) return plugin[fn](upNextArg(rest));
+  // apiVersion 35's homeWidget: Kino calls widget() with no argument, in the background.
+  if (fn === contract.kinoHomeWidget.export) return plugin[fn]();
   if (fn === "meta") return callMeta(plugin, metaArg(rest));
   // apiVersion 15's pluginStore: the arguments the app's store sync and live calls send.
   if (fn === "storeSync") return plugin.storeSync({ reason: "reload", ...(opts.since !== undefined ? { since: opts.since } : {}), ...(opts.state ? { state: opts.state } : {}) });

@@ -1580,9 +1580,9 @@ export function createKino(manifest, { appVersion = "sdk", filesDir = null, lang
     const input = buf(data, p.inputEncoding || "base64", "data");
     let raw;
     try {
-      raw = gunzipSync(input, { maxOutputLength: k.maxGunzipBytes || k.maxDataBytes }); // the app: PluginCrypto.MAX_GUNZIP_BYTES
+      raw = gunzipSync(input, { maxOutputLength: k.maxGunzipBytes });
     } catch (e) {
-      if (e && e.code === "ERR_BUFFER_TOO_LARGE") throw kinoError("crypto_error", `the unzipped data is over ${kb(k.maxGunzipBytes || k.maxDataBytes)}`);
+      if (e && e.code === "ERR_BUFFER_TOO_LARGE") throw kinoError("crypto_error", `the unzipped data is over ${kb(k.maxGunzipBytes)}`);
       throw kinoError("crypto_error", INVALID_CRYPTO);
     }
     return redactOut(out(raw, p.outputEncoding || "utf8"));
