@@ -38,7 +38,11 @@ export const navSection = (name) => { const m = typeof name === "string" ? NAV_R
 /** Whether [id] is a section a screen can be on: the menu's destinations and the menu (Explorar is a route of its own). */
 export const isSection = (id) => id === "menu" || (id !== "explore" && SECTIONS.some((s) => s.id === id));
 
-const SEARCH = { go: { searchScreen: true } }; // Kino's own search screen, as the person's "send me to search"
+/**
+ * Kino's search: with `searchHere` (additive in apiVersion 35) `go.search` with an empty `q` opens it narrowed to this plugin with an
+ * empty box; an older Kino drops an empty `q`, so it gets Kino's plain search screen.
+ */
+const searchGo = (c) => (c.searchHere ? { go: { search: { q: "" } } } : { go: { searchScreen: true } });
 const twin = (es, en, k = "labelText") => ({ [k]: es, [k + "En"]: en });
 /** The logo icon and the wordmark side by side (two nodes: the caller spreads them into its row). */
 const lockup = (iconH, h, prefix = "") => [
@@ -57,13 +61,13 @@ function pill(top, left) {
 }
 
 /** The phone's Search: a round 40 dp holder (positioned) around the button, left of Kino's Close. */
-function searchHolder(top, right) {
+function searchHolder(top, right, SEARCH) {
   return { type: "Stack", key: "searchHolder", w: PILL_H, h: PILL_H, radius: "full", background: "surface", positioned: { top, right },
     children: [iconButton("searchButton", "search", "Buscar", "Search", SEARCH)] };
 }
 
 /** The TV's top text nav; the active section is `selected`. "Más" opens the menu with the rest. */
-function tvNav(section) {
+function tvNav(section, SEARCH) {
   const item = (id, label, labelEn, onPressed) => ({ type: "TextButton", key: "nav-" + id, ...twin(label, labelEn), onPressed, ...(id === section ? { selected: true } : {}) });
   const s = (id) => SECTIONS.find((x) => x.id === id);
   const go = (id) => item(id, s(id).label, s(id).labelEn, "nav." + id);
@@ -86,6 +90,7 @@ function tvNav(section) {
  */
 export function shell(ctx, { section = "home", body, root = {}, inset = true, back = [], leading } = {}) {
   const c = caps(ctx);
+  const SEARCH = searchGo(c);
   const tv = ctx && ctx.device === "tv";
   const nodes = Array.isArray(body) ? body : [body];
   const { insets } = c;
@@ -98,13 +103,13 @@ export function shell(ctx, { section = "home", body, root = {}, inset = true, ba
       { type: "Spacer", key: "cineTop", h: snap(head) },
       { type: "Column", key: "cineContent", flex: 1, padding: { start: sp(insets.left), end: sp(insets.right), bottom: sp(insets.bottom) }, children: nodes }] }] : nodes;
     const floating = tv
-      ? [{ ...tvNav(section), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }]
-      : [pill(top, insets.left + 12), searchHolder(top, insets.right + SEARCH_RIGHT)];
+      ? [{ ...tvNav(section, SEARCH), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }]
+      : [pill(top, insets.left + 12), searchHolder(top, insets.right + SEARCH_RIGHT, SEARCH)];
     return { type: "Scaffold", ...(c.immersive ? { immersive: true } : {}), ...root, body: { type: "Stack", key: "cine", children: [...back, ...content, ...floating] } };
   }
 
   if (tv) {
-    return { type: "Scaffold", ...root, body: { type: "Column", key: "cine", children: [tvNav(section), { type: "Column", key: "cineContent", flex: 1, children: nodes }] } };
+    return { type: "Scaffold", ...root, body: { type: "Column", key: "cine", children: [tvNav(section, SEARCH), { type: "Column", key: "cineContent", flex: 1, children: nodes }] } };
   }
   const appBar = { type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false,
     leading: { type: "IconButton", key: "close", icon: "arrow_back", ...twin("Atrás", "Back"), onPressed: leading || root.onBack || { go: { close: true } } },

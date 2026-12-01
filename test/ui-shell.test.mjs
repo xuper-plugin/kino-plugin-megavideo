@@ -37,14 +37,14 @@ const tvCtx = (on) => ({ device: "tv", ...(on ? { caps: ["immersive", "focusDeta
 const pos = (n) => (n.positioned && n.positioned.compact ? n.positioned.compact : n.positioned);
 
 test("caps: a Kino without them is all false and zeros", () => {
-  assert.deepEqual(caps({}), { immersive: false, focusDetails: false, insets: { top: 0, bottom: 0, left: 0, right: 0 } });
+  assert.deepEqual(caps({}), { immersive: false, focusDetails: false, searchHere: false, insets: { top: 0, bottom: 0, left: 0, right: 0 } });
   assert.deepEqual(caps(undefined).insets, { top: 0, bottom: 0, left: 0, right: 0 });
   assert.equal(caps({ caps: "immersive" }).immersive, false);
 });
 
 test("caps: reads the names and the insets (whole dp, never negative)", () => {
   assert.deepEqual(caps({ caps: ["immersive"], insets: { top: 37, bottom: 24, left: 0, right: 0 } }),
-    { immersive: true, focusDetails: false, insets: { top: 37, bottom: 24, left: 0, right: 0 } });
+    { immersive: true, focusDetails: false, searchHere: false, insets: { top: 37, bottom: 24, left: 0, right: 0 } });
   const c = caps({ caps: ["focusDetails", "other"], insets: { top: 36.6, bottom: -4, left: "x", right: 8 } });
   assert.equal(c.focusDetails, true);
   assert.equal(c.immersive, false);
@@ -263,5 +263,24 @@ test("the brand lockup: the logo icon (40 dp) and a bigger wordmark (24 dp) in t
   assert.ok(tv.some((n) => n.key === "tvLogoIcon" && n.url === LOGO) && tv.some((n) => n.key === "tvWordmark" && n.h === 32));
   for (const t of [shell(phoneCtx(true), { body: BODY }), shell(phoneCtx(false), { body: BODY }), shell(tvCtx(true), { body: BODY }), shell(tvCtx(false), { body: BODY })]) {
     assert.deepEqual(checkScreenTree(t, "es", undefined, { apiVersion: 35 }).dropped, []);
+  }
+});
+
+test("Search: with the searchHere capability it is go.search with an empty q (Kino's search narrowed to MegaVideo); without it, Kino's plain search screen", () => {
+  const SEARCH_HERE = { go: { search: { q: "" } } };
+  const plain = { go: { searchScreen: true } };
+  const found = (tree, goal) => nodes(tree).filter((n) => (n.key === "searchButton" || n.key === "nav-search") && n.onPressed && JSON.stringify(n.onPressed) === JSON.stringify(goal));
+  assert.equal(caps({ caps: ["searchHere"] }).searchHere, true);
+  assert.equal(caps({ caps: ["immersive"] }).searchHere, false);
+  for (const [label, ctx] of [["phone immersive", phoneCtx(true)], ["phone degraded", phoneCtx(false)], ["tv immersive", tvCtx(true)], ["tv degraded", tvCtx(false)]]) {
+    const on = shell({ ...ctx, caps: [...(ctx.caps || []), "searchHere"] }, { section: "home", body: BODY });
+    assert.equal(found(on, SEARCH_HERE).length, 1, label + ": searchHere");
+    assert.equal(found(on, plain).length, 0, label);
+    const off = shell(ctx, { section: "home", body: BODY });
+    assert.equal(found(off, plain).length, 1, label + ": an older Kino");
+    assert.equal(found(off, SEARCH_HERE).length, 0, label);
+    assert.deepEqual(checkScreenTree(off, "es", undefined, { apiVersion: 35 }).dropped, [], label);
+    // the local SDK copy drops an empty q until it is synced from Kino: that is the only thing it says
+    assert.deepEqual(checkScreenTree(on, "es", undefined, { apiVersion: 35 }).dropped.filter((d) => !/go\.search q must be 1 to 200 characters/.test(d)), [], label);
   }
 });

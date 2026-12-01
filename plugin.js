@@ -1101,6 +1101,7 @@ function caps(ctx) {
   return {
     immersive: list.includes("immersive"),
     focusDetails: list.includes("focusDetails"),
+    searchHere: list.includes("searchHere"),
     insets: { top: dp(i.top), bottom: dp(i.bottom), left: dp(i.left), right: dp(i.right) }
   };
 }
@@ -1162,7 +1163,7 @@ var navSection = (name) => {
   return m ? m[1] : null;
 };
 var isSection = (id) => id === "menu" || id !== "explore" && SECTIONS.some((s) => s.id === id);
-var SEARCH = { go: { searchScreen: true } };
+var searchGo = (c) => c.searchHere ? { go: { search: { q: "" } } } : { go: { searchScreen: true } };
 var twin = (es, en, k = "labelText") => ({ [k]: es, [k + "En"]: en });
 var lockup = (iconH, h, prefix = "") => [
   { type: "Image", key: prefix ? prefix + "LogoIcon" : "logoIcon", url: LOGO, aspect: LOGO_ASPECT, fit: "contain", h: iconH, alt: "", altEn: "" },
@@ -1186,7 +1187,7 @@ function pill(top, left) {
     children: [...lockup(40, 24), { type: "Icon", key: "pillChevron", name: "expand_more" }]
   };
 }
-function searchHolder(top, right) {
+function searchHolder(top, right, SEARCH) {
   return {
     type: "Stack",
     key: "searchHolder",
@@ -1198,7 +1199,7 @@ function searchHolder(top, right) {
     children: [iconButton("searchButton", "search", "Buscar", "Search", SEARCH)]
   };
 }
-function tvNav(section2) {
+function tvNav(section2, SEARCH) {
   const item = (id, label2, labelEn, onPressed) => ({ type: "TextButton", key: "nav-" + id, ...twin(label2, labelEn), onPressed, ...id === section2 ? { selected: true } : {} });
   const s = (id) => SECTIONS.find((x) => x.id === id);
   const go = (id) => item(id, s(id).label, s(id).labelEn, "nav." + id);
@@ -1216,6 +1217,7 @@ function tvNav(section2) {
 }
 function shell(ctx, { section: section2 = "home", body, root = {}, inset = true, back = [], leading } = {}) {
   const c = caps(ctx);
+  const SEARCH = searchGo(c);
   const tv = ctx && ctx.device === "tv";
   const nodes = Array.isArray(body) ? body : [body];
   const { insets } = c;
@@ -1227,11 +1229,11 @@ function shell(ctx, { section: section2 = "home", body, root = {}, inset = true,
       { type: "Spacer", key: "cineTop", h: snap(head) },
       { type: "Column", key: "cineContent", flex: 1, padding: { start: sp(insets.left), end: sp(insets.right), bottom: sp(insets.bottom) }, children: nodes }
     ] }] : nodes;
-    const floating = tv ? [{ ...tvNav(section2), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }] : [pill(top, insets.left + 12), searchHolder(top, insets.right + SEARCH_RIGHT)];
+    const floating = tv ? [{ ...tvNav(section2, SEARCH), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }] : [pill(top, insets.left + 12), searchHolder(top, insets.right + SEARCH_RIGHT, SEARCH)];
     return { type: "Scaffold", ...c.immersive ? { immersive: true } : {}, ...root, body: { type: "Stack", key: "cine", children: [...back, ...content, ...floating] } };
   }
   if (tv) {
-    return { type: "Scaffold", ...root, body: { type: "Column", key: "cine", children: [tvNav(section2), { type: "Column", key: "cineContent", flex: 1, children: nodes }] } };
+    return { type: "Scaffold", ...root, body: { type: "Column", key: "cine", children: [tvNav(section2, SEARCH), { type: "Column", key: "cineContent", flex: 1, children: nodes }] } };
   }
   const appBar = {
     type: "AppBar",
