@@ -28,9 +28,9 @@ test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-homefile-")); });
 test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
 
 /** A catalog with TITLES, an index naming a curated-rows file (`home`: its doc, or null for none), and a plugin over it. */
-async function setup(home) {
+async function setup(home, titles = TITLES) {
   const rel = release();
-  const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: PRE, img: IMG, titles: TITLES }, { titles: TITLES.length });
+  const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: PRE, img: IMG, titles }, { titles: titles.length });
   const publish = (doc, extra = {}) => { const f = doc ? rel.put("home.json.gz.enc", doc, { at: "2026-12-01T00:00:00Z", ...extra }) : null; rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5, ...(f ? { home: f } : {}) }); };
   publish(home);
   const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`) });
@@ -183,4 +183,11 @@ test("the curated download is bounded by the event's deadline", async () => {
   await ensureFresh({ force: true, key, deadline: Date.now() + 1000 });
   assert.equal(stored(kino).rows[0].r, 2, "no room left: skipped");
   assert.ok(rel);
+});
+
+test("section()'s hero comes from the curated trending row, not from Seguir viendo", async () => {
+  const withB = TITLES.map((t) => ({ ...t, b: [0, `b${t.i}.jpg`] }));
+  const { plugin } = await setup(doc([{ r: 1, ids: ["21", "22", "23", "24"] }]), withB);
+  const sec = await plugin.section();
+  assert.equal(sec.hero.title, "Serie 21");
 });

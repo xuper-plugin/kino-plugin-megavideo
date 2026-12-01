@@ -79,3 +79,14 @@ test("a big record keeps its genre codes (the lists are rebuilt from them)", () 
   const items = titleRecords({ pre: PRE, img: IMG }, { ...t, p: undefined });
   assert.deepEqual(items[0].data.g, [1, 10]);
 });
+
+import { setupStatus } from "../src/plugin.js";
+test("a catalog the older plugin made is not ready for Kino's setup: it drives the migration", async () => {
+  const { kino } = fresh();
+  await finish();
+  assert.deepEqual(await setupStatus(), { ready: true });
+  kino.storage.remove("listsV");
+  const s = await setupStatus();
+  assert.equal(s.ready, false);
+  assert.equal(status().usable, false);
+});

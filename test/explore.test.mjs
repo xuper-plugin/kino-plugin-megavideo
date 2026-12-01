@@ -55,7 +55,9 @@ const ev = (name, state, extra = {}) => ({ name, state, route: explore, device: 
 async function open(plugin) {
   const r = await plugin.screenEvent({ name: "explore", state: { ready: true }, route: main, device: "phone" });
   assert.deepEqual(r.route, { push: "explore" });
-  return { ready: true, ...r.state };
+  const first = { ready: true, ...r.state };
+  assert.ok(!grid(await draw(plugin, first)), "the page opens at once, loading");
+  return { ...first, ...(await plugin.screenEvent(ev("exLoad", first))).state };
 }
 const draw = (plugin, state) => plugin.screen({ state, device: "phone", installed, route: explore });
 const grid = (tree) => nodes(tree).find((n) => n.type === "titleGrid");
@@ -193,4 +195,27 @@ test("a runtime that lost the results shows a loading state with a timer that lo
   const tree = await b.screen({ state: { ...state, ...r.state }, device: "phone", installed, route: explore });
   assert.equal(refs(tree).length, 60);
   assert.ok(!checkScreenTree(tree).every.length);
+});
+
+test("the order changes without reading again; a change of the catalog or of the hidden titles reads again", async () => {
+  const { plugin, kino } = await setup();
+  const state = await open(plugin);
+  let reads = 0;
+  const real = kino.catalog.get;
+  globalThis.kino = { ...kino, catalog: { ...kino.catalog, get: (...a) => { reads++; return real(...a); } } };
+  const r = await pick(plugin, { ...state, ex: { ...state.ex, k: "all" } }, "exOrder", "az");
+  assert.equal(reads, 0, "the order is applied to the kept results");
+  assert.equal(refs(r.tree).length, 60);
+  kino.storage.set("noCopy", JSON.stringify([["71", Date.now()]]));
+  const again = await draw(plugin, r.state);
+  assert.ok(!grid(again), "a hidden title: the kept results are stale, loading again");
+});
+
+test("paging reaches every result and the count is what can be paged to", async () => {
+  const { plugin } = await setup();
+  let state = await open(plugin);
+  for (let n = 0; n < 3; n++) state = { ...state, ...(await plugin.screenEvent(ev("exMore", state))).state };
+  const tree = await draw(plugin, state);
+  assert.equal(refs(tree).length, 76);
+  assert.equal(count(tree), "76 títulos");
 });

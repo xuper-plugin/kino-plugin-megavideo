@@ -502,7 +502,8 @@ var K = {
   facets: "facets",
   gnames: "gnames",
   listsV: "listsV",
-  home: "home"
+  home: "home",
+  homeTry: "homeTry"
 };
 var BATCH = 500;
 var BATCHES = 40;
@@ -515,6 +516,7 @@ var SLICE = 100;
 var SAVE_MS = 2e3;
 var REFRESH_MS = 6 * 3600 * 1e3;
 var GENRE_CAP = 2e3;
+var HOME_RETRY_MS = 6e4;
 var HOME_TIMEOUT_MS = 4e3;
 var PIECE = 15e5;
 var sGet = (k) => kino.storage.get(k);
@@ -538,31 +540,44 @@ function storedIndex() {
   const ix = parse(sGet(K.index), null);
   return ix && ix.base && Array.isArray(ix.base.parts) ? ix : null;
 }
-async function readIndex(timeoutMs, key) {
+async function readIndex(timeoutMs, key, { home: home2 = true, deadline = 0 } = {}) {
   const ix = await fetchIndex(timeoutMs ? { timeoutMs } : void 0);
   if (!ix || !Array.isArray(ix.base.parts)) return null;
   sSet(K.index, JSON.stringify(ix));
   sSet(K.indexAt, Date.now());
   if (sGet(K.refreshDue) != null) sDel(K.refreshDue);
-  await readHome(ix, key);
+  if (home2) await readHome(ix, key, deadline);
   return ix;
 }
-async function readHome(ix, key) {
+async function readHome(ix, key, deadline = 0) {
   const h = ix.home;
   if (!h || typeof h !== "object" || typeof h.url !== "string" || typeof h.sha256 !== "string") return;
   try {
     const have = parse(sGet(K.home), null);
     if (have && have.sha === h.sha256) return;
-    const doc = openFile(h, { body: await fetchFile(h, { timeoutMs: HOME_TIMEOUT_MS }) }, { key });
+    if (Date.now() - int(sGet(K.homeTry)) < HOME_RETRY_MS) return;
+    const room = deadline ? deadline - SAFETY_MS - Date.now() : HOME_TIMEOUT_MS;
+    if (room < 1500) return;
+    sSet(K.homeTry, Date.now());
+    const doc = openFile(h, { body: await fetchFile(h, { timeoutMs: Math.min(HOME_TIMEOUT_MS, room) }) }, { key });
     const rows = cleanHome(doc);
-    if (rows && rows.length) sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows }));
+    if (rows) {
+      sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows }));
+      sDel(K.homeTry);
+    }
   } catch {
   }
 }
-async function ensureFresh({ force = false, timeoutMs = 0, key } = {}) {
+async function ensureFresh({ force = false, timeoutMs = 0, key, home: home2 = true, deadline = 0 } = {}) {
   const at = int(sGet(K.indexAt));
-  if (!force && sGet(K.refreshDue) == null && at && Date.now() - at < REFRESH_MS) return true;
-  return await readIndex(timeoutMs, key) != null;
+  if (!force && sGet(K.refreshDue) == null && at && Date.now() - at < REFRESH_MS) {
+    if (home2) {
+      const ix = storedIndex();
+      if (ix) await readHome(ix, key, deadline);
+    }
+    return true;
+  }
+  return await readIndex(timeoutMs, key, { home: home2, deadline }) != null;
 }
 function markRefreshDue() {
   sSet(K.refreshDue, 1);
@@ -1027,7 +1042,8 @@ function status() {
     cursor = Math.min(total, titlesIn(parts, int(sGet(K.importPart))) + int(sGet(K.importCursor)));
   }
   const ready2 = sGet(K.seq) != null && !importing;
-  return { ready: ready2, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null, usable: ready2 || importing && int(sGet(K.importPart)) >= 1 };
+  const stale = sGet(K.seq) != null && !importing && sGet(K.listsV) !== String(LISTS_V);
+  return { ready: ready2, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null, usable: !stale && (ready2 || importing && int(sGet(K.importPart)) >= 1) };
 }
 
 // src/explore.js
@@ -1046,11 +1062,9 @@ function exOf(raw, genres = [], now = Date.now()) {
     l: ["L", "E", "S"].includes(r.l) ? r.l : "",
     v: r.v ? 1 : 0,
     o: ORDERS.includes(r.o) ? r.o : "new",
-    n: Math.max(PAGE_N, Math.min(1e3, Math.trunc(Number(r.n)) || PAGE_N))
+    n: Math.max(PAGE_N, Math.min(3e3, Math.trunc(Number(r.n)) || PAGE_N))
   };
 }
-var sigOf = (ex) => JSON.stringify([ex.k, ex.c, ex.g, ex.y, ex.l, ex.v, ex.o]);
-var isOpen = (ex) => !ex.c && !ex.g && !ex.y && !ex.l && !ex.v;
 function matches(m, ex) {
   if (ex.k !== "all" && m.k !== ex.k) return false;
   const names = genresOf(m.g);
@@ -1128,7 +1142,7 @@ function exploreTree({ ex, genres, items, total, now = Date.now() }) {
     ]
   };
   const shown = items ? items.slice(0, ex.n) : [];
-  const body = !items ? { type: "Column", key: "exWait", mainAxisAlignment: "center", children: [{ type: "Text", key: "exWaitText", ...T("loading"), color: "muted" }], flex: 1 } : shown.length === 0 ? { type: "Text", key: "exNone", ...T("empty"), color: "muted", padding: 16 } : { type: "titleGrid", key: "exGrid", items: shown, flex: 1, onEndReached: { event: "exMore" }, done: shown.length >= items.length };
+  const body = !items ? { type: "Column", key: "exWait", mainAxisAlignment: "center", children: [{ type: "Text", key: "exWaitText", ...T("loading"), color: "muted" }], flex: 1 } : shown.length === 0 ? { type: "Text", key: "exNone", ...T("empty"), color: "muted", padding: 16 } : { type: "titleGrid", key: "exGrid", items: shown, flex: 1, onEndReached: { event: "exMore" }, done: shown.length >= total };
   return {
     type: "Scaffold",
     appBar: {
@@ -1679,8 +1693,8 @@ function makeStandardScreen({ kino: kino2, name, nameEn, nameStyle = null, logo 
   const snapMax = Math.min(SNAP_MAX, Math.floor(SNAPS_TOTAL / TAB_IDS.length));
   function writeSnap(tab, data) {
     for (let per = 10; per >= 3; per -= 2) {
-      const slim = { slides: data.slides, posterSlides: data.posterSlides || [], rails: data.rails.map((r) => ({ ...r, items: r.items.slice(0, per) })) };
-      const text = JSON.stringify({ at: Date.now(), data: slim });
+      const slim2 = { slides: data.slides, posterSlides: data.posterSlides || [], rails: data.rails.map((r) => ({ ...r, items: r.items.slice(0, per) })) };
+      const text = JSON.stringify({ at: Date.now(), data: slim2 });
       if (text.length <= snapMax) {
         set(SNAP_PREFIX + tab, text, { ttlMs: SNAP_TTL_MS });
         return;
@@ -2028,6 +2042,7 @@ var MAX_TRIES = 6;
 var TRY_BUDGET_MS = 1e4;
 var REFRESH_BEFORE_MS = 13e3;
 var REFRESH_INDEX_MS = 4e3;
+var MAX_HOME_ROWS = 20;
 var HOME_ROW = 12;
 var MIN_OK = 6;
 var SLIDES = 8;
@@ -2138,7 +2153,7 @@ function curatedSpecs(hidden, kind) {
   for (const { r, ids } of curatedRows()) {
     if (kind && HOME_ROW_KIND[r] && HOME_ROW_KIND[r] !== kind) continue;
     const [es, en] = HOME_ROW_NAMES[r];
-    specs.push({ id: "home:" + r, title: es, titleEn: en, ref: `browse:h:${kind || "a"}:${r}`, ids: ids.map(String).filter((i) => !hidden.has(i)), only: kind || "", min: MIN_CURATED });
+    specs.push({ id: "home." + r, title: es, titleEn: en, ref: `browse:h:${kind || "a"}:${r}`, ids: ids.map(String).filter((i) => !hidden.has(i)), only: kind || "", min: MIN_CURATED });
   }
   return specs;
 }
@@ -2172,7 +2187,7 @@ function genreNames(B, prefix, min = MIN_GENRE) {
   for (const k of Object.keys(B)) if (k.startsWith(prefix) && isCode(Number(k.slice(prefix.length)))) codes.push(Number(k.slice(prefix.length)));
   return [...new Set(codes)].map((code) => ({ code, n: size(code) })).filter((x) => x.n >= min).sort((x, y) => y.n - x.n || x.code - y.code).map((x) => x.code);
 }
-var genreSpec = (code, ref, ids) => ({ id: "genre:" + code, title: nameOf(code, true), titleEn: nameOf(code, false), ref, ids });
+var genreSpec = (code, ref, ids) => ({ id: "genre." + code, title: nameOf(code, true), titleEn: nameOf(code, false), ref, ids });
 async function dress(specs, candidates = []) {
   const all = unique([...specs.flatMap((r) => r.ids), ...candidates]);
   const byId = new Map((await titles(all)).map((m) => [m.i, m]));
@@ -2186,7 +2201,7 @@ async function dress(specs, candidates = []) {
     const items = ids.filter((i) => fits(spec, i)).slice(0, HOME_ROW).map((i) => badges && badges[i] ? { ...card(byId.get(i)), badges: [badges[i]] } : card(byId.get(i)));
     return { ...r, items, need: min || 1 };
   }).filter((r) => r.items.length >= r.need).map(({ need, ...r }) => r);
-  if (specs.some((s) => s.id === "seen")) {
+  if (status().ready && specs.some((s) => s.id === "seen")) {
     const seen = seenList();
     const kept = seen.filter((x) => byId.has(x.id) || !specs.find((s) => s.id === "seen").ids.includes(x.id));
     if (kept.length !== seen.length) {
@@ -2223,18 +2238,19 @@ async function home() {
   ];
   for (const c of CATS) {
     const mix = merge(bucketOf(B, c + ":m"), bucketOf(B, c + ":s"));
-    specs.push({ id: "cat:" + c, title: nameOf(c, isEs()), ref: "browse:g:a:" + c, ids: rowIds(mix, hidden) });
+    specs.push({ id: "cat." + c, title: nameOf(c, isEs()), ref: "browse:g:a:" + c, ids: rowIds(mix, hidden) });
   }
   const names = /* @__PURE__ */ new Set([...genreNames(B, "m/"), ...genreNames(B, "s/")]);
   const mixed = (code) => merge(bucketOf(B, "m/" + code), bucketOf(B, "s/" + code));
   const ranked2 = [...names].map((code) => ({ code, n: mixed(code).flat().length })).filter((x) => x.n >= MIN_GENRE).sort((x, y) => y.n - x.n || x.code - y.code).slice(0, HOME_GENRES);
   for (const { code } of ranked2) specs.push({ ...genreSpec(code, "browse:g:a:" + code, rowIds(mixed(code), hidden)), title: nameOf(code, isEs()) });
   const { rows } = await dress(specs);
-  return rows.map(({ titleEn, ...r }) => isEs() ? r : { ...r, title: titleEn || r.title });
+  return rows.slice(0, MAX_HOME_ROWS).map(({ titleEn, ...r }) => isEs() ? r : { ...r, title: titleEn || r.title });
 }
 async function section() {
   const rows = await home();
-  const first = rows[0] && rows[0].items.find((i) => i.backdrop);
+  const lead = rows.find((r) => r.id.startsWith("home.")) || rows.find((r) => r.id !== "seen");
+  const first = lead && lead.items.find((i) => i.backdrop);
   return { rows, ...first ? { hero: { title: first.title, image: first.backdrop } } : {} };
 }
 async function kindPage(list, from, kind) {
@@ -2425,11 +2441,10 @@ async function tryCopy(sv) {
     res = await kino.plugins.call("resolver", "resolve", { url: sv[0], referer: sv[4] || null });
   } catch (e) {
     if (e && e.code === "provider_missing") throw resolverMissingError();
-    const code = e && e.code;
-    return { state: code === "timeout" ? "timeout" : code === "not_found" || code === "unavailable" ? "dead" : "failed" };
+    return { state: e && e.code === "timeout" ? "timeout" : "failed" };
   }
   const s = (res && Array.isArray(res.streams) ? res.streams : []).find((x) => x && x.url);
-  if (!s) return { state: "dead" };
+  if (!s) return { state: res && res.error === "dead" ? "dead" : "failed" };
   const headers = {};
   if (s.referer) headers.Referer = s.referer;
   if (Array.isArray(s.headers)) {
@@ -2454,14 +2469,15 @@ function parsePlay(ref) {
   return null;
 }
 var copyRef = (p, sv) => p.kind === "m" ? `c:m:${p.id}:${hash(sv[0])}` : `c:e:${p.id}:${p.key.replace(".", ":")}:${hash(sv[0])}`;
-async function noCopy(s, t0, tried) {
+async function noCopy(s, t0, tried, online) {
   let read = false;
   if (Date.now() - t0 < REFRESH_BEFORE_MS) {
     try {
-      read = await ensureFresh({ force: true, timeoutMs: REFRESH_INDEX_MS });
+      read = await ensureFresh({ force: true, timeoutMs: REFRESH_INDEX_MS, home: false });
     } catch {
     }
   }
+  if (typeof online === "function") online(read);
   if (!read) {
     try {
       markRefreshDue();
@@ -2509,8 +2525,10 @@ async function resolve(ref) {
     const order = [...rest.filter((sv) => !failed.has(sv)), ...rest.filter((sv) => failed.has(sv))];
     return { ...r.stream, alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
   }
-  if (tried.length === list.length && tried.every((x) => x.state === "dead") && p.kind === "m") noteFailed(p.id);
-  throw await noCopy(s, t0, tried.slice(0, TRIED_MAX));
+  const allDead = tried.length === list.length && tried.every((x) => x.state === "dead") && p.kind === "m";
+  throw await noCopy(s, t0, tried.slice(0, TRIED_MAX), (online) => {
+    if (allDead && online) noteFailed(p.id);
+  });
 }
 var CATCHUP_MS = 2500;
 var EVENT_MS = 17e3;
@@ -2676,26 +2694,29 @@ function exCandidates(ex) {
   const sets = lists.slice(1).map((l) => new Set(l));
   return unique(lists[0]).filter((id) => sets.every((s) => s.has(id))).slice(0, EX_CANDIDATES);
 }
+var exKey = (ex) => JSON.stringify([ex.k, ex.c, ex.g, ex.y, ex.l, ex.v, kino.storage.get("seq"), kino.storage.get("titles"), hiddenSet().size]);
+var slim = (m) => {
+  const o = { i: m.i, k: m.k, t: m.t };
+  for (const f of ["y", "p", "b", "ok", "g", "l", "tm", "im"]) if (m[f] !== void 0) o[f] = m[f];
+  return o;
+};
 async function exRun(ex) {
-  const sig = sigOf(ex);
-  if (exMemo && exMemo.sig === sig) return exMemo;
+  const key = exKey(ex);
+  if (exMemo && exMemo.key === key) return exMemo;
   const hidden = hiddenSet();
   const ids = exCandidates(ex).filter((i) => !hidden.has(i));
-  const recs = (await titles(ids)).filter((m) => matches(m, ex));
-  const list = sorted(recs, ex.o);
-  const cats = stored("cats", {});
-  const whole = isOpen(ex) ? (ex.k === "all" ? int2(cats.m) + int2(cats.s) : int2(cats[ex.k])) - hidden.size : 0;
-  return exMemo = { sig, cards: list.map(card), total: Math.max(list.length, whole) };
+  const recs = (await titles(ids)).filter((m) => matches(m, ex)).map(slim);
+  return exMemo = { key, recs, total: recs.length };
 }
 async function exPatch(ex) {
   await exRun(ex);
-  return { state: { ex, exSig: sigOf(ex) } };
+  return { state: { ex, exSig: exKey(ex) } };
 }
 async function exView(c) {
   const state = c.state || {};
   const ex = exState(state);
-  const have = exMemo && exMemo.sig === sigOf(ex);
-  return exploreTree({ ex, genres: exGenres(), items: have ? exMemo.cards : null, total: have ? exMemo.total : 0 });
+  const have = exMemo && exMemo.key === exKey(ex);
+  return exploreTree({ ex, genres: exGenres(), items: have ? sorted(exMemo.recs, ex.o).slice(0, ex.n).map(card) : null, total: have ? exMemo.total : 0 });
 }
 var EX_EVENTS = {
   exKind: (ex, v) => ({ ...ex, k: v }),
@@ -2733,7 +2754,7 @@ async function screenEvent(ev) {
         try {
           let tried = false;
           try {
-            await ensureFresh();
+            await ensureFresh({ deadline });
             tried = true;
           } catch (e) {
             try {
@@ -2780,7 +2801,7 @@ async function screenEvent(ev) {
         return ready(ev, { syncing: false, syncFailed: false, progress: status().ready ? 1 : progressNow(), catchUp: !r.done, ...importFlags() });
       }
       case "explore":
-        return { route: { push: "explore" }, ...await exPatch(exState(ev && ev.state)) };
+        return { route: { push: "explore" }, state: { ex: exState(ev && ev.state) } };
       case "exLoad":
         return exPatch(exState(ev && ev.state));
       case "exMore": {

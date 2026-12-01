@@ -14,7 +14,7 @@ import { ensureFresh, step, status, markRefreshDue } from "./catalog/sync.js";
 import { FILE_TIMEOUT_MS } from "./catalog/release.js";
 import { CATS, kindKey, merge, pick } from "./catalog/lists.js";
 import { isCat, isCode, nameOf, codesOf, codeOfName } from "./genres.js";
-import { exOf, sigOf, isOpen, matches, sorted, exploreTree, DEFAULT as EX_DEFAULT } from "./explore.js";
+import { exOf, matches, sorted, exploreTree, DEFAULT as EX_DEFAULT } from "./explore.js";
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
@@ -262,7 +262,7 @@ async function dress(specs, candidates = []) {
     return { ...r, items, need: min || 1 };
   }).filter((r) => r.items.length >= r.need).map(({ need, ...r }) => r);
   // a title that left the catalog leaves the history too
-  if (specs.some((s) => s.id === "seen")) {
+  if (status().ready && specs.some((s) => s.id === "seen")) { // not while a base is coming in: the titles may just not be there yet
     const seen = seenList();
     const kept = seen.filter((x) => byId.has(x.id) || !specs.find((s) => s.id === "seen").ids.includes(x.id));
     if (kept.length !== seen.length) { try { kino.storage.set(SEEN_KEY, JSON.stringify(kept)); } catch { /* no storage */ } }
@@ -305,7 +305,9 @@ export async function home() {
 
 export async function section() {
   const rows = await home();
-  const first = rows[0] && rows[0].items.find((i) => i.backdrop);
+  // the hero is the first curated row's (trending), else the first row that is not the person's history
+  const lead = rows.find((r) => r.id.startsWith("home.")) || rows.find((r) => r.id !== "seen");
+  const first = lead && lead.items.find((i) => i.backdrop);
   return { rows, ...(first ? { hero: { title: first.title, image: first.backdrop } } : {}) };
 }
 
@@ -763,7 +765,7 @@ async function stepChain(opts = {}) {
 
 const EX_CANDIDATES = 3000; // titles read at most to answer one set of filters
 const EX_UNFILTERED = 1500; // newest of each kind when nothing narrows the list
-let exMemo = null; // { sig, cards, total }: the results of the filters on show
+let exMemo = null; // { key, recs, total }: the results of the filters on show, unsorted and slim (the order is applied per view)
 
 const exGenres = () => { const g = stored("gnames", []); return Array.isArray(g) ? g.filter((x) => isCode(x) && !isCat(x)) : []; };
 const exState = (state) => exOf(state && state.ex, exGenres());
@@ -784,31 +786,32 @@ function exCandidates(ex) {
   return unique(lists[0]).filter((id) => sets.every((s) => s.has(id))).slice(0, EX_CANDIDATES);
 }
 
-/** The results of `ex`: read once and kept (by its filters) while the screen is on it. */
+/** What the results depend on: the filters (not the order) and the catalog's state (a change of titles, a hidden one). */
+const exKey = (ex) => JSON.stringify([ex.k, ex.c, ex.g, ex.y, ex.l, ex.v, kino.storage.get("seq"), kino.storage.get("titles"), hiddenSet().size]);
+const slim = (m) => { const o = { i: m.i, k: m.k, t: m.t }; for (const f of ["y", "p", "b", "ok", "g", "l", "tm", "im"]) if (m[f] !== undefined) o[f] = m[f]; return o; };
+
+/** The results of `ex`: read once and kept while the screen is on the same filters and the same catalog. The count is what
+ *  the list holds (the newest titles that pass), never more than a person can page to. */
 async function exRun(ex) {
-  const sig = sigOf(ex);
-  if (exMemo && exMemo.sig === sig) return exMemo;
+  const key = exKey(ex);
+  if (exMemo && exMemo.key === key) return exMemo;
   const hidden = hiddenSet();
   const ids = exCandidates(ex).filter((i) => !hidden.has(i));
-  const recs = (await titles(ids)).filter((m) => matches(m, ex));
-  const list = sorted(recs, ex.o);
-  // nothing narrows the list: the count is the whole catalog's, the list is its newest part
-  const cats = stored("cats", {});
-  const whole = isOpen(ex) ? (ex.k === "all" ? int(cats.m) + int(cats.s) : int(cats[ex.k])) - hidden.size : 0;
-  return (exMemo = { sig, cards: list.map(card), total: Math.max(list.length, whole) });
+  const recs = (await titles(ids)).filter((m) => matches(m, ex)).map(slim);
+  return (exMemo = { key, recs, total: recs.length });
 }
 
 /** The screen's state for the filters `ex` once their results are in. */
 async function exPatch(ex) {
   await exRun(ex);
-  return { state: { ex, exSig: sigOf(ex) } };
+  return { state: { ex, exSig: exKey(ex) } };
 }
 
 async function exView(c) {
   const state = c.state || {};
   const ex = exState(state);
-  const have = exMemo && exMemo.sig === sigOf(ex);
-  return exploreTree({ ex, genres: exGenres(), items: have ? exMemo.cards : null, total: have ? exMemo.total : 0 });
+  const have = exMemo && exMemo.key === exKey(ex);
+  return exploreTree({ ex, genres: exGenres(), items: have ? sorted(exMemo.recs, ex.o).slice(0, ex.n).map(card) : null, total: have ? exMemo.total : 0 });
 }
 
 /** The filter events: each sets one filter and starts the list over. */
@@ -884,7 +887,8 @@ export async function screenEvent(ev) {
         return ready(ev, { syncing: false, syncFailed: false, progress: status().ready ? 1 : progressNow(), catchUp: !r.done, ...importFlags() });
       }
       case "explore":
-        return { route: { push: "explore" }, ...(await exPatch(exState(ev && ev.state))) };
+        // the page opens at once (a loading state); its timer reads the results
+        return { route: { push: "explore" }, state: { ex: exState(ev && ev.state) } };
       case "exLoad":
         return exPatch(exState(ev && ev.state));
       case "exMore": {

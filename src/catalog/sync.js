@@ -625,5 +625,7 @@ export function status() {
   }
   const ready = sGet(K.seq) != null && !importing;
   // usable: the rows can be drawn (part 1 of the base is in, or the base is whole); the rest imports behind them
-  return { ready, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null, usable: ready || (importing && int(sGet(K.importPart)) >= 1) };
+  // a catalog whose lists an older plugin made is not usable: the next step installs the base again
+  const stale = sGet(K.seq) != null && !importing && sGet(K.listsV) !== String(LISTS_V);
+  return { ready, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null, usable: !stale && (ready || (importing && int(sGet(K.importPart)) >= 1)) };
 }

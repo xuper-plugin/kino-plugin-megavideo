@@ -24,7 +24,7 @@ export function exOf(raw, genres = [], now = Date.now()) {
     l: ["L", "E", "S"].includes(r.l) ? r.l : "",
     v: r.v ? 1 : 0,
     o: ORDERS.includes(r.o) ? r.o : "new",
-    n: Math.max(PAGE_N, Math.min(1000, Math.trunc(Number(r.n)) || PAGE_N)),
+    n: Math.max(PAGE_N, Math.min(3000, Math.trunc(Number(r.n)) || PAGE_N)),
   };
 }
 
@@ -107,7 +107,7 @@ export function exploreTree({ ex, genres, items, total, now = Date.now() }) {
   const shown = items ? items.slice(0, ex.n) : [];
   const body = !items ? { type: "Column", key: "exWait", mainAxisAlignment: "center", children: [{ type: "Text", key: "exWaitText", ...T("loading"), color: "muted" }], flex: 1 }
     : shown.length === 0 ? { type: "Text", key: "exNone", ...T("empty"), color: "muted", padding: 16 }
-      : { type: "titleGrid", key: "exGrid", items: shown, flex: 1, onEndReached: { event: "exMore" }, done: shown.length >= items.length };
+      : { type: "titleGrid", key: "exGrid", items: shown, flex: 1, onEndReached: { event: "exMore" }, done: shown.length >= total };
   return {
     type: "Scaffold",
     appBar: { type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false,

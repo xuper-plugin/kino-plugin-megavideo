@@ -58,8 +58,8 @@ function expandServer(pre, sv) {
 
 const picture = (img, pic) => (Array.isArray(pic) && typeof img[pic[0]] === "string" && typeof pic[1] === "string" ? img[pic[0]] + pic[1] : undefined);
 
-// ok: 1 when the title has a server verified in the last 30 days (absent when not); g: the display-ready, comma-separated
-// category and genres ("Anime, Acción, Aventura"). Both come from the catalog and change with it.
+// ok: 1 when the title has a server verified in the last 30 days (absent when not); g: an array of integer genre codes (at most
+// 5, the category first; genres.js has the table). Both come from the catalog and change with it.
 // l: the languages with an active server, letters in the fixed order "LES" (L latino, E castellano, S subtitulado); absent when unknown.
 const META = ["o", "y", "tm", "im", "g", "ok", "l"];
 const langs = (l) => (typeof l === "string" ? [..."LES"].filter((c) => l.includes(c)).join("") : "");

@@ -121,3 +121,15 @@ test("no permission was added: the manifest asks for no library", () => {
   assert.ok(!manifest.capabilities.includes("library"));
   assert.ok(!manifest.capabilities.includes("schedule"));
 });
+
+test("the history is not pruned while a base is coming in (its titles may just not be imported yet)", async () => {
+  const { plugin, kino } = await setup();
+  await plugin.resolve("m:1");
+  kino.storage.set("seen1", JSON.stringify([{ id: "777", kind: "m", at: 9 }, ...seen(kino)]));
+  kino.storage.set("importBase", "x"); // an import in flight
+  await plugin.home();
+  assert.deepEqual(seen(kino).map((x) => x.id), ["777", "1"]);
+  kino.storage.remove("importBase");
+  await plugin.home();
+  assert.deepEqual(seen(kino).map((x) => x.id), ["1"]);
+});
