@@ -449,7 +449,7 @@ const TABS = [
 const tabIds = new Set(TABS.map((x) => x.id));
 
 /** The tabs that have titles (`cats`, kept by sync); every kind's tab when the install has none (an older one). */
-function visibleTabs() {
+export function visibleTabs() {
   const c = stored("cats", null);
   // Donghua is a row inside Anime: a catalog with only Donghua still has the Anime tab
   const shown = c && typeof c === "object" ? TABS.filter((x) => Number(c[x.cat || x.kind]) > 0 || (x.cat === 1 && Number(c[5]) > 0)) : TABS.filter((x) => x.kind);
@@ -561,7 +561,9 @@ async function catalogView(c, settings) {
   if (section === "home" && (c.device || "phone") !== "tv") return homeView(c, readHome());
   const t = await standard().screen(c);
   if (t && t.every) root.every = t.every;
-  return shell(c, { section, body: t.body, root });
+  // std's phone tab bar has no place in the Cine shell: the sections are the menu's
+  const body = t.body && Array.isArray(t.body.children) ? { ...t.body, children: t.body.children.filter((n) => !(n && n.key === "tabsRow")) } : t.body;
+  return shell(c, { section, body, root });
 }
 
 /** The std tab a section shows meanwhile: kinds and categories have their own tab, the rest the first. */

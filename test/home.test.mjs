@@ -65,13 +65,14 @@ async function load(plugin, tab, state = {}) {
 const draw = (plugin, state) => plugin.screen({ state: { ...state, section: "kind.m" }, device: "phone", installed, route: main });
 const rails = (tree) => nodes(tree).filter((n) => n.type === "titleRail");
 const refsOf = (rail) => rail.items.map((i) => i.ref);
-const tabsOf = (tree) => (nodes(tree).find((n) => n.type === "TabBar") || { tabs: [] }).tabs;
+// the tabs the catalog has (the Cine shell draws no std tab bar: the sections are the menu's)
+const tabsOf = (plugin) => plugin.visibleTabs().map((t) => ({ value: t.id, label: t.label, labelEn: t.labelEn || t.label }));
 const keyOf = (id) => "rail-" + id.replace(/[^A-Za-z0-9_-]/g, "_");
 
 test("tabs: Películas, Series, then a tab per category that has titles; a tab with none is not shown", async () => {
   const { plugin } = await setup([mv(1, "Drama"), sr(2, "Drama"), sr(3, "Anime, Acción"), sr(4, "Dorama, Romance"), sr(5, "Donghua, Acción")]);
   const state = await load(plugin, null);
-  const tabs = tabsOf(await draw(plugin, state));
+  const tabs = tabsOf(plugin);
   assert.deepEqual(tabs.map((t) => t.value), ["movies", "series", "anime", "doramas"]);
   assert.deepEqual(tabs.map((t) => t.label), ["Películas", "Series", "Anime", "Doramas"]);
   assert.deepEqual(tabs.map((t) => t.labelEn), ["Movies", "Series", "Anime", "K-dramas"]);
@@ -79,12 +80,13 @@ test("tabs: Películas, Series, then a tab per category that has titles; a tab w
 
 test("tabs: all six when everything is there; only movies leaves just Películas", async () => {
   const all = await setup([mv(1, "Drama"), sr(2, "Drama"), sr(3, "Anime, Acción"), sr(4, "Dorama"), mv(5, "Documental, Historia"), sr(6, "Animados, Comedia"), sr(7, "Donghua")]);
-  const tabs = tabsOf(await draw(all.plugin, await load(all.plugin, null)));
+  await load(all.plugin, null);
+  const tabs = tabsOf(all.plugin);
   assert.deepEqual(tabs.map((t) => t.value), ["movies", "series", "anime", "doramas", "documentales", "animados"]);
   assert.deepEqual(tabs.map((t) => t.labelEn), ["Movies", "Series", "Anime", "K-dramas", "Documentaries", "Cartoons"]);
   const one = await setup([mv(1, "Drama"), mv(2, "Drama")]);
   const tree = await draw(one.plugin, await load(one.plugin, null));
-  assert.equal(tabsOf(tree).length, 0, "a single tab is no tab bar");
+  assert.equal(tabsOf(one.plugin).length, 1, "a single tab");
   assert.ok(rails(tree).length > 0);
 });
 
@@ -285,7 +287,7 @@ test("a catalog with only Donghua still has the Anime tab, with its row", async 
   const { plugin } = await setup([mv(1, "Drama"), sr(2, "Drama"), sr(3, "Donghua, Acción"), sr(4, "Donghua, Fantasía")]);
   const state = await load(plugin, null);
   const tree = await draw(plugin, state);
-  assert.deepEqual(tabsOf(tree).map((t) => t.value), ["movies", "series", "anime"]);
+  assert.deepEqual(tabsOf(plugin).map((t) => t.value), ["movies", "series", "anime"]);
   const rs = rails(await draw(plugin, await load(plugin, "anime")));
   assert.ok(rs.some((r) => r.key === "rail-donghua" && refsOf(r).join() === "s:4,s:3"));
 });

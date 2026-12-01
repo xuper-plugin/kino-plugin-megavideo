@@ -12,7 +12,7 @@ import { checkScreenTree } from "../sdk/screen.mjs";
 import { key, release } from "./helpers.mjs";
 import { caps } from "../src/ui/caps.js";
 import { wordmark } from "../src/ui/brand.js";
-import { shell, navSection, SECTIONS } from "../src/ui/shell.js";
+import { shell, navSection, SECTIONS, menuBody } from "../src/ui/shell.js";
 import { screen, screenEvent } from "../src/plugin.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -197,4 +197,49 @@ test("nav events set the section; the menu section lists the destinations", asyn
   for (const s of SECTIONS) assert.ok(ev.includes("nav." + s.id), s.id);
   const x = await screenEvent({ name: "nav.explore", state, route: main, device: "phone" });
   assert.deepEqual(x.route, { push: "explore" });
+});
+
+// ---- review fixes of P1 ----
+
+const flat = (t, out = []) => { if (Array.isArray(t)) { for (const x of t) flat(x, out); return out; } if (!t || typeof t !== "object") return out; if (typeof t.type === "string") out.push(t); for (const v of Object.values(t)) if (v && typeof v === "object") flat(v, out); return out; };
+
+test("the pill's padding is read by Kino (start / end), not dropped as left / right", () => {
+  const tree = shell(phoneCtx(true), { section: "home", body: BODY });
+  const r = checkScreenTree(tree, "es", undefined, { apiVersion: 35 });
+  assert.deepEqual(r.dropped, []);
+  const pill = flat(r.tree).find((n) => n.key === "menuPill");
+  assert.deepEqual(pill.style.padding, { top: 0, end: 8, bottom: 0, start: 12 });
+});
+
+test("immersive phone: the body clears the bottom and side insets, not only the top", () => {
+  const tree = shell(phoneCtx(true), { section: "home", body: BODY });
+  const r = checkScreenTree(tree, "es", undefined, { apiVersion: 35 });
+  const content = flat(r.tree).find((n) => n.key === "cineContent");
+  assert.ok(content.style.padding.bottom >= INSETS.bottom, "bottom");
+  assert.ok(content.style.padding.end >= INSETS.right, "right");
+  const tv = checkScreenTree(shell(tvCtx(true), { section: "home", body: BODY }), "es", undefined, { apiVersion: 35 });
+  assert.ok(!flat(tv.tree).find((n) => n.key === "cineContent").style.padding || flat(tv.tree).find((n) => n.key === "cineContent").style.padding.bottom === 0, "no inset on a TV");
+});
+
+test("degraded phone: the leading is the back arrow and Settings is reachable", () => {
+  const tree = shell(phoneCtx(false), { section: "home", body: BODY });
+  assert.equal(tree.appBar.leading.icon, "arrow_back");
+  assert.deepEqual(tree.appBar.leading.onPressed, { go: { close: true } });
+  assert.ok(nodes(tree.appBar).some((n) => n.key === "settingsButton" && n.onPressed === "openSettings"));
+});
+
+test("the menu has Ajustes, and its event opens the settings route", async () => {
+  const menu = nodes({ type: "Column", children: [menuBody()] });
+  const settings = menu.find((n) => n.key === "menu-settings");
+  assert.ok(settings && settings.onPressed === "openSettings");
+  assert.ok(!SECTIONS.some((s) => s.id === "settings"), "not a section");
+  const state = await ready();
+  const o = await screenEvent({ name: "openSettings", state, route: main, device: "phone" });
+  assert.deepEqual(o.route, { push: "settings" });
+});
+
+test("the interim section bodies carry no std tab bar of their own", async () => {
+  const state = await ready({ section: "kind.m" });
+  const tree = await screen({ state, ...phoneCtx(true), installed, route: main });
+  assert.ok(!nodes(tree).some((n) => n.type === "TabBar" || n.key === "tabsRow"));
 });

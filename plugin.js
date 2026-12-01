@@ -2001,7 +2001,10 @@ var TV_RIGHT = 96;
 var SIZES = [16, 24, 32, 40, 48, 64, 80, 96, 120, 160, 200, 240, 320, 400, 480, 560, 640];
 var SPACES = [0, 4, 8, 12, 16, 24, 32, 48];
 var snap = (n) => SIZES.find((x) => x >= n) || SIZES[SIZES.length - 1];
-var sp = (n) => SPACES.find((x) => x >= n) || SPACES[SPACES.length - 1];
+var sp = (n) => {
+  const v = SPACES.find((x) => x >= n);
+  return v === void 0 ? SPACES[SPACES.length - 1] : v;
+};
 var SECTIONS = [
   { id: "home", label: "Inicio", labelEn: "Home" },
   { id: "kind.m", label: "Pel\xEDculas", labelEn: "Movies" },
@@ -2025,7 +2028,7 @@ function pill(top, left) {
     key: "menuPill",
     gap: 4,
     crossAxisAlignment: "center",
-    padding: { top: 0, bottom: 0, left: 12, right: 8 },
+    padding: { top: 0, bottom: 0, start: 12, end: 8 },
     h: PILL_H,
     radius: "full",
     background: "surface",
@@ -2072,7 +2075,7 @@ function shell(ctx, { section: section2 = "home", body, root = {}, inset = true 
   const fill2 = { top: 0, left: 0, right: 0, bottom: 0 };
   if (c.immersive) {
     const head = tv ? PILL_TOP + 56 : top + PILL_H + PILL_TOP;
-    const content = { type: "Column", key: "cineBody", positioned: fill2, children: inset ? [{ type: "Spacer", key: "cineTop", h: snap(head) }, { type: "Column", key: "cineContent", flex: 1, children: nodes }] : nodes };
+    const content = { type: "Column", key: "cineBody", positioned: fill2, children: inset ? [{ type: "Spacer", key: "cineTop", h: snap(head) }, { type: "Column", key: "cineContent", flex: 1, padding: { start: sp(insets.left), end: sp(insets.right), bottom: sp(insets.bottom) }, children: nodes }] : nodes };
     const floating = tv ? [{ ...tvNav(section2), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }] : [pill(top, insets.left + 12), searchHolder(top, insets.right + SEARCH_RIGHT)];
     return { type: "Scaffold", immersive: true, ...root, body: { type: "Stack", key: "cine", children: [content, ...floating] } };
   }
@@ -2084,16 +2087,22 @@ function shell(ctx, { section: section2 = "home", body, root = {}, inset = true 
     mergeWithKinoBar: true,
     dense: true,
     divider: false,
-    leading: { type: "IconButton", key: "close", icon: "close", ...twin2("Cerrar", "Close"), onPressed: { go: { close: true } } },
+    leading: { type: "IconButton", key: "close", icon: "arrow_back", ...twin2("Cerrar", "Close"), onPressed: { go: { close: true } } },
     title: mark(24),
-    actions: [iconButton2("menuButton", "list", "Men\xFA", "Menu", "nav.menu"), iconButton2("searchButton", "search", "Buscar", "Search", SEARCH)]
+    actions: [
+      iconButton2("menuButton", "list", "Men\xFA", "Menu", "nav.menu"),
+      iconButton2("searchButton", "search", "Buscar", "Search", SEARCH),
+      iconButton2("settingsButton", "settings", "Ajustes", "Settings", "openSettings")
+    ]
   };
   return { type: "Scaffold", ...root, appBar, body: { type: "Column", key: "cine", children: nodes } };
 }
 function menuBody() {
   return { type: "Column", key: "menu", gap: 4, padding: 16, children: [
     { type: "Text", key: "menuTitle", text: "Men\xFA", textEn: "Menu", style: "h4" },
-    ...SECTIONS.map((s) => ({ type: "TextButton", key: "menu-" + s.id, ...twin2(s.label, s.labelEn), onPressed: "nav." + s.id }))
+    ...SECTIONS.map((s) => ({ type: "TextButton", key: "menu-" + s.id, ...twin2(s.label, s.labelEn), onPressed: "nav." + s.id })),
+    // the settings page was in std's bar, which the Cine shell does not draw: it is reached from here (std's own "openSettings")
+    { type: "TextButton", key: "menu-settings", icon: "settings", ...twin2("Ajustes", "Settings"), onPressed: "openSettings" }
   ] };
 }
 
@@ -3022,7 +3031,8 @@ async function catalogView(c, settings) {
   if (section2 === "home" && (c.device || "phone") !== "tv") return homeView(c, readHome2());
   const t2 = await standard().screen(c);
   if (t2 && t2.every) root.every = t2.every;
-  return shell(c, { section: section2, body: t2.body, root });
+  const body = t2.body && Array.isArray(t2.body.children) ? { ...t2.body, children: t2.body.children.filter((n) => !(n && n.key === "tabsRow")) } : t2.body;
+  return shell(c, { section: section2, body, root });
 }
 function tabOfSection(section2) {
   const tabs = visibleTabs();
@@ -3293,5 +3303,6 @@ export {
   section,
   settingsStatus,
   setupRun,
-  setupStatus
+  setupStatus,
+  visibleTabs
 };
