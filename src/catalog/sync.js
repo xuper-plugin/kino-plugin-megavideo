@@ -4,15 +4,17 @@
 // State in kino.storage (keys K below):
 //   schema, baseId, seq       the base the catalog came from and the last change applied (seq set = a base finished)
 //   index, indexAt            the last index read and when (read at most every 6 h by ensureFresh, or when there is none)
+//   refreshDue                a read of the index owed (resolve had no time for it): the next ensureFresh or step reads it
+//   noSpace                   the last step was refused for low free space (catalogLarge needs 500 MiB free)
 //   importBase, importPart,   the base import in flight: its id, the part and the title (cursor) it is at, and how many
 //   importCursor, importTotal titles the whole base has (for the progress)
 //   chunkSha, chunkCursor,    the chunk being applied: its sha256, the title (cursor) it is at, and the ids its titles
 //   chunkRemove               no longer need, kept before each write so a cut after the write still removes them
 //   stash, stash.<j>          the file being applied (a base part or a chunk) as downloaded (sealed, base64) in pieces
-//                             of 1.5 MB (a 4.5 MB part is 6 MB of base64: 4 values). A step that downloads only checks
-//                             and keeps it; the next steps open it (sha256, decrypt, gunzip, parse) from storage. Never
-//                             the decrypted text: up to 14 MB, it would not fit beside the lists in 16 MB. If even the
-//                             sealed body does not fit, it is opened right away and downloaded again by the next step.
+//                             of 1.5 MB (a part of <= 1.2 MB sealed is <= 1.6 MB of base64: 2 values). A step that
+//                             downloads only checks and keeps it; the next steps open it (sha256, decrypt, gunzip, parse)
+//                             from storage. Never the decrypted text (<= ~3 MB, several times the sealed body). If even
+//                             the sealed body does not fit, it is opened right away and downloaded again by the next step.
 //   recentM, recentS          title ids, newest (highest id) first; genres: { name: [ids, newest first] }; titles: count
 //   dropped, skipped          servers too big for a record, and malformed rows or servers left out (diagnostics)
 //
@@ -22,8 +24,12 @@
 // a title half rewritten. A title left with no server leaves kino.catalog (its t:, key pages and blocks) and the lists
 // right away, in the chunk that removed its last server; if a later chunk gives it a server again, it comes back with
 // that chunk's metadata.
+//
+// Who runs the steps: Kino's setup (setupRun) and the screen (the gate's ticks, then the catch-up timer behind the rows).
+// There is no background job (owner's decision): a chunk published while the screen is closed is applied the next time
+// the screen is open (its catch-up) or setup runs; resolve only reads the index again (or marks the read due).
 
-import { fetchIndex, fetchFile, checkFile, openFile } from "./release.js";
+import { fetchIndex, fetchFile, checkFile, openFile, FILE_TIMEOUT_MS } from "./release.js";
 import { titleRecords, titleRecord, chunkChanges, applyServers } from "./records.js";
 
 export const K = {
@@ -31,12 +37,14 @@ export const K = {
   importBase: "importBase", importPart: "importPart", importCursor: "importCursor", importTotal: "importTotal",
   chunkSha: "chunkSha", chunkCursor: "chunkCursor", chunkRemove: "chunkRemove",
   stash: "stash", recentM: "recentM", recentS: "recentS", genres: "genres", titles: "titles",
-  dropped: "dropped", skipped: "skipped",
+  dropped: "dropped", skipped: "skipped", refreshDue: "refreshDue", noSpace: "noSpace",
 };
 
 const BATCH = 500; // kino.catalog's most per upsert / get / remove
 const BATCHES = 40; // upsert calls per step (the time budget usually ends it first)
 const BUDGET_MS = 10000; // the whole step, from its very start, opening the stored file included (Kino gives a setup step 20 s)
+const STEP_LIMIT_MS = 17000; // a download ends (or fails) by this long after the step's start: inside Kino's 20 s
+const MIN_FILE_MS = 3000; // the least time a download is given
 const SLICE = 100; // chunk titles read from kino.catalog at a time
 const SAVE_MS = 2000; // the lists and the cursor are written after the first group, then at most this often (and at the step's end)
 const REFRESH_MS = 6 * 3600 * 1000;
@@ -61,19 +69,30 @@ function storedIndex() {
   return ix && ix.base && Array.isArray(ix.base.parts) ? ix : null;
 }
 
-async function readIndex() {
-  const ix = await fetchIndex();
+async function readIndex(timeoutMs) {
+  const ix = await fetchIndex(timeoutMs ? { timeoutMs } : undefined);
   if (!ix || !Array.isArray(ix.base.parts)) return null;
   sSet(K.index, JSON.stringify(ix));
   sSet(K.indexAt, Date.now());
+  if (sGet(K.refreshDue) != null) sDel(K.refreshDue);
   return ix;
 }
 
-/** Reads the index at most every 6 h (now if `force`) and keeps it: `step` applies what it says is missing. */
-export async function ensureFresh({ force = false } = {}) {
+/**
+ * Reads the index at most every 6 h (now if `force`, or when a read is due) and keeps it: `step` applies what it says
+ * is missing. Never throws for the network: false when the read failed (the stored index stays).
+ * @param {{force?:boolean, timeoutMs?:number}} [opts] timeoutMs: the index read's own limit (at most 8 s).
+ * @returns {Promise<boolean>}
+ */
+export async function ensureFresh({ force = false, timeoutMs = 0 } = {}) {
   const at = int(sGet(K.indexAt));
-  if (!force && at && Date.now() - at < REFRESH_MS) return;
-  await readIndex();
+  if (!force && sGet(K.refreshDue) == null && at && Date.now() - at < REFRESH_MS) return true;
+  return (await readIndex(timeoutMs)) != null;
+}
+
+/** The index is owed a read (resolve had no time left for it): the next ensureFresh or step reads it. */
+export function markRefreshDue() {
+  sSet(K.refreshDue, 1);
 }
 
 // ---- lists ----
@@ -127,6 +146,13 @@ async function getAll(ids) {
   for (let a = 0; a < ids.length; a += BATCH) out.push(...(await kino.catalog.get(ids.slice(a, a + BATCH))));
   return out;
 }
+/** kino.catalog.upsert; a refusal for low free space (limit, too_large) is `no_space`. */
+async function upsert(records) {
+  try { await kino.catalog.upsert(records); } catch (e) {
+    if (e && (e.code === "limit" || e.code === "too_large")) throw fail("no_space", String(e.message || e.code));
+    throw e;
+  }
+}
 async function removeAll(ids) {
   for (let a = 0; a < ids.length; a += BATCH) await kino.catalog.remove(ids.slice(a, a + BATCH));
 }
@@ -170,16 +196,18 @@ function stashedBody(sha) {
  * The file opened from storage; null when this step downloaded it, checked it and kept it (the next step opens it), so
  * a slow download never shares a step with the work. A file that does not fit in storage is opened right away.
  */
-async function openKept(file, key) {
-  const kept = stashedBody(file.sha256);
-  if (kept != null) {
-    try { return openFile(file, kept, { key }); } catch (e) { if (!e || e.code !== "bad_hash") throw e; }
+async function openKept(file, o) {
+  // the body goes to openFile in a box, so no variable here keeps it alive while it is decrypted, unzipped and parsed
+  const kept = { body: stashedBody(file.sha256) };
+  if (kept.body != null) {
+    try { return openFile(file, kept, { key: o.key }); } catch (e) { if (!e || e.code !== "bad_hash") throw e; }
     dropStash();
   }
-  const body = await fetchFile(file);
-  checkFile(file, body);
-  if (stashBody(file.sha256, body)) return null;
-  return openFile(file, body, { key });
+  const left = STEP_LIMIT_MS - (Date.now() - o.t0);
+  const got = { body: await fetchFile(file, { timeoutMs: Math.max(MIN_FILE_MS, Math.min(FILE_TIMEOUT_MS, left)) }) };
+  checkFile(file, /** @type {string} */ (got.body));
+  if (stashBody(file.sha256, /** @type {string} */ (got.body))) return null;
+  return openFile(file, got, { key: o.key });
 }
 
 // ---- the base ----
@@ -216,17 +244,23 @@ function finishBase(ix) {
   dropStash();
 }
 
+/** The import's progress; its label says what the next step does: download part k, or import more titles. */
 function importProgress(parts) {
   const total = int(sGet(K.importTotal));
-  const done = Math.min(total, titlesIn(parts, int(sGet(K.importPart))) + int(sGet(K.importCursor)));
-  return { done: false, progress: total ? done / total : 0, label: say(`Importando el catálogo: ${done} de ${total} títulos`, `Importing the catalog: ${done} of ${total} titles`) };
+  const p = int(sGet(K.importPart));
+  const done = Math.min(total, titlesIn(parts, p) + int(sGet(K.importCursor)));
+  const st = parse(sGet(K.stash), null);
+  const label = p < parts.length && !(st && st.sha && parts[p] && st.sha === parts[p].sha256)
+    ? say(`Descargando parte ${p + 1} de ${parts.length}`, `Downloading part ${p + 1} of ${parts.length}`)
+    : say(`Importando el catálogo: ${done} de ${total} títulos`, `Importing the catalog: ${done} of ${total} titles`);
+  return { done: false, progress: total ? done / total : 0, label };
 }
 
 async function importStep(ix, o) {
   const parts = ix.base.parts;
   const p = int(sGet(K.importPart));
   if (p < parts.length) {
-    const doc = await openKept(parts[p], o.key);
+    const doc = await openKept(parts[p], o);
     if (!doc) return importProgress(parts); // downloaded and kept: imported from the next step on
     const titles = Array.isArray(doc.titles) ? doc.titles : [];
     let cursor = Math.min(int(sGet(K.importCursor)), titles.length);
@@ -241,7 +275,7 @@ async function importStep(ix, o) {
       savedAt = Date.now();
     };
     // the first group always runs (a slow open must not leave a step with no progress); then the step's own budget
-    for (let n = 0; cursor < titles.length && (n === 0 || (n < o.batches && Date.now() - o.t0 < BUDGET_MS));) {
+    for (let n = 0; cursor < titles.length && (n === 0 || (n < o.batches && Date.now() - o.t0 < o.budget));) {
       const stats = {};
       const records = [], added = [];
       let j = cursor;
@@ -251,7 +285,7 @@ async function importStep(ix, o) {
         records.push(...r);
         if (r.length) added.push(titles[j]);
       }
-      for (let a = 0; a < records.length; a += o.batch) { await kino.catalog.upsert(records.slice(a, a + o.batch)); n++; }
+      for (let a = 0; a < records.length; a += o.batch) { await upsert(records.slice(a, a + o.batch)); n++; }
       for (const t of added) listAdd(L, String(t.i), t.k === "s" ? "s" : "m", t.g);
       cursor = j;
       unsaved.dropped += stats.dropped || 0;
@@ -347,11 +381,12 @@ async function buildTitles(slice, metaById, serversOf) {
  */
 async function chunkStep(ix, c, o) {
   if (sGet(K.chunkSha) !== c.sha256) { // another chunk, or the open one grew: from its first title
+    // The ids a cut try still owed (chunkRemove) stay owed: the open chunk only grows, so their titles are written again
+    // by this one and the ids removed then (never one that write uses again).
     sSet(K.chunkCursor, 0);
-    sDel(K.chunkRemove);
     sSet(K.chunkSha, c.sha256);
   }
-  const doc = await openKept(c, o.key);
+  const doc = await openKept(c, o);
   if (!doc) return chunksStatus(ix); // downloaded and kept: applied from the next step on
   const ch = chunkChanges(doc);
   const metaById = new Map(ch.titles.map((m) => [m.i, m]));
@@ -370,7 +405,7 @@ async function chunkStep(ix, c, o) {
     saved = cursor;
     savedAt = Date.now();
   };
-  const more = () => calls === 0 || (calls < o.batches && Date.now() - o.t0 < BUDGET_MS);
+  const more = () => calls === 0 || (calls < o.batches && Date.now() - o.t0 < o.budget);
   while (cursor < ids.length && more()) {
     const built = await buildTitles(ids.slice(cursor, cursor + SLICE), metaById, serversOf);
     tally(built.dropped, built.skipped);
@@ -383,9 +418,10 @@ async function chunkStep(ix, c, o) {
       sSet(K.chunkRemove, JSON.stringify([...pend])); // before the write: a cut after it still removes them
       const records = group.flatMap((t) => t.records);
       // one call: whole titles (only a title with more than 500 records alone needs more than one)
-      for (let a = 0; a < records.length; a += BATCH) await kino.catalog.upsert(records.slice(a, a + BATCH));
+      for (let a = 0; a < records.length; a += BATCH) await upsert(records.slice(a, a + BATCH));
       calls++;
       const mine = new Set(group.map((t) => t.id));
+      for (const r of records) pend.delete(r.id); // owed by an earlier try, but this write uses it again
       const gone = [...pend].filter((rid) => mine.has(titleOfId(rid)));
       await removeAll(gone);
       for (const rid of gone) pend.delete(rid);
@@ -414,10 +450,13 @@ async function chunkStep(ix, c, o) {
 /**
  * ONE bounded step towards an up-to-date catalog (setupRun and the screen call it until `done`). No catalog, another
  * schema or too far behind: the current base, part by part (resumable from kino.storage); then the chunks with
- * `to` > seq, in order, each over as many steps as it needs. A file that fails (download_failed, bad_hash) throws and is
- * not applied; the index is dropped so the next step reads it again and downloads the file again.
- * @param {{key?:string, batch?:number, batches?:number}} [opts] key: hex AES key (tests); batch (≤ 500 records per upsert
- *   call) and batches (calls per step) bound the step, besides its time budget.
+ * `to` > seq, in order, each over as many steps as it needs. A file that fails throws and is not applied; a file that is
+ * not the one named (bad_hash) or is gone (404) drops the index, so the next step reads it again. A download that only
+ * failed (offline, timeout, a server error) keeps the index: what is already kept is still applied offline.
+ * A step refused for low free space throws `no_space` (status().noSpace until a step works again).
+ * @param {{key?:string, batch?:number, batches?:number, budgetMs?:number}} [opts] key: hex AES key (tests); batch (≤ 500
+ *   records per upsert call) and batches (calls per step) bound the step, besides its time budget; budgetMs: a shorter
+ *   budget than the usual 10 s (the screen's catch-up asks 3 s, so the person's taps never wait long).
  * @returns {Promise<{done:boolean, progress:number, label:string}>}
  */
 export async function step(opts = {}) {
@@ -426,18 +465,25 @@ export async function step(opts = {}) {
     key: opts.key,
     batch: Math.max(1, Math.min(BATCH, int(opts.batch) || BATCH)),
     batches: Math.max(1, int(opts.batches) || BATCHES),
+    budget: Math.max(1, Math.min(BUDGET_MS, int(opts.budgetMs) || BUDGET_MS)),
   };
+  if (sGet(K.refreshDue) != null) await readIndex(); // owed by resolve; offline, the stored index goes on
   const ix = storedIndex() || (await readIndex());
   if (!ix) throw fail("unavailable", "catalog index unavailable");
   try {
     const importing = sGet(K.importBase);
+    let r;
     if (importing != null ? importing !== String(ix.base.id) : await needsBase(ix)) await startBase(ix);
-    if (sGet(K.importBase) != null) return await importStep(ix, o);
-    const next = pending(ix)[0];
-    if (!next) return chunksStatus(ix);
-    return await chunkStep(ix, next, o);
+    if (sGet(K.importBase) != null) r = await importStep(ix, o);
+    else {
+      const next = pending(ix)[0];
+      r = next ? await chunkStep(ix, next, o) : chunksStatus(ix);
+    }
+    if (sGet(K.noSpace) != null) sDel(K.noSpace);
+    return r;
   } catch (e) {
-    if (e && (e.code === "bad_hash" || e.code === "download_failed")) { sDel(K.index); sDel(K.indexAt); }
+    if (e && (e.code === "bad_hash" || (e.code === "download_failed" && e.status === 404))) { sDel(K.index); sDel(K.indexAt); }
+    if (e && e.code === "no_space") sSet(K.noSpace, 1);
     throw e;
   }
 }
@@ -452,5 +498,5 @@ export function status() {
     const parts = ix && String(ix.base.id) === sGet(K.importBase) ? ix.base.parts : [];
     cursor = Math.min(total, titlesIn(parts, int(sGet(K.importPart))) + int(sGet(K.importCursor)));
   }
-  return { ready: sGet(K.seq) != null && !importing, importing, cursor, total, titles: int(sGet(K.titles)) };
+  return { ready: sGet(K.seq) != null && !importing, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null };
 }

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createKino } from "../sdk/kino-shim.mjs";
-import { step, ensureFresh, status } from "../src/catalog/sync.js";
+import { step, ensureFresh, status, markRefreshDue } from "../src/catalog/sync.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
@@ -87,7 +87,7 @@ test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force:
 test("a new install reaches done in steps: every title and server, seq = head, lists and genres", async () => {
   const { rel, p0, p1, c1, c2 } = published();
   const k = kinoFor(rel);
-  assert.deepEqual(status(), { ready: false, importing: false, cursor: 0, total: 0, titles: 0 });
+  assert.deepEqual(status(), { ready: false, importing: false, cursor: 0, total: 0, titles: 0, noSpace: false });
   const first = await step(SMALL);
   assert.equal(first.done, false);
   const s1 = status();
@@ -103,7 +103,7 @@ test("a new install reaches done in steps: every title and server, seq = head, l
   assert.equal(k.storage.get("baseId"), "1");
   assert.equal(k.storage.get("schema"), "1");
   assert.deepEqual(rel.fetches, { "index.json": 1, [p0.name]: 1, [p1.name]: 1, [c1.name]: 1, [c2.name]: 1 });
-  assert.deepEqual(status(), { ready: true, importing: false, cursor: 0, total: 0, titles: 12 });
+  assert.deepEqual(status(), { ready: true, importing: false, cursor: 0, total: 0, titles: 12, noSpace: false });
 
   const all = await dump(k);
   const titles = all.filter((x) => /^t:[^:]+$/.test(x.id)).map((x) => x.id.slice(2)).sort((a, b) => a - b);
@@ -470,4 +470,193 @@ test("the cursor and the lists are saved after the first group, then every ~2 s,
   assert.ok(slow.cursor > quick.cursor, "saved as time passes");
   assert.equal(slow.lists, slow.cursor, "lists agree with the cursor");
   assert.equal(quick.lists, quick.cursor);
+});
+
+// ---- final fix wave: budgets, refreshDue, failures that keep progress, labels, low space, cut + grown chunk ----
+
+test("step({ budgetMs }) ends the step sooner (the screen's catch-up asks 3 s)", async () => {
+  const { rel } = published();
+  const k = kinoFor(rel);
+  await step({ key, batch: 1 }); // the index and part 0's download
+  const restore = slowOpen(k, 0); // 600 ms per upsert call
+  try {
+    await step({ key, batch: 1, budgetMs: 3000 });
+    const short = Number(k.storage.get("importCursor"));
+    assert.ok(short >= 1 && short <= 6, "a 3 s step: a few groups, got " + short);
+    k.storage.set("importCursor", "0");
+    await step({ key, batch: 1, budgetMs: 999999 }); // never more than the step's own 10 s
+    const long = k.storage.get("importPart") === "1" ? 6 : Number(k.storage.get("importCursor"));
+    assert.ok(long > short, `10 s does more than 3 s (${long} > ${short})`);
+  } finally { restore(); }
+});
+
+test("a file download gets the time left of the step (17 s from its start), never more than 15 s", async () => {
+  const { rel } = published();
+  const k = kinoFor(rel);
+  const real = Date.now;
+  let extra = 0;
+  Date.now = () => real() + extra;
+  const asked = [];
+  globalThis.kino = { ...k, fetch: async (url, o) => { const name = String(url).split("/").pop(); asked.push([name, o.timeoutMs]); if (name === "index.json") extra += 8000; return k.fetch(url, o); } };
+  try { await step(SMALL); } finally { Date.now = real; }
+  assert.equal(asked[0][1], 8000);
+  assert.ok(asked[1][1] <= 9000 && asked[1][1] >= 8500, "the part gets what is left: " + asked[1][1]);
+});
+
+test("markRefreshDue: the next ensureFresh and the next step read the index again, once", async () => {
+  const { rel } = published();
+  const k = kinoFor(rel);
+  await untilDone();
+  rel.reset();
+  markRefreshDue();
+  await ensureFresh(); // the index is fresh (read minutes ago), but a refresh is due
+  assert.equal(rel.fetches["index.json"], 1);
+  assert.equal(k.storage.get("refreshDue"), null);
+  await ensureFresh();
+  assert.equal(rel.fetches["index.json"], 1);
+  markRefreshDue();
+  await step(SMALL);
+  assert.equal(rel.fetches["index.json"], 2);
+  assert.equal(k.storage.get("refreshDue"), null);
+});
+
+test("ensureFresh offline: no throw, the stored index and its time stay; a refresh due stays due", async () => {
+  const { rel } = published();
+  const k = kinoFor(rel);
+  await ensureFresh();
+  const ix = k.storage.get("index"), at = k.storage.get("indexAt");
+  globalThis.kino = { ...k, fetch: async () => { throw Object.assign(new Error("offline"), { code: "network" }); } };
+  markRefreshDue();
+  assert.equal(await ensureFresh({ force: true }), false);
+  assert.equal(k.storage.get("index"), ix);
+  assert.equal(k.storage.get("indexAt"), at);
+  assert.equal(k.storage.get("refreshDue"), "1");
+});
+
+test("a download that fails (server error or offline) keeps the index and the progress; only a 404 drops the index", async () => {
+  const { rel, p1 } = published();
+  const k = kinoFor(rel);
+  await step(SMALL); // index + part 0 kept
+  const online = k.fetch;
+  globalThis.kino = { ...k, fetch: async () => { throw Object.assign(new Error("offline"), { code: "network" }); } };
+  for (let n = 0; n < 20 && Number(k.storage.get("importPart") || 0) === 0; n++) await step(SMALL); // part 0 imported offline
+  assert.equal(k.storage.get("importPart"), "1");
+  await assert.rejects(step(SMALL), (e) => e.code === "network"); // part 1 cannot be downloaded
+  assert.ok(k.storage.get("index"), "the index stays (offline)");
+  globalThis.kino = { ...k, fetch: async () => new Response("busy", { status: 503 }) };
+  await assert.rejects(step(SMALL), (e) => e.code === "download_failed");
+  assert.ok(k.storage.get("index"), "the index stays (server error)");
+  globalThis.kino = { ...k, fetch: async (u, o) => (String(u).endsWith(p1.name) ? new Response("gone", { status: 404 }) : online(u, o)) };
+  await assert.rejects(step(SMALL), (e) => e.code === "download_failed" && e.status === 404);
+  assert.equal(k.storage.get("index"), null, "a 404: the index is read again");
+  assert.equal(k.storage.get("importPart"), "1", "the import's progress is kept");
+});
+
+test("the label says which part is downloaded next: \"Descargando parte k de n\"", async () => {
+  const { rel } = published();
+  kinoFor(rel);
+  const labels = [];
+  for (let n = 0; n < 40 && !status().ready; n++) labels.push((await step({ key, batch: 500 })).label);
+  assert.ok(labels.includes("Descargando parte 2 de 2"), labels.join(" | "));
+  assert.ok(labels.some((l) => /^Importando el catálogo: \d+ de 12 títulos$/.test(l)));
+  const rel2 = published().rel;
+  globalThis.kino = createKino(manifest, { fetchImpl: rel2.fetchImpl, storageFile: join(dir, "en-" + randomBytes(4).toString("hex") + ".json"), lang: "en-US" }).kino;
+  const en = [];
+  for (let n = 0; n < 40 && !status().ready; n++) en.push((await step({ key, batch: 500 })).label);
+  assert.ok(en.includes("Downloading part 2 of 2"), en.join(" | "));
+});
+
+test("low free space (catalogLarge needs 500 MiB): the step fails as no_space and status says so until a step works", async () => {
+  const { rel } = published();
+  let free = 0;
+  const { kino: k } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: join(dir, "nospace-" + randomBytes(4).toString("hex") + ".json"), catalogFreeBytes: () => free });
+  globalThis.kino = k;
+  await step(SMALL); // download only
+  await assert.rejects(step(SMALL), (e) => e.code === "no_space");
+  assert.equal(status().noSpace, true);
+  assert.ok(k.storage.get("index"), "the index stays");
+  free = 600 * 1024 * 1024;
+  await step(SMALL);
+  assert.equal(status().noSpace, false);
+});
+
+// The reviewer's shrink case: a chunk that empties most of a big series' blocks and key pages and a movie's blocks.
+const longUrl = (n) => `${"r".repeat(40)}-${n}.m3u8`;
+function shrink(extraServers = []) {
+  const rel = release();
+  const eps = [[1, 1, Array.from({ length: 75 }, (_, n) => [0, longUrl(n), "L8"])]];
+  for (let e = 2; e <= 400; e++) eps.push([1, e, [[0, `s50e${e}-${"q".repeat(30)}.m3u8`, "L8"]]]);
+  const big = { i: "50", k: "s", t: "Serie 50", y: 2050, g: "Drama", e: eps };
+  const mov = { i: "51", k: "m", t: "Peli 51", y: 2051, g: "Drama", s: Array.from({ length: 60 }, (_, n) => [0, longUrl(1000 + n), "L8"]) };
+  const p0 = rel.put("base-1-part-00.json.gz.enc", { ...partDoc(1, 0, 1, 10, []), titles: [big, mov, ...ids(52, 56).map(title)] }, { titles: 7 });
+  const index = { schema: 1, cipher: "aes-256-gcm", head: 10, base: { id: 1, seq: 10, parts: [p0] }, chunks: [], oldest: 1 };
+  rel.setIndex(index);
+  const srv = [
+    ...Array.from({ length: 70 }, (_, n) => ["50", 1, 1, 0, longUrl(n), "L8", 0]),
+    ...Array.from({ length: 380 }, (_, i) => ["50", 1, i + 2, 0, `s50e${i + 2}-${"q".repeat(30)}.m3u8`, "L8", 0]),
+    ...Array.from({ length: 55 }, (_, n) => ["51", null, null, 0, longUrl(1000 + n), "L8", 0]),
+    ["53", null, null, 0, "m53c.m3u8", "L4", 1],
+    ...extraServers,
+  ];
+  const mk = (name, list) => rel.put(name, { v: 1, type: "chunk", n: 1, from: 11, to: 12, pre: PRE, img: IMG, titles: [], servers: list }, { n: 1, from: 11, to: 12, sealed: false });
+  const c = mk("chunk-1-11-12.json.gz.enc", srv);
+  return { rel, publish: (cc = c) => rel.setIndex({ ...index, head: 12, chunks: [cc] }), grow: (more) => mk("chunk-1-11-12b.json.gz.enc", [...srv, ...more]) };
+}
+
+test("shrink: a cut anywhere while a chunk empties blocks and key pages ends with the clean catalog", async () => {
+  const clean = shrink();
+  const ck = kinoFor(clean.rel);
+  await untilDone({ key });
+  clean.publish();
+  await ensureFresh({ force: true });
+  const counter = cutting(ck.catalog, Infinity, false);
+  globalThis.kino = { ...ck, catalog: counter };
+  await untilDone(CHUNK);
+  const calls = counter.calls();
+  globalThis.kino = ck;
+  const want = await dump(ck);
+  assert.deepEqual(want.filter((x) => /^(e|v|t):5[01](:|$)/.test(x.id)).map((x) => x.id), ["e:50:0", "t:50", "t:51", "v:51:0"]);
+  for (const after of [false, true]) for (let at = 1; at <= calls; at++) {
+    const { rel, publish } = shrink();
+    const k = kinoFor(rel);
+    await untilDone({ key });
+    publish();
+    await ensureFresh({ force: true });
+    globalThis.kino = { ...k, catalog: cutting(k.catalog, at, after) };
+    await assert.rejects(untilDone(CHUNK), (e) => e.code === "cut");
+    globalThis.kino = k;
+    await untilDone(CHUNK);
+    assert.deepEqual(await dump(k), want, `cut ${after ? "after" : "before"} call ${at}`);
+    assert.deepEqual(lists(k), lists(ck));
+  }
+});
+
+test("shrink: a cut after a write, then the open chunk grows (new sha): the ids the cut owed are still removed", async () => {
+  const more = [["50", 1, 1, 0, "late.m3u8", "L8", 1]];
+  const clean = shrink();
+  const ck = kinoFor(clean.rel);
+  await untilDone({ key });
+  clean.publish(clean.grow(more));
+  await ensureFresh({ force: true });
+  const counter = cutting(ck.catalog, Infinity, false);
+  globalThis.kino = { ...ck, catalog: counter };
+  await untilDone(CHUNK);
+  const calls = counter.calls();
+  globalThis.kino = ck;
+  const want = await dump(ck);
+  for (let at = 1; at <= calls; at++) {
+    const s = shrink();
+    const k = kinoFor(s.rel);
+    await untilDone({ key });
+    s.publish();
+    await ensureFresh({ force: true });
+    globalThis.kino = { ...k, catalog: cutting(k.catalog, at, true) };
+    await assert.rejects(untilDone(CHUNK), (e) => e.code === "cut");
+    globalThis.kino = k;
+    s.publish(s.grow(more));
+    await ensureFresh({ force: true });
+    await untilDone(CHUNK);
+    assert.deepEqual(await dump(k), want, `cut after call ${at}`);
+    assert.deepEqual(lists(k), lists(ck));
+  }
 });
