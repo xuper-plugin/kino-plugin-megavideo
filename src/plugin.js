@@ -8,7 +8,10 @@
 //        browse:recent | browse:recentTv | browse:genre:<name>
 // Docs: https://kinotvapp.github.io/kino-plugins/
 
-import { ensureFresh } from "./catalog/sync.js";
+import { ensureFresh, step, status } from "./catalog/sync.js";
+import { makeStandardScreen } from "./std/index.js";
+import { supportNode, RESOLVER_REPO } from "./std/view.js";
+import { LOGO, LOGO_ASPECT } from "./logo.js";
 
 // ---- texts ----
 
@@ -20,6 +23,15 @@ const T = {
     noStreams: "Este título no tiene una copia que cargue ahora.",
     needResolver: "Para reproducir, abre MegaVideo desde el menú e instala el motor de reproducción que te pedirá.",
     notFound: "No encontramos ese título.",
+    tabMovies: "Películas",
+    tabSeries: "Series",
+    gateIntro: "Películas y series de muchas fuentes en un solo catálogo.",
+    preparing: (pct) => `Preparando el catálogo… ${pct} %`,
+    retryLabel: "Reintentar",
+    prepareFailed: "No se pudo preparar el catálogo; reintenta",
+    setupMissing: "Catálogo sin preparar",
+    setupFailed: "No pudimos preparar el catálogo. Revisa tu conexión e inténtalo de nuevo.",
+    status: (m, s) => `${m} películas, ${s} series`,
     lang: { E: "Castellano", L: "Latino", S: "Subtitulado", O: "Original" },
   },
   en: {
@@ -29,6 +41,15 @@ const T = {
     noStreams: "This title has no copy that loads right now.",
     needResolver: "To play, open MegaVideo from the menu and install the playback engine it asks for.",
     notFound: "We could not find that title.",
+    tabMovies: "Movies",
+    tabSeries: "Series",
+    gateIntro: "Movies and series from many sources in a single catalog.",
+    preparing: (pct) => `Preparing the catalog… ${pct} %`,
+    retryLabel: "Retry",
+    prepareFailed: "The catalog could not be prepared; try again",
+    setupMissing: "Catalog not prepared",
+    setupFailed: "We could not prepare the catalog. Check your connection and try again.",
+    status: (m, s) => `${m} movies, ${s} series`,
     lang: { E: "Spanish (Spain)", L: "Latin American Spanish", S: "Subtitled", O: "Original" },
   },
 };
@@ -323,29 +344,156 @@ export async function resolve(ref) {
   throw kino.error("not_found", "no copy loaded for " + s, { userMessage: t("noStreams") });
 }
 
-// ---- the rest of the plugin (screen and setup come with their own task) ----
+// ---- screen: the resolver gate (std), the catalog gate and the tabs ----
 
-export async function screen() {
-  await null;
-  return { type: "column", children: [] };
+const VIEW_GENRE_SCAN = 120; // titles of a genre read to fill a tab's row of that kind
+
+/** A tab's rows (movies or series) from the local catalog: the newest, then a row per genre. Runs from screenEvent only. */
+async function loadRows(tab) {
+  const tv = tab === "series";
+  const kind = tv ? "s" : "m";
+  const rows = [];
+  const add = (id, title, titleEn, ref, items) => { if (items.length) rows.push({ id, title, titleEn, ref, items }); };
+  const recent = stored(tv ? "recentS" : "recentM", []);
+  add(tv ? "recentTv" : "recent", tv ? T.es.recentTv : T.es.recent, tv ? T.en.recentTv : T.en.recent, tv ? "browse:recentTv" : "browse:recent", await cards(recent.slice(0, HOME_RECENT)));
+  const genres = stored("genres", {});
+  const names = Object.keys(genres)
+    .filter((n) => Array.isArray(genres[n]) && genres[n].length >= MIN_GENRE)
+    .sort((a, b) => genres[b].length - genres[a].length || (a < b ? -1 : 1))
+    .slice(0, HOME_GENRES);
+  for (const name of names) {
+    const items = (await titles(genres[name].slice(0, VIEW_GENRE_SCAN))).filter((m) => m.k === kind).slice(0, HOME_GENRE_ITEMS).map(card);
+    add("genre:" + name, name, name, "browse:genre:" + encodeURIComponent(name), items);
+  }
+  return rows;
 }
 
-export async function screenEvent() {
-  await null;
-  return {};
+let std = null;
+const standard = () => (std ??= makeStandardScreen({
+  kino, name: "MegaVideo", logo: LOGO, logoAspect: LOGO_ASPECT, needsResolver: true, hasSettings: true,
+  tabs: [
+    { id: "movies", label: T.es.tabMovies, labelEn: T.en.tabMovies },
+    { id: "series", label: T.es.tabSeries, labelEn: T.en.tabSeries },
+  ],
+  loadTab: async (tab) => ({ rows: await loadRows(tab === "series" ? "series" : "movies") }),
+}));
+
+/** The catalog gate's bar, merged into Kino's own (one bar: Close + "MegaVideo"). */
+function gateBar() {
+  return { type: "AppBar", title: "MegaVideo", mergeWithKinoBar: true, dense: true,
+    leading: { type: "IconButton", icon: "close", onPressed: "close_screen", labelText: "Cerrar", labelTextEn: "Close" } };
 }
 
+/** The catalog gate: "Preparando el catálogo… N %" with sync's step ticking on a timer, or Retry when a step failed. */
+function gateView(state, device, phase) {
+  const children = [
+    { type: "Text", text: "MegaVideo", style: "h1" },
+    { type: "Text", text: T.es.gateIntro, textEn: T.en.gateIntro, style: "p" },
+  ];
+  if (phase === "syncing") {
+    const p = Math.min(1, Math.max(0, Number(state.progress) || 0));
+    const pct = Math.floor(p * 100);
+    children.push({ type: "LinearProgressIndicator", value: p, labelText: T.es.preparing(pct), labelTextEn: T.en.preparing(pct) });
+  } else {
+    children.push({ type: "ElevatedButton", labelText: T.es.retryLabel, labelTextEn: T.en.retryLabel, onPressed: "download" });
+    children.push(supportNode(device));
+  }
+  const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 24, children } };
+  return phase === "syncing" ? { ...tree, every: [{ ms: 1000, event: "syncTick" }] } : tree;
+}
+
+/** PURE VIEW: only from `state` (Kino forbids network or data access here); screenEvent loads everything. */
+export async function screen(arg) {
+  const c = arg && typeof arg === "object" ? arg : {};
+  const device = c.device || "phone";
+  const state = c.state || {};
+  const settings = c.route && c.route.name === "settings";
+  // Once the resolver is there, the catalog has to be prepared before anything can be listed.
+  if (c.installed && c.installed[RESOLVER_REPO] && !settings) {
+    if (state.syncing) return gateView(state, device, "syncing");
+    if (state.syncFailed) return gateView(state, device, "failed");
+  }
+  return standard().screen(c);
+}
+
+const progressNow = () => { const s = status(); return s.total ? Math.min(1, s.cursor / s.total) : 0; };
+
+/** The catalog is ready: std's own `open` (the tab to load) merged with this plugin's flags. */
+async function ready(ev, extra = {}) {
+  const o = await standard().screenEvent({ ...ev, name: "open" });
+  return { state: { ...extra, ready: true, ...((o && o.state) || {}) } };
+}
+
+export async function screenEvent(ev) {
+  const name = ev && (ev.name != null ? ev.name : ev.event);
+  try {
+    switch (name) {
+      case "open": {
+        // No catalog (or an import in flight): the gate prepares it, with no tap needed.
+        if (!status().ready) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
+        // A catalog the person can already use: refresh the index and take what is new, offline or not.
+        try {
+          await ensureFresh();
+          const r = await step();
+          if (!r.done) return { state: { ready: true, syncing: true, syncFailed: false, progress: r.progress, label: r.label } };
+        } catch (e) { try { kino.log("refresh failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ } }
+        return ready(ev, { syncing: false });
+      }
+      case "download":
+        return { state: { syncing: true, syncFailed: false } };
+      case "syncTick": {
+        let r;
+        try { r = await step(); } catch (e) {
+          try { kino.log("syncTick failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
+          return { state: { syncing: false, syncFailed: true }, toast: { text: T.es.prepareFailed, textEn: T.en.prepareFailed, role: "error" } };
+        }
+        if (!r.done) return { state: { syncing: true, progress: r.progress, label: r.label } };
+        return ready(ev, { syncing: false, syncFailed: false, progress: 1 });
+      }
+      case "close_screen":
+        return { close: true };
+      default:
+        return (await standard().screenEvent(ev)) || {};
+    }
+  } catch (e) {
+    try { kino.log("screenEvent " + name + " failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
+    // A failed `open` shows the tab as failed, so its Retry banner is there (no timer would ever load it otherwise).
+    if (name === "open" || name === "syncTick") {
+      const tab = ev && ev.state && (ev.state.tab === "series" || ev.state.tab === "movies") ? ev.state.tab : "movies";
+      return { state: { ready: true, syncing: false, tab, pending: [], failed: { [tab]: true } } };
+    }
+    return { state: { ready: true, syncing: false } };
+  }
+}
+
+// ---- setup (apiVersion 30): Kino drives the same step the gate does ----
+
+/** Cheap, unattended (also at app start): ready = a catalog finished and no import in flight. */
 export async function setupStatus() {
   await null;
-  return { state: "ready" };
+  const s = status();
+  if (s.ready) return { ready: true };
+  const T2 = isEs() ? T.es : T.en;
+  const out = { ready: false, label: s.importing ? T2.preparing(Math.floor(progressNow() * 100)) : T2.setupMissing };
+  if (s.importing && s.total) out.progress = progressNow();
+  return out;
 }
 
+/** One bounded step (under 20 s) of the same work: download, open, import, then the changes. */
 export async function setupRun() {
-  await null;
-  return { state: "ready" };
+  let r;
+  try { r = await step(); } catch (e) {
+    throw kino.error("unavailable", "catalog step failed: " + ((e && (e.code || e.message)) || e), { userMessage: t("setupFailed") });
+  }
+  return r.done ? { done: true, progress: 1 } : { done: false, progress: r.progress, label: r.label };
 }
 
-export async function settingsStatus() {
+// ---- settings status ----
+
+export async function settingsStatus(key) {
   await null;
-  return "";
+  if (key !== "indexStatus") return { text: "?", textEn: "?" };
+  const m = stored("recentM", []).length;
+  const s = stored("recentS", []).length;
+  return { text: T.es.status(m, s), textEn: T.en.status(m, s) };
 }

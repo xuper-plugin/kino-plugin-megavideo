@@ -13,6 +13,7 @@
     "movies",
     "series"
   ],
+  "color": "#6B47F5",
   "capabilities": [
     "home",
     "browse",
@@ -34,6 +35,13 @@
   "section": {
     "label": "MegaVideo",
     "labelEn": "MegaVideo"
+  },
+  "theme": {
+    "accent": "#6B47F5",
+    "onAccent": "#FFFFFF",
+    "background": "#0B0A14",
+    "surface": "#161425",
+    "highlight": "#C9BBFF"
   },
   "screen": {
     "label": "MegaVideo",
