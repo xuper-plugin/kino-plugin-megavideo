@@ -7,6 +7,7 @@ import { CATS, DECADES, recentYears, decadeOf, yearNum, genresOf } from "./catal
 import { nameOf, isCode, isCat } from "./genres.js";
 
 export const PAGE_N = 60; // results per page ("Más" adds this many)
+export const EX_MAX = 500; // the most Kino draws and keeps in a grid (its MAX_LIST_ITEMS): the list never grows past it
 export const DEFAULT = { k: "all", c: 0, g: 0, y: "", l: "", v: 0, o: "new", n: PAGE_N };
 
 const KINDS = ["all", "m", "s"];
@@ -24,7 +25,7 @@ export function exOf(raw, genres = [], now = Date.now()) {
     l: ["L", "E", "S"].includes(r.l) ? r.l : "",
     v: r.v ? 1 : 0,
     o: ORDERS.includes(r.o) ? r.o : "new",
-    n: Math.max(PAGE_N, Math.min(3000, Math.trunc(Number(r.n)) || PAGE_N)),
+    n: Math.max(PAGE_N, Math.min(EX_MAX, Math.trunc(Number(r.n)) || PAGE_N)),
   };
 }
 
@@ -74,7 +75,7 @@ const T = (k) => ({ text: TX[k][0], textEn: TX[k][1] });
 const L = (k, n = "labelText") => ({ [n]: TX[k][0], [n + "En"]: TX[k][1] });
 const opt = (value, k, label) => ({ value, label: label || TX[k][0], labelEn: label || TX[k][1] });
 const named = (code) => ({ value: String(code), label: nameOf(code, true), labelEn: nameOf(code, false) });
-export const countText = (n, es) => (es ? `${n} ${n === 1 ? "título" : "títulos"}` : `${n} ${n === 1 ? "title" : "titles"}`);
+export const countText = (n, es) => (n > EX_MAX ? (es ? `más de ${EX_MAX} títulos` : `${EX_MAX}+ titles`) : es ? `${n} ${n === 1 ? "título" : "títulos"}` : `${n} ${n === 1 ? "title" : "titles"}`);
 
 /**
  * The Explorar page. `ex`: the filters; `genres`: names for the Género list; `items`: the cards shown (null while the results
@@ -107,7 +108,7 @@ export function exploreTree({ ex, genres, items, total, now = Date.now() }) {
   const shown = items ? items.slice(0, ex.n) : [];
   const body = !items ? { type: "Column", key: "exWait", mainAxisAlignment: "center", children: [{ type: "Text", key: "exWaitText", ...T("loading"), color: "muted" }], flex: 1 }
     : shown.length === 0 ? { type: "Text", key: "exNone", ...T("empty"), color: "muted", padding: 16 }
-      : { type: "titleGrid", key: "exGrid", items: shown, flex: 1, onEndReached: { event: "exMore" }, done: shown.length >= total };
+      : { type: "titleGrid", key: "exGrid", items: shown, flex: 1, onEndReached: { event: "exMore" }, done: shown.length >= Math.min(total, EX_MAX) };
   return {
     type: "Scaffold",
     appBar: { type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false,

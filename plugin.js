@@ -1048,6 +1048,7 @@ function status() {
 
 // src/explore.js
 var PAGE_N = 60;
+var EX_MAX = 500;
 var DEFAULT = { k: "all", c: 0, g: 0, y: "", l: "", v: 0, o: "new", n: PAGE_N };
 var KINDS = ["all", "m", "s"];
 var ORDERS = ["new", "year", "az"];
@@ -1062,7 +1063,7 @@ function exOf(raw, genres = [], now = Date.now()) {
     l: ["L", "E", "S"].includes(r.l) ? r.l : "",
     v: r.v ? 1 : 0,
     o: ORDERS.includes(r.o) ? r.o : "new",
-    n: Math.max(PAGE_N, Math.min(3e3, Math.trunc(Number(r.n)) || PAGE_N))
+    n: Math.max(PAGE_N, Math.min(EX_MAX, Math.trunc(Number(r.n)) || PAGE_N))
   };
 }
 function matches(m, ex) {
@@ -1112,7 +1113,7 @@ var T = (k) => ({ text: TX[k][0], textEn: TX[k][1] });
 var L = (k, n = "labelText") => ({ [n]: TX[k][0], [n + "En"]: TX[k][1] });
 var opt = (value, k, label2) => ({ value, label: label2 || TX[k][0], labelEn: label2 || TX[k][1] });
 var named = (code) => ({ value: String(code), label: nameOf(code, true), labelEn: nameOf(code, false) });
-var countText = (n, es) => es ? `${n} ${n === 1 ? "t\xEDtulo" : "t\xEDtulos"}` : `${n} ${n === 1 ? "title" : "titles"}`;
+var countText = (n, es) => n > EX_MAX ? es ? `m\xE1s de ${EX_MAX} t\xEDtulos` : `${EX_MAX}+ titles` : es ? `${n} ${n === 1 ? "t\xEDtulo" : "t\xEDtulos"}` : `${n} ${n === 1 ? "title" : "titles"}`;
 function exploreTree({ ex, genres, items, total, now = Date.now() }) {
   const dd = (key, label2, k, options, value) => ({ type: "DropdownButton", key, ...L(label2), options: [opt("all", "all"), ...options], value: value || "all", onChanged: key, flex: 1 });
   const years = [...recentYears(now).map((y) => opt(String(y), "", String(y))), ...DECADES.map((d) => d === "older" ? opt(d, "older") : opt(d, "", d))];
@@ -1142,7 +1143,7 @@ function exploreTree({ ex, genres, items, total, now = Date.now() }) {
     ]
   };
   const shown = items ? items.slice(0, ex.n) : [];
-  const body = !items ? { type: "Column", key: "exWait", mainAxisAlignment: "center", children: [{ type: "Text", key: "exWaitText", ...T("loading"), color: "muted" }], flex: 1 } : shown.length === 0 ? { type: "Text", key: "exNone", ...T("empty"), color: "muted", padding: 16 } : { type: "titleGrid", key: "exGrid", items: shown, flex: 1, onEndReached: { event: "exMore" }, done: shown.length >= total };
+  const body = !items ? { type: "Column", key: "exWait", mainAxisAlignment: "center", children: [{ type: "Text", key: "exWaitText", ...T("loading"), color: "muted" }], flex: 1 } : shown.length === 0 ? { type: "Text", key: "exNone", ...T("empty"), color: "muted", padding: 16 } : { type: "titleGrid", key: "exGrid", items: shown, flex: 1, onEndReached: { event: "exMore" }, done: shown.length >= Math.min(total, EX_MAX) };
   return {
     type: "Scaffold",
     appBar: {
@@ -3087,8 +3088,8 @@ async function stepChain(opts = {}) {
   }
   return r;
 }
-var EX_CANDIDATES = 3e3;
-var EX_UNFILTERED = 1500;
+var EX_CANDIDATES = 1500;
+var EX_UNFILTERED = 750;
 var exMemo = null;
 var exGenres = () => {
   const g = stored("gnames", []);
@@ -3227,7 +3228,7 @@ async function screenEvent(ev) {
         return exPatch(exState(ev && ev.state));
       case "exMore": {
         const ex = exState(ev && ev.state);
-        return { state: { ex: { ...ex, n: ex.n + 60 } } };
+        return { state: { ex: { ...ex, n: Math.min(EX_MAX, ex.n + 60) } } };
       }
       case "close_screen":
         return { close: true };

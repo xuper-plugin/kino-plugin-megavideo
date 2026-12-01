@@ -33,9 +33,9 @@ let dir, seq = 0;
 test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-explore-")); });
 test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
 
-async function setup() {
+async function setup(titles = TITLES) {
   const rel = release();
-  const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: PRE, img: IMG, titles: TITLES }, { titles: TITLES.length });
+  const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: PRE, img: IMG, titles }, { titles: titles.length });
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5 });
   const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`) });
   globalThis.kino = { ...kino, secret: () => key };
@@ -221,4 +221,39 @@ test("paging reaches every result and the count is what can be paged to", async 
   const tree = await draw(plugin, state);
   assert.equal(refs(tree).length, 76);
   assert.equal(count(tree), "76 títulos");
+});
+
+// ---- Kino draws and keeps at most 500 items in a grid (MAX_LIST_ITEMS): Explorar never builds more ----
+
+import { EX_MAX, exOf, DEFAULT as EX_DEFAULT } from "../src/explore.js";
+
+test("the page size is capped at what Kino draws: 500", () => {
+  assert.equal(EX_MAX, 500);
+  assert.equal(exOf({ n: 3000 }).n, 500);
+  assert.equal(exOf({ n: 560 }).n, 500);
+  assert.equal(exOf({ n: 120 }).n, 120);
+  assert.equal(exOf({}).n, EX_DEFAULT.n);
+});
+
+test("700 results: the grid stops at 500 with 'más de 500', and exMore stops growing there", async () => {
+  const many = Array.from({ length: 700 }, (_, n) => mv(n + 1, "Drama", { y: 1995 }));
+  const { plugin } = await setup(many);
+  let state = await open(plugin);
+  for (let n = 0; n < 12; n++) state = { ...state, ...(await plugin.screenEvent(ev("exMore", state))).state };
+  const tree = await draw(plugin, state);
+  assert.equal(refs(tree).length, 500);
+  assert.equal(grid(tree).done, true, "no more to ask for");
+  assert.equal(count(tree), "más de 500 títulos");
+  assert.deepEqual(checkScreenTree(tree, "es", undefined, { apiVersion: 35 }).dropped, [], "the SDK drops nothing");
+  assert.ok(exOf(state.ex).n <= 500);
+});
+
+test("exactly 500 results are 500, not 'more'", async () => {
+  const { plugin } = await setup(Array.from({ length: 500 }, (_, n) => mv(n + 1, "Drama", { y: 1995 })));
+  let state = await open(plugin);
+  for (let n = 0; n < 12; n++) state = { ...state, ...(await plugin.screenEvent(ev("exMore", state))).state };
+  const tree = await draw(plugin, state);
+  assert.equal(refs(tree).length, 500);
+  assert.equal(count(tree), "500 títulos");
+  assert.equal(grid(tree).done, true);
 });

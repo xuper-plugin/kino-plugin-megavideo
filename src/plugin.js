@@ -14,7 +14,7 @@ import { ensureFresh, step, status, markRefreshDue } from "./catalog/sync.js";
 import { FILE_TIMEOUT_MS } from "./catalog/release.js";
 import { CATS, kindKey, merge, pick } from "./catalog/lists.js";
 import { isCat, isCode, nameOf, codesOf, codeOfName } from "./genres.js";
-import { exOf, matches, sorted, exploreTree, DEFAULT as EX_DEFAULT } from "./explore.js";
+import { exOf, matches, sorted, exploreTree, EX_MAX, DEFAULT as EX_DEFAULT } from "./explore.js";
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
@@ -622,8 +622,8 @@ async function stepChain(opts = {}) {
 }
 // ---- Explorar ----
 
-const EX_CANDIDATES = 3000; // titles read at most to answer one set of filters
-const EX_UNFILTERED = 1500; // newest of each kind when nothing narrows the list
+const EX_CANDIDATES = 1500; // titles read at most to answer one set of filters (a grid shows 500: the rest tells "more than 500" and fills the order)
+const EX_UNFILTERED = 750; // newest of each kind when nothing narrows the list (both kinds fit in EX_CANDIDATES)
 let exMemo = null; // { key, recs, total }: the results of the filters on show, unsorted and slim (the order is applied per view)
 
 const exGenres = () => { const g = stored("gnames", []); return Array.isArray(g) ? g.filter((x) => isCode(x) && !isCat(x)) : []; };
@@ -752,7 +752,7 @@ export async function screenEvent(ev) {
         return exPatch(exState(ev && ev.state));
       case "exMore": {
         const ex = exState(ev && ev.state);
-        return { state: { ex: { ...ex, n: ex.n + 60 } } };
+        return { state: { ex: { ...ex, n: Math.min(EX_MAX, ex.n + 60) } } };
       }
       case "close_screen":
         return { close: true };
