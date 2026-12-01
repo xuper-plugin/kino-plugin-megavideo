@@ -2098,77 +2098,10 @@ function menuBody() {
   ] };
 }
 
-// src/plugin.js
-var T2 = {
-  es: {
-    recent: "Pel\xEDculas agregadas a MegaVideo",
-    recentTv: "Series agregadas a MegaVideo",
-    episode: "Episodio",
-    noStreams: "Este t\xEDtulo no tiene una copia que cargue ahora.",
-    needResolver: "Para reproducir, abre MegaVideo desde el men\xFA e instala el motor de reproducci\xF3n que te pedir\xE1.",
-    notFound: "No encontramos ese t\xEDtulo.",
-    tabMovies: "Pel\xEDculas",
-    tabSeries: "Series",
-    catMovies: "Pel\xEDculas",
-    catSeries: "Series",
-    gateIntro: "Pel\xEDculas y series de muchas fuentes en un solo cat\xE1logo.",
-    preparing: (pct) => `Preparando el cat\xE1logo\u2026 ${pct} %`,
-    preparingStart: "Preparando el cat\xE1logo\u2026",
-    importing: (pct) => `Importando cat\xE1logo\u2026 ${pct} %`,
-    retryLabel: "Reintentar",
-    prepareFailed: "No se pudo preparar el cat\xE1logo; reintenta",
-    setupMissing: "Cat\xE1logo sin preparar",
-    setupFailed: "No pudimos preparar el cat\xE1logo. Revisa tu conexi\xF3n e int\xE9ntalo de nuevo.",
-    noSpace: "Libera espacio: MegaVideo necesita unos 500 MB libres",
-    status: (m, s) => `${m} pel\xEDculas, ${s} series`,
-    lang: { E: "Castellano", L: "Latino", S: "Subtitulado", O: "Original", "?": "Desconocido" }
-  },
-  en: {
-    recent: "Movies added to MegaVideo",
-    recentTv: "Series added to MegaVideo",
-    episode: "Episode",
-    noStreams: "This title has no copy that loads right now.",
-    needResolver: "To play, open MegaVideo from the menu and install the playback engine it asks for.",
-    notFound: "We could not find that title.",
-    tabMovies: "Movies",
-    tabSeries: "Series",
-    catMovies: "Movies",
-    catSeries: "Series",
-    gateIntro: "Movies and series from many sources in a single catalog.",
-    preparing: (pct) => `Preparing the catalog\u2026 ${pct} %`,
-    preparingStart: "Preparing the catalog\u2026",
-    importing: (pct) => `Importing catalog\u2026 ${pct} %`,
-    retryLabel: "Retry",
-    prepareFailed: "The catalog could not be prepared; try again",
-    setupMissing: "Catalog not prepared",
-    setupFailed: "We could not prepare the catalog. Check your connection and try again.",
-    noSpace: "Free up space: MegaVideo needs about 500 MB free",
-    status: (m, s) => `${m} movies, ${s} series`,
-    lang: { E: "Spanish (Spain)", L: "Latin American Spanish", S: "Subtitled", O: "Original", "?": "Unknown" }
-  }
-};
+// src/data/rows.js
 var isEs = () => !/^en/i.test(String(kino.lang || ""));
-var t = (k) => (isEs() ? T2.es : T2.en)[k];
-function cfg(key, fallback) {
-  try {
-    const v = kino.config.get(key);
-    return v === null || v === void 0 || v === "" ? fallback : v;
-  } catch {
-    return fallback;
-  }
-}
-var PAGE = 20;
-var HOME_GENRES = 8;
 var MIN_GENRE = 3;
-var MIN_KIND_GENRE = 2;
 var GET_BATCH = 500;
-var SEARCH_PAGE = 100;
-var SEARCH_PAGES = 3;
-var MAX_TRIES = 6;
-var TRY_BUDGET_MS = 1e4;
-var REFRESH_BEFORE_MS = 13e3;
-var REFRESH_INDEX_MS = 4e3;
-var MAX_HOME_ROWS = 20;
 var HOME_ROW = 12;
 var MIN_OK = 6;
 var SLIDES = 8;
@@ -2176,9 +2109,6 @@ var SLIDE_CANDIDATES = 24;
 var FAILED_KEY = "noCopy";
 var FAILED_DAYS = 7;
 var FAILED_MAX = 500;
-var TRIED_MAX = 12;
-var GENRE_SCAN = 60;
-var GENRE_SCANS = 10;
 function stored(name, fallback) {
   try {
     const v = kino.storage.get(name);
@@ -2345,6 +2275,78 @@ function slideIds(bucket, hidden) {
   const keep = (l) => (hidden ? l.filter((i) => !hidden.has(i)) : l).slice(0, SLIDE_CANDIDATES);
   return [...keep(o), ...keep(r)];
 }
+
+// src/plugin.js
+var T2 = {
+  es: {
+    recent: "Pel\xEDculas agregadas a MegaVideo",
+    recentTv: "Series agregadas a MegaVideo",
+    episode: "Episodio",
+    noStreams: "Este t\xEDtulo no tiene una copia que cargue ahora.",
+    needResolver: "Para reproducir, abre MegaVideo desde el men\xFA e instala el motor de reproducci\xF3n que te pedir\xE1.",
+    notFound: "No encontramos ese t\xEDtulo.",
+    tabMovies: "Pel\xEDculas",
+    tabSeries: "Series",
+    catMovies: "Pel\xEDculas",
+    catSeries: "Series",
+    gateIntro: "Pel\xEDculas y series de muchas fuentes en un solo cat\xE1logo.",
+    preparing: (pct) => `Preparando el cat\xE1logo\u2026 ${pct} %`,
+    preparingStart: "Preparando el cat\xE1logo\u2026",
+    importing: (pct) => `Importando cat\xE1logo\u2026 ${pct} %`,
+    retryLabel: "Reintentar",
+    prepareFailed: "No se pudo preparar el cat\xE1logo; reintenta",
+    setupMissing: "Cat\xE1logo sin preparar",
+    setupFailed: "No pudimos preparar el cat\xE1logo. Revisa tu conexi\xF3n e int\xE9ntalo de nuevo.",
+    noSpace: "Libera espacio: MegaVideo necesita unos 500 MB libres",
+    status: (m, s) => `${m} pel\xEDculas, ${s} series`,
+    lang: { E: "Castellano", L: "Latino", S: "Subtitulado", O: "Original", "?": "Desconocido" }
+  },
+  en: {
+    recent: "Movies added to MegaVideo",
+    recentTv: "Series added to MegaVideo",
+    episode: "Episode",
+    noStreams: "This title has no copy that loads right now.",
+    needResolver: "To play, open MegaVideo from the menu and install the playback engine it asks for.",
+    notFound: "We could not find that title.",
+    tabMovies: "Movies",
+    tabSeries: "Series",
+    catMovies: "Movies",
+    catSeries: "Series",
+    gateIntro: "Movies and series from many sources in a single catalog.",
+    preparing: (pct) => `Preparing the catalog\u2026 ${pct} %`,
+    preparingStart: "Preparing the catalog\u2026",
+    importing: (pct) => `Importing catalog\u2026 ${pct} %`,
+    retryLabel: "Retry",
+    prepareFailed: "The catalog could not be prepared; try again",
+    setupMissing: "Catalog not prepared",
+    setupFailed: "We could not prepare the catalog. Check your connection and try again.",
+    noSpace: "Free up space: MegaVideo needs about 500 MB free",
+    status: (m, s) => `${m} movies, ${s} series`,
+    lang: { E: "Spanish (Spain)", L: "Latin American Spanish", S: "Subtitled", O: "Original", "?": "Unknown" }
+  }
+};
+var t = (k) => (isEs() ? T2.es : T2.en)[k];
+function cfg(key, fallback) {
+  try {
+    const v = kino.config.get(key);
+    return v === null || v === void 0 || v === "" ? fallback : v;
+  } catch {
+    return fallback;
+  }
+}
+var PAGE = 20;
+var HOME_GENRES = 8;
+var MIN_KIND_GENRE = 2;
+var SEARCH_PAGE = 100;
+var SEARCH_PAGES = 3;
+var MAX_TRIES = 6;
+var TRY_BUDGET_MS = 1e4;
+var REFRESH_BEFORE_MS = 13e3;
+var REFRESH_INDEX_MS = 4e3;
+var MAX_HOME_ROWS = 20;
+var TRIED_MAX = 12;
+var GENRE_SCAN = 60;
+var GENRE_SCANS = 10;
 async function home() {
   const B = stored("buckets", {});
   const M = recentBucket(B, "m"), S = recentBucket(B, "s");
