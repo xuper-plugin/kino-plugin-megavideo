@@ -26,13 +26,13 @@ test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-screen-")); });
 test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
 
 /** A kino with the release published but nothing downloaded; `lang` es by default. */
-function fresh({ lang, broken = false, chunk = false } = {}) {
+function fresh({ lang, broken = false, chunk = false, catalogFreeBytes } = {}) {
   const rel = release();
   const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: PRE, img: IMG, titles: TITLES }, { titles: TITLES.length });
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5 });
   if (chunk) pendingChunk(rel, part);
   const fetchImpl = broken ? async () => new Response("no", { status: 500 }) : rel.fetchImpl;
-  const { kino } = createKino(manifest, { fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`), ...(lang ? { lang } : {}) });
+  const { kino } = createKino(manifest, { fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`), ...(lang ? { lang } : {}), ...(catalogFreeBytes ? { catalogFreeBytes } : {}) });
   globalThis.kino = { ...kino, secret: () => key };
   return { rel, kino: globalThis.kino, part, publish: () => pendingChunk(rel, part) };
 }
@@ -251,4 +251,82 @@ test("when the catch-up ends having applied changes, the rows reload and the new
   for (let n = 0; n < 5 && state.pending.length; n++) state = { ...state, ...((await screenEvent({ name: "tick", state, route: main, device: "phone" })) || {}).state };
   const fin = JSON.stringify(await screen({ state, device: "phone", installed, route: main }));
   assert.ok(fin.includes("Peli 99"));
+});
+
+// ---- final fix wave ----
+
+test("the manifest asks for apiVersion 35 (Kino 0.9.94: catalogLarge)", () => {
+  assert.equal(manifest.apiVersion, 35);
+  assert.equal(manifest.catalogLarge, true);
+});
+
+test("low free space: the gate, setupRun and setupStatus say \"Libera espacio: MegaVideo necesita unos 500 MB libres\"", async () => {
+  let free = 0;
+  fresh({ catalogFreeBytes: () => free });
+  let state = (await open()).state;
+  let r;
+  for (let n = 0; n < 5; n++) { r = await screenEvent({ name: "syncTick", state, route: main, device: "phone" }); state = { ...state, ...r.state }; if (!state.syncing) break; }
+  assert.equal(state.syncFailed, true);
+  assert.equal(r.toast.text, "Libera espacio: MegaVideo necesita unos 500 MB libres");
+  assert.equal(r.toast.textEn, "Free up space: MegaVideo needs about 500 MB free");
+  const all = nodes(await screen({ state, device: "phone", installed, route: main }));
+  assert.ok(all.some((n) => n.type === "Text" && n.text === "Libera espacio: MegaVideo necesita unos 500 MB libres"));
+  assert.ok(all.some((n) => n.onPressed === "download"));
+  await assert.rejects(setupRun(), (e) => e.userMessage === "Libera espacio: MegaVideo necesita unos 500 MB libres");
+  assert.equal((await setupStatus()).label, "Libera espacio: MegaVideo necesita unos 500 MB libres");
+  free = 600 * 1024 * 1024;
+  await setupRun();
+  assert.notEqual((await setupStatus()).label, "Libera espacio: MegaVideo necesita unos 500 MB libres");
+});
+
+test("while preparing the gate keeps a Retry; Retry renames the timer (Kino switches one off by name) and its ticks work", async () => {
+  fresh();
+  const state = (await open()).state;
+  const t0 = await screen({ state, device: "phone", installed, route: main });
+  assert.ok(nodes(t0).some((n) => n.onPressed === "download"), "Retry while preparing");
+  assert.deepEqual(t0.every, [{ ms: 1000, event: "syncTick" }]);
+  const again = await screenEvent({ name: "download", state, route: main });
+  const s1 = { ...state, ...again.state };
+  assert.equal(s1.syncing, true);
+  const t1 = await screen({ state: s1, device: "phone", installed, route: main });
+  assert.deepEqual(t1.every, [{ ms: 1000, event: "syncTick:1" }]);
+  const tick = await screenEvent({ name: "syncTick:1", state: s1, route: main, device: "phone" });
+  assert.ok(tick.state && typeof tick.state.progress === "number", "the renamed tick steps");
+  const s2 = { ...s1, ...(await screenEvent({ name: "download", state: s1, route: main })).state };
+  assert.deepEqual((await screen({ state: s2, device: "phone", installed, route: main })).every, [{ ms: 1000, event: "syncTick:2" }]);
+});
+
+test("a tab's genre row opens that genre in that kind (browse:genre:m:<name> / browse:genre:s:<name>)", async () => {
+  fresh();
+  const { state } = await tickUntilReady((await open()).state);
+  const movies = JSON.stringify(await screen({ state: { ...state, tab: "movies" }, device: "phone", installed, route: main }));
+  assert.ok(movies.includes('"browse:genre:m:Drama"'), "movies tab ref");
+  assert.ok(!movies.includes('"browse:genre:Drama"'));
+  let st = { ...state, ...(await screenEvent({ name: "tab", value: "series", state, route: main, device: "phone" }) || {}).state };
+  for (let n = 0; n < 5 && Array.isArray(st.pending) && st.pending.length; n++) st = { ...st, ...((await screenEvent({ name: "tick", state: st, route: main, device: "phone" })) || {}).state };
+  const series = JSON.stringify(await screen({ state: { ...st, tab: "series" }, device: "phone", installed, route: main }));
+  assert.ok(series.includes('"browse:genre:s:Drama"'), "series tab ref");
+});
+
+test("the catch-up step is short (3 s): a big chunk takes several ticks and the screen stays free", async () => {
+  const { kino, rel, part } = fresh();
+  const state = (await tickUntilReady((await open()).state)).state;
+  const many = Array.from({ length: 1200 }, (_, n) => 200 + n);
+  const c = rel.put("chunk-1-6-7.json.gz.enc", { v: 1, type: "chunk", n: 1, from: 6, to: 7, pre: PRE, img: IMG,
+    titles: many.map((i) => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2001, g: "Drama", p: [0, `${i}.jpg`] })),
+    servers: many.map((i) => [String(i), null, null, 0, `m${i}`, "L8", 1]) }, { n: 1, from: 6, to: 7, sealed: false });
+  rel.setIndex({ ...rel.index, head: 7, chunks: [c], oldest: 6 });
+  kino.storage.remove("indexAt");
+  const real = Date.now;
+  let extra = 0;
+  Date.now = () => real() + extra;
+  globalThis.kino = { ...kino, catalog: { ...kino.catalog, upsert: (...a) => { extra += 2000; return kino.catalog.upsert(...a); } } };
+  try {
+    const o = await open();
+    await screenEvent({ name: "catchUp", state: { ...state, ...o.state }, route: main, device: "phone" }); // downloads and keeps the chunk
+    const r = await screenEvent({ name: "catchUp", state: { ...state, ...o.state }, route: main, device: "phone" });
+    assert.equal(r.state.catchUp, true);
+    assert.equal(kino.storage.get("chunkCursor"), "200", "two calls of 100 titles in 3 s (10 s would do five)");
+  } finally { Date.now = real; }
+  assert.ok(part);
 });

@@ -5,9 +5,11 @@ var INDEX_URL = "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/
 function fail(code, message) {
   return Object.assign(new Error(message || code), { code });
 }
-async function fetchIndex() {
+var INDEX_TIMEOUT_MS = 8e3;
+var FILE_TIMEOUT_MS = 15e3;
+async function fetchIndex({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
   try {
-    const r = await kino.fetch(INDEX_URL, { timeoutMs: 3e4 });
+    const r = await kino.fetch(INDEX_URL, { timeoutMs: Math.min(INDEX_TIMEOUT_MS, timeoutMs) });
     if (!r.ok) return null;
     const ix = r.json();
     return ix && typeof ix === "object" && ix.base ? ix : null;
@@ -15,25 +17,36 @@ async function fetchIndex() {
     return null;
   }
 }
-async function fetchFile(file) {
-  const r = await kino.fetch(file.url, { timeoutMs: 6e4 });
-  if (!r.ok) throw fail("download_failed", "download_failed " + r.status);
+async function fetchFile(file, { timeoutMs = FILE_TIMEOUT_MS } = {}) {
+  const r = await kino.fetch(file.url, { timeoutMs: Math.min(FILE_TIMEOUT_MS, timeoutMs) });
+  if (!r.ok) throw Object.assign(fail("download_failed", "download_failed " + r.status), { status: r.status });
   return r.base64();
 }
 function checkFile(file, body) {
   if (kino.crypto.hash("sha256", body, { inputEncoding: "base64" }) !== file.sha256) throw fail("bad_hash");
 }
 function openFile(file, body, { key } = {}) {
-  checkFile(file, body);
-  const gz = kino.crypto.decrypt("aes-256-gcm", {
+  const box = body !== null && typeof body === "object" ? body : { body };
+  body = null;
+  checkFile(
+    file,
+    /** @type {string} */
+    box.body
+  );
+  let gz = kino.crypto.decrypt("aes-256-gcm", {
     key: key === void 0 ? kino.secret("catalogKey") : key,
     keyEncoding: "hex",
     iv: file.iv,
     ivEncoding: "hex",
-    data: body,
+    data: box.body,
     outputEncoding: "base64"
   });
-  return JSON.parse(kino.crypto.gunzip(gz));
+  box.body = null;
+  let text = kino.crypto.gunzip(gz);
+  gz = null;
+  const doc = JSON.parse(text);
+  text = null;
+  return doc;
 }
 
 // src/catalog/records.js
@@ -318,11 +331,15 @@ var K = {
   genres: "genres",
   titles: "titles",
   dropped: "dropped",
-  skipped: "skipped"
+  skipped: "skipped",
+  refreshDue: "refreshDue",
+  noSpace: "noSpace"
 };
 var BATCH = 500;
 var BATCHES = 40;
 var BUDGET_MS = 1e4;
+var STEP_LIMIT_MS = 17e3;
+var MIN_FILE_MS = 3e3;
 var SLICE = 100;
 var SAVE_MS = 2e3;
 var REFRESH_MS = 6 * 3600 * 1e3;
@@ -348,17 +365,21 @@ function storedIndex() {
   const ix = parse(sGet(K.index), null);
   return ix && ix.base && Array.isArray(ix.base.parts) ? ix : null;
 }
-async function readIndex() {
-  const ix = await fetchIndex();
+async function readIndex(timeoutMs) {
+  const ix = await fetchIndex(timeoutMs ? { timeoutMs } : void 0);
   if (!ix || !Array.isArray(ix.base.parts)) return null;
   sSet(K.index, JSON.stringify(ix));
   sSet(K.indexAt, Date.now());
+  if (sGet(K.refreshDue) != null) sDel(K.refreshDue);
   return ix;
 }
-async function ensureFresh({ force = false } = {}) {
+async function ensureFresh({ force = false, timeoutMs = 0 } = {}) {
   const at = int(sGet(K.indexAt));
-  if (!force && at && Date.now() - at < REFRESH_MS) return;
-  await readIndex();
+  if (!force && sGet(K.refreshDue) == null && at && Date.now() - at < REFRESH_MS) return true;
+  return await readIndex(timeoutMs) != null;
+}
+function markRefreshDue() {
+  sSet(K.refreshDue, 1);
 }
 var newest = (a, b) => int(b) - int(a) || (a < b ? 1 : a > b ? -1 : 0);
 var genresOf = (g) => typeof g === "string" ? g.split(",").map((s) => s.trim()).filter(Boolean) : [];
@@ -404,6 +425,14 @@ async function getAll(ids) {
   for (let a = 0; a < ids.length; a += BATCH) out.push(...await kino.catalog.get(ids.slice(a, a + BATCH)));
   return out;
 }
+async function upsert(records) {
+  try {
+    await kino.catalog.upsert(records);
+  } catch (e) {
+    if (e && (e.code === "limit" || e.code === "too_large")) throw fail2("no_space", String(e.message || e.code));
+    throw e;
+  }
+}
 async function removeAll(ids) {
   for (let a = 0; a < ids.length; a += BATCH) await kino.catalog.remove(ids.slice(a, a + BATCH));
 }
@@ -436,20 +465,29 @@ function stashedBody(sha) {
   }
   return body;
 }
-async function openKept(file, key) {
-  const kept = stashedBody(file.sha256);
-  if (kept != null) {
+async function openKept(file, o) {
+  const kept = { body: stashedBody(file.sha256) };
+  if (kept.body != null) {
     try {
-      return openFile(file, kept, { key });
+      return openFile(file, kept, { key: o.key });
     } catch (e) {
       if (!e || e.code !== "bad_hash") throw e;
     }
     dropStash();
   }
-  const body = await fetchFile(file);
-  checkFile(file, body);
-  if (stashBody(file.sha256, body)) return null;
-  return openFile(file, body, { key });
+  const left = STEP_LIMIT_MS - (Date.now() - o.t0);
+  const got = { body: await fetchFile(file, { timeoutMs: Math.max(MIN_FILE_MS, Math.min(FILE_TIMEOUT_MS, left)) }) };
+  checkFile(
+    file,
+    /** @type {string} */
+    got.body
+  );
+  if (stashBody(
+    file.sha256,
+    /** @type {string} */
+    got.body
+  )) return null;
+  return openFile(file, got, { key: o.key });
 }
 var titlesIn = (parts, upto) => parts.slice(0, upto).reduce((n, p) => n + int(p && p.titles), 0);
 async function needsBase(ix) {
@@ -477,14 +515,17 @@ function finishBase(ix) {
 }
 function importProgress(parts) {
   const total = int(sGet(K.importTotal));
-  const done = Math.min(total, titlesIn(parts, int(sGet(K.importPart))) + int(sGet(K.importCursor)));
-  return { done: false, progress: total ? done / total : 0, label: say(`Importando el cat\xE1logo: ${done} de ${total} t\xEDtulos`, `Importing the catalog: ${done} of ${total} titles`) };
+  const p = int(sGet(K.importPart));
+  const done = Math.min(total, titlesIn(parts, p) + int(sGet(K.importCursor)));
+  const st = parse(sGet(K.stash), null);
+  const label2 = p < parts.length && !(st && st.sha && parts[p] && st.sha === parts[p].sha256) ? say(`Descargando parte ${p + 1} de ${parts.length}`, `Downloading part ${p + 1} of ${parts.length}`) : say(`Importando el cat\xE1logo: ${done} de ${total} t\xEDtulos`, `Importing the catalog: ${done} of ${total} titles`);
+  return { done: false, progress: total ? done / total : 0, label: label2 };
 }
 async function importStep(ix, o) {
   const parts = ix.base.parts;
   const p = int(sGet(K.importPart));
   if (p < parts.length) {
-    const doc = await openKept(parts[p], o.key);
+    const doc = await openKept(parts[p], o);
     if (!doc) return importProgress(parts);
     const titles2 = Array.isArray(doc.titles) ? doc.titles : [];
     let cursor = Math.min(int(sGet(K.importCursor)), titles2.length);
@@ -498,7 +539,7 @@ async function importStep(ix, o) {
       saved = cursor;
       savedAt = Date.now();
     };
-    for (let n = 0; cursor < titles2.length && (n === 0 || n < o.batches && Date.now() - o.t0 < BUDGET_MS); ) {
+    for (let n = 0; cursor < titles2.length && (n === 0 || n < o.batches && Date.now() - o.t0 < o.budget); ) {
       const stats = {};
       const records = [], added = [];
       let j = cursor;
@@ -509,7 +550,7 @@ async function importStep(ix, o) {
         if (r.length) added.push(titles2[j]);
       }
       for (let a = 0; a < records.length; a += o.batch) {
-        await kino.catalog.upsert(records.slice(a, a + o.batch));
+        await upsert(records.slice(a, a + o.batch));
         n++;
       }
       for (const t2 of added) listAdd(L, String(t2.i), t2.k === "s" ? "s" : "m", t2.g);
@@ -605,10 +646,9 @@ async function buildTitles(slice, metaById, serversOf2) {
 async function chunkStep(ix, c, o) {
   if (sGet(K.chunkSha) !== c.sha256) {
     sSet(K.chunkCursor, 0);
-    sDel(K.chunkRemove);
     sSet(K.chunkSha, c.sha256);
   }
-  const doc = await openKept(c, o.key);
+  const doc = await openKept(c, o);
   if (!doc) return chunksStatus(ix);
   const ch = chunkChanges(doc);
   const metaById = new Map(ch.titles.map((m) => [m.i, m]));
@@ -630,7 +670,7 @@ async function chunkStep(ix, c, o) {
     saved = cursor;
     savedAt = Date.now();
   };
-  const more = () => calls === 0 || calls < o.batches && Date.now() - o.t0 < BUDGET_MS;
+  const more = () => calls === 0 || calls < o.batches && Date.now() - o.t0 < o.budget;
   while (cursor < ids.length && more()) {
     const built = await buildTitles(ids.slice(cursor, cursor + SLICE), metaById, serversOf2);
     tally(built.dropped, built.skipped);
@@ -645,9 +685,10 @@ async function chunkStep(ix, c, o) {
       for (const t2 of group) for (const rid of t2.remove) pend.add(rid);
       sSet(K.chunkRemove, JSON.stringify([...pend]));
       const records = group.flatMap((t2) => t2.records);
-      for (let a = 0; a < records.length; a += BATCH) await kino.catalog.upsert(records.slice(a, a + BATCH));
+      for (let a = 0; a < records.length; a += BATCH) await upsert(records.slice(a, a + BATCH));
       calls++;
       const mine = new Set(group.map((t2) => t2.id));
+      for (const r of records) pend.delete(r.id);
       const gone = [...pend].filter((rid) => mine.has(titleOfId(rid)));
       await removeAll(gone);
       for (const rid of gone) pend.delete(rid);
@@ -676,22 +717,29 @@ async function step(opts = {}) {
     // the step's budget counts from here: the index, the download and the opening of the file included
     key: opts.key,
     batch: Math.max(1, Math.min(BATCH, int(opts.batch) || BATCH)),
-    batches: Math.max(1, int(opts.batches) || BATCHES)
+    batches: Math.max(1, int(opts.batches) || BATCHES),
+    budget: Math.max(1, Math.min(BUDGET_MS, int(opts.budgetMs) || BUDGET_MS))
   };
+  if (sGet(K.refreshDue) != null) await readIndex();
   const ix = storedIndex() || await readIndex();
   if (!ix) throw fail2("unavailable", "catalog index unavailable");
   try {
     const importing = sGet(K.importBase);
+    let r;
     if (importing != null ? importing !== String(ix.base.id) : await needsBase(ix)) await startBase(ix);
-    if (sGet(K.importBase) != null) return await importStep(ix, o);
-    const next = pending(ix)[0];
-    if (!next) return chunksStatus(ix);
-    return await chunkStep(ix, next, o);
+    if (sGet(K.importBase) != null) r = await importStep(ix, o);
+    else {
+      const next = pending(ix)[0];
+      r = next ? await chunkStep(ix, next, o) : chunksStatus(ix);
+    }
+    if (sGet(K.noSpace) != null) sDel(K.noSpace);
+    return r;
   } catch (e) {
-    if (e && (e.code === "bad_hash" || e.code === "download_failed")) {
+    if (e && (e.code === "bad_hash" || e.code === "download_failed" && e.status === 404)) {
       sDel(K.index);
       sDel(K.indexAt);
     }
+    if (e && e.code === "no_space") sSet(K.noSpace, 1);
     throw e;
   }
 }
@@ -704,7 +752,7 @@ function status() {
     const parts = ix && String(ix.base.id) === sGet(K.importBase) ? ix.base.parts : [];
     cursor = Math.min(total, titlesIn(parts, int(sGet(K.importPart))) + int(sGet(K.importCursor)));
   }
-  return { ready: sGet(K.seq) != null && !importing, importing, cursor, total, titles: int(sGet(K.titles)) };
+  return { ready: sGet(K.seq) != null && !importing, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null };
 }
 
 // src/std/model.js
@@ -1539,8 +1587,9 @@ var T = {
     prepareFailed: "No se pudo preparar el cat\xE1logo; reintenta",
     setupMissing: "Cat\xE1logo sin preparar",
     setupFailed: "No pudimos preparar el cat\xE1logo. Revisa tu conexi\xF3n e int\xE9ntalo de nuevo.",
+    noSpace: "Libera espacio: MegaVideo necesita unos 500 MB libres",
     status: (m, s) => `${m} pel\xEDculas, ${s} series`,
-    lang: { E: "Castellano", L: "Latino", S: "Subtitulado", O: "Original" }
+    lang: { E: "Castellano", L: "Latino", S: "Subtitulado", O: "Original", "?": "Desconocido" }
   },
   en: {
     recent: "Movies added to MegaVideo",
@@ -1558,8 +1607,9 @@ var T = {
     prepareFailed: "The catalog could not be prepared; try again",
     setupMissing: "Catalog not prepared",
     setupFailed: "We could not prepare the catalog. Check your connection and try again.",
+    noSpace: "Free up space: MegaVideo needs about 500 MB free",
     status: (m, s) => `${m} movies, ${s} series`,
-    lang: { E: "Spanish (Spain)", L: "Latin American Spanish", S: "Subtitled", O: "Original" }
+    lang: { E: "Spanish (Spain)", L: "Latin American Spanish", S: "Subtitled", O: "Original", "?": "Unknown" }
   }
 };
 var isEs = () => !/^en/i.test(String(kino.lang || ""));
@@ -1582,6 +1632,10 @@ var SEARCH_PAGE = 100;
 var SEARCH_PAGES = 3;
 var MAX_TRIES = 6;
 var TRY_BUDGET_MS = 1e4;
+var REFRESH_BEFORE_MS = 13e3;
+var REFRESH_INDEX_MS = 4e3;
+var GENRE_SCAN = 60;
+var GENRE_SCANS = 10;
 function stored(name, fallback) {
   try {
     const v = kino.storage.get(name);
@@ -1590,12 +1644,14 @@ function stored(name, fallback) {
     return fallback;
   }
 }
+async function getAll2(ids) {
+  const out = [];
+  for (let at = 0; at < ids.length; at += GET_BATCH) out.push(...await kino.catalog.get(ids.slice(at, at + GET_BATCH)));
+  return out;
+}
 async function titles(ids) {
   const out = /* @__PURE__ */ new Map();
-  for (let at = 0; at < ids.length; at += GET_BATCH) {
-    const got = await kino.catalog.get(ids.slice(at, at + GET_BATCH).map((i) => "t:" + i));
-    for (const it of got) if (it && it.data && /^t:[^:]+$/.test(it.id)) out.set(it.id.slice(2), { ...it.data, i: it.id.slice(2) });
-  }
+  for (const it of await getAll2(ids.map((i) => "t:" + i))) if (it && it.data && /^t:[^:]+$/.test(it.id)) out.set(it.id.slice(2), { ...it.data, i: it.id.slice(2) });
   return ids.map((i) => out.get(String(i))).filter(Boolean);
 }
 var num2 = (x) => {
@@ -1659,22 +1715,39 @@ async function section() {
   const first = rows[0] && rows[0].items.find((i) => i.backdrop);
   return { rows, ...first ? { hero: { title: first.title, image: first.backdrop } } : {} };
 }
+async function kindPage(list, from, kind) {
+  const items = [];
+  let at = from;
+  for (let scans = 0; at < list.length && items.length < PAGE && scans < GENRE_SCANS; scans++) {
+    const slice = list.slice(at, at + GENRE_SCAN);
+    const byId = new Map((await titles(slice)).map((m) => [m.i, m]));
+    for (const id of slice) {
+      at++;
+      const m = byId.get(String(id));
+      if (m && m.k === kind && items.push(card(m)) >= PAGE) break;
+    }
+  }
+  return { items, next: at < list.length ? String(at) : void 0 };
+}
 async function browse(ref, cursor) {
   const parts = String(ref).split(":");
-  let list;
+  let list, kind = "";
   if (parts[1] === "recent") list = stored("recentM", []);
   else if (parts[1] === "recentTv") list = stored("recentS", []);
   else if (parts[1] === "genre" && parts.length >= 3) {
+    if (parts.length >= 4 && (parts[2] === "m" || parts[2] === "s")) kind = parts[2];
+    const raw = parts.slice(kind ? 3 : 2).join(":");
     let name;
     try {
-      name = decodeURIComponent(parts.slice(2).join(":"));
+      name = decodeURIComponent(raw);
     } catch {
-      name = parts.slice(2).join(":");
+      name = raw;
     }
     const g = stored("genres", {});
     list = Object.prototype.hasOwnProperty.call(g, name) && Array.isArray(g[name]) ? g[name] : [];
   } else throw kino.error("not_found", "unknown browse ref: " + ref, { userMessage: t("notFound") });
   const from = Math.max(0, parseInt(cursor || "0", 10) || 0);
+  if (kind) return kindPage(list, from, kind);
   const items = await cards(list.slice(from, from + PAGE));
   return { items, next: from + PAGE < list.length ? String(from + PAGE) : void 0 };
 }
@@ -1716,7 +1789,7 @@ async function details(ref) {
 async function keysOf2(m) {
   let joined = typeof m.e === "string" ? m.e : "";
   if (!joined && m.n > 0) {
-    const pages = await kino.catalog.get(Array.from({ length: m.n }, (_, j) => `t:${m.i}:k${j}`));
+    const pages = await getAll2(Array.from({ length: m.n }, (_, j) => `t:${m.i}:k${j}`));
     const byId = new Map(pages.map((p) => [p.id, p]));
     joined = Array.from({ length: m.n }, (_, j) => byId.get(`t:${m.i}:k${j}`)?.data?.e || "").filter(Boolean).join(",");
   }
@@ -1737,12 +1810,23 @@ async function episodes(ref) {
   return { series: info(m), episodes: out };
 }
 var HOST_LABEL = /^[a-z0-9-]+$/i;
+var SECOND_LEVEL = /^(co|com|net|org|gov|gob|edu|ac|ne|or|go|nom|ltd|plc)$/;
 function hostName(host) {
   const labels = String(host || "").toLowerCase().replace(/^www\./, "").split(".").filter((x) => HOST_LABEL.test(x));
-  const name = labels.length >= 2 ? labels[labels.length - 2] : labels[0] || "";
+  let at = labels.length - 2;
+  if (labels.length >= 3 && labels[labels.length - 1].length === 2 && SECOND_LEVEL.test(labels[labels.length - 2])) at--;
+  const name = at >= 0 ? labels[at] : labels[0] || "";
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
-var label = (sv) => `${(isEs() ? T.es : T.en).lang[sv[1]] || sv[1]} \xB7 ${hostName(sv[5])}`;
+var QUALITY = [[16, "2160p"], [8, "1080p"], [4, "720p"], [2, "480p"], [1, "360p"]];
+var qualityOf = (mask) => {
+  const q = QUALITY.find(([bit]) => (Number(mask) || 0) & bit);
+  return q ? q[1] : "";
+};
+var label = (sv) => {
+  const L = (isEs() ? T.es : T.en).lang;
+  return [L[sv[1]] || L["?"], hostName(sv[5]), qualityOf(sv[2])].filter(Boolean).join(" \xB7 ");
+};
 function hash(url) {
   let h = 2166136261;
   for (let i = 0; i < url.length; i++) {
@@ -1761,7 +1845,7 @@ async function serversOf(id, kind, key) {
   if (!m) return null;
   const prefix = kind === "s" ? "e" : "v";
   const count = Number(kind === "s" ? m.eb : m.vb) || 0;
-  const blocks = await kino.catalog.get(Array.from({ length: count }, (_, n) => `${prefix}:${id}:${n}`));
+  const blocks = await getAll2(Array.from({ length: count }, (_, n) => `${prefix}:${id}:${n}`));
   const byId = new Map(blocks.map((b) => [b.id, b]));
   const out = [];
   for (let n = 0; n < count; n++) {
@@ -1809,12 +1893,30 @@ function parsePlay(ref) {
   return null;
 }
 var copyRef = (p, sv) => p.kind === "m" ? `c:m:${p.id}:${hash(sv[0])}` : `c:e:${p.id}:${p.key.replace(".", ":")}:${hash(sv[0])}`;
+async function noCopy(s, t0) {
+  let read = false;
+  if (Date.now() - t0 < REFRESH_BEFORE_MS) {
+    try {
+      read = await ensureFresh({ force: true, timeoutMs: REFRESH_INDEX_MS });
+    } catch {
+    }
+  }
+  if (!read) {
+    try {
+      markRefreshDue();
+    } catch {
+    }
+  }
+  return kino.error("not_found", "no copy loaded for " + s, { userMessage: t("noStreams") });
+}
 async function resolve(ref) {
+  const t0 = Date.now();
   const s = String(ref || "");
   const p = parsePlay(s);
   if (!p) throw kino.error("not_found", "bad ref: " + s, { userMessage: t("notFound") });
   const all = await serversOf(p.id, p.kind, p.key);
-  if (!all || !all.length) throw kino.error("not_found", "not in catalog: " + s, { userMessage: t("notFound") });
+  if (!all) throw kino.error("not_found", "not in catalog: " + s, { userMessage: t("notFound") });
+  if (!all.length) throw await noCopy(s, t0);
   if (p.copy) {
     const sv = all.find((x) => hash(x[0]) === p.copy);
     if (!sv) throw kino.error("not_found", "copy gone: " + s, { userMessage: t("notFound") });
@@ -1841,13 +1943,10 @@ async function resolve(ref) {
     const order = [...rest.filter((sv) => !failed.has(sv)), ...rest.filter((sv) => failed.has(sv))];
     return { ...stream, alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
   }
-  try {
-    await ensureFresh({ force: true });
-  } catch {
-  }
-  throw kino.error("not_found", "no copy loaded for " + s, { userMessage: t("noStreams") });
+  throw await noCopy(s, t0);
 }
 var CATCHUP_MS = 2500;
+var CATCHUP_BUDGET_MS = 3e3;
 var VIEW_GENRE_SCAN = 120;
 async function loadRows(tab) {
   const tv = tab === "series";
@@ -1862,7 +1961,7 @@ async function loadRows(tab) {
   const names = Object.keys(genres).filter((n) => Array.isArray(genres[n]) && genres[n].length >= MIN_GENRE).sort((a, b) => genres[b].length - genres[a].length || (a < b ? -1 : 1)).slice(0, HOME_GENRES);
   for (const name of names) {
     const items = (await titles(genres[name].slice(0, VIEW_GENRE_SCAN))).filter((m) => m.k === kind).slice(0, HOME_GENRE_ITEMS).map(card);
-    add("genre:" + name, name, name, "browse:genre:" + encodeURIComponent(name), items);
+    add("genre:" + name, name, name, `browse:genre:${kind}:${encodeURIComponent(name)}`, items);
   }
   return rows;
 }
@@ -1889,6 +1988,12 @@ function gateBar() {
     leading: { type: "IconButton", icon: "close", onPressed: "close_screen", labelText: "Cerrar", labelTextEn: "Close" }
   };
 }
+var int2 = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.trunc(n) : 0;
+};
+var tickEvent = (state) => int2(state.syncGen) > 0 ? `syncTick:${int2(state.syncGen)}` : "syncTick";
+var isTick = (name) => /^syncTick(:\d+)?$/.test(String(name));
 function gateView2(state, device, phase) {
   const children = [
     { type: "Text", text: "MegaVideo", style: "h1" },
@@ -1899,12 +2004,14 @@ function gateView2(state, device, phase) {
     const pct = Math.floor(p * 100);
     children.push(p > 0 ? { type: "LinearProgressIndicator", value: p, labelText: T.es.preparing(pct), labelTextEn: T.en.preparing(pct) } : { type: "LinearProgressIndicator", labelText: T.es.preparingStart, labelTextEn: T.en.preparingStart });
     if (state.label) children.push({ type: "Text", text: String(state.label), style: "p" });
+    children.push({ type: "TextButton", labelText: T.es.retryLabel, labelTextEn: T.en.retryLabel, onPressed: "download" });
   } else {
+    if (state.noSpace) children.push({ type: "Text", text: T.es.noSpace, textEn: T.en.noSpace, style: "p" });
     children.push({ type: "ElevatedButton", labelText: T.es.retryLabel, labelTextEn: T.en.retryLabel, onPressed: "download" });
     children.push(supportNode(device));
   }
   const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 24, children } };
-  return phase === "syncing" ? { ...tree, every: [{ ms: 1e3, event: "syncTick" }] } : tree;
+  return phase === "syncing" ? { ...tree, every: [{ ms: 1e3, event: tickEvent(state) }] } : tree;
 }
 async function screen(arg) {
   const c = arg && typeof arg === "object" ? arg : {};
@@ -1932,7 +2039,8 @@ async function ready(ev, extra = {}) {
   return { state: { ...extra, ready: true, ...o && o.state || {} } };
 }
 async function screenEvent(ev) {
-  const name = ev && (ev.name != null ? ev.name : ev.event);
+  const raw = ev && (ev.name != null ? ev.name : ev.event);
+  const name = isTick(raw) ? "syncTick" : raw;
   try {
     switch (name) {
       case "open": {
@@ -1952,7 +2060,7 @@ async function screenEvent(ev) {
             }
           }
           const seq = kino.storage.get("seq");
-          const r = await step();
+          const r = await step({ budgetMs: CATCHUP_BUDGET_MS });
           if (!status().ready) return gate(r.label);
           if (!r.done) return { state: { catchUp: true } };
           if (kino.storage.get("seq") === seq) return { state: { catchUp: false } };
@@ -1967,7 +2075,7 @@ async function screenEvent(ev) {
         }
       }
       case "download":
-        return { state: { syncing: true, syncFailed: false } };
+        return { state: { syncing: true, syncFailed: false, noSpace: false, syncGen: int2(ev && ev.state && ev.state.syncGen) + 1 } };
       case "syncTick": {
         let r;
         try {
@@ -1977,7 +2085,9 @@ async function screenEvent(ev) {
             kino.log("syncTick failed: " + (e && (e.code || e.message) || e));
           } catch {
           }
-          return { state: { syncing: false, syncFailed: true }, toast: { text: T.es.prepareFailed, textEn: T.en.prepareFailed, role: "error" } };
+          const noSpace = !!(e && e.code === "no_space");
+          const toast = noSpace ? { text: T.es.noSpace, textEn: T.en.noSpace, role: "error" } : { text: T.es.prepareFailed, textEn: T.en.prepareFailed, role: "error" };
+          return { state: { syncing: false, syncFailed: true, noSpace }, toast };
         }
         if (!r.done && !status().ready) return { state: { syncing: true, progress: r.progress, label: r.label } };
         return ready(ev, { syncing: false, syncFailed: false, progress: 1, catchUp: !r.done });
@@ -2004,7 +2114,7 @@ async function setupStatus() {
   const s = status();
   if (s.ready) return { ready: true };
   const T2 = isEs() ? T.es : T.en;
-  const out = { ready: false, label: s.importing ? T2.preparing(Math.floor(progressNow() * 100)) : T2.setupMissing };
+  const out = { ready: false, label: s.noSpace ? T2.noSpace : s.importing ? T2.preparing(Math.floor(progressNow() * 100)) : T2.setupMissing };
   if (s.importing && s.total) out.progress = progressNow();
   return out;
 }
@@ -2013,7 +2123,8 @@ async function setupRun() {
   try {
     r = await step();
   } catch (e) {
-    throw kino.error("unavailable", "catalog step failed: " + (e && (e.code || e.message) || e), { userMessage: t("setupFailed") });
+    const msg = e && e.code === "no_space" ? t("noSpace") : t("setupFailed");
+    throw kino.error("unavailable", "catalog step failed: " + (e && (e.code || e.message) || e), { userMessage: msg });
   }
   return r.done || status().ready ? { done: true, progress: 1 } : { done: false, progress: r.progress, label: r.label };
 }

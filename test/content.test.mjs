@@ -38,9 +38,9 @@ test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-content-")); });
 test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
 
 /** A loaded catalog. `answers`: url -> resolver answer or Error; `resolver: false` = no resolver installed. */
-async function setup({ answers = {}, resolver = true, config = {}, lang } = {}) {
+async function setup({ answers = {}, resolver = true, config = {}, lang, titles = TITLES, pre = PRE } = {}) {
   const rel = release();
-  const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: PRE, img: IMG, titles: TITLES }, { titles: TITLES.length });
+  const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre, img: IMG, titles }, { titles: titles.length });
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5 });
   const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`), config, ...(lang ? { lang } : {}) });
   const calls = [];
@@ -143,7 +143,7 @@ test("resolve a movie: the catalog URL and referer go to the resolver as they ar
   assert.equal(calls.length, 1);
   assert.equal(r.url, "https://cdn.test/ccc.m3u8");
   assert.equal(r.mime, "application/x-mpegURL");
-  assert.deepEqual(r.alternatives.map((a) => a.label), ["Latino · Dood", "Castellano · Voe", "Subtitulado · Voe"]);
+  assert.deepEqual(r.alternatives.map((a) => a.label), ["Latino · Dood · 720p", "Castellano · Voe · 1080p", "Subtitulado · Voe · 1080p"]);
   assert.ok(r.alternatives.every((a) => /^c:/.test(a.ref)));
   // an alternative resolves exactly its own copy
   const again = await resolve(r.alternatives[0].ref);
@@ -158,7 +158,7 @@ test("resolve: the preferred language (setting audio) goes first", async () => {
   const { calls } = await setup({ config: { audio: "E" } });
   const r = await resolve("m:1");
   assert.equal(calls[0].arg.url, "https://voe.test/e/aaa");
-  assert.equal(r.alternatives[0].label, "Latino · Mix");
+  assert.equal(r.alternatives[0].label, "Latino · Mix · 1080p");
 });
 
 test("resolve: a copy that fails leaves the next one; the one playing is not an alternative", async () => {
@@ -166,14 +166,14 @@ test("resolve: a copy that fails leaves the next one; the one playing is not an 
   const r = await resolve("m:1");
   assert.deepEqual(calls.map((c) => c.arg.url), ["https://mix.test/ccc", "https://dood.test/d/bbb", "https://voe.test/e/aaa"]);
   assert.equal(r.url, "https://cdn.test/aaa.m3u8");
-  assert.deepEqual(r.alternatives.map((a) => a.label), ["Subtitulado · Voe", "Latino · Mix", "Latino · Dood"]); // every copy but the one playing; the ones that failed go last
+  assert.deepEqual(r.alternatives.map((a) => a.label), ["Subtitulado · Voe · 1080p", "Latino · Mix · 1080p", "Latino · Dood · 720p"]); // every copy but the one playing; the ones that failed go last
 });
 
 test("resolve an episode", async () => {
   const { calls } = await setup();
   const r = await resolve("e:2:1:2");
   assert.equal(calls[0].arg.url, "https://voe.test/e/d12a");
-  assert.deepEqual(r.alternatives.map((a) => a.label), ["Castellano · Dood"]);
+  assert.deepEqual(r.alternatives.map((a) => a.label), ["Castellano · Dood · 1080p"]);
   assert.equal((await resolve(r.alternatives[0].ref)).url, "https://cdn.test/d12b.m3u8");
   await assert.rejects(resolve("e:2:9:9"), (e) => e.code === "not_found");
 });
@@ -202,7 +202,7 @@ test("in English (kino.lang en-US) the texts and labels are English", async () =
   const rows = await home();
   assert.equal(rows[0].title, "Movies added to MegaVideo");
   const r = await resolve("m:1");
-  assert.deepEqual(r.alternatives.map((a) => a.label), ["Spanish (Spain) · Voe", "Subtitled · Voe", "Latin American Spanish · Mix"]);
+  assert.deepEqual(r.alternatives.map((a) => a.label), ["Spanish (Spain) · Voe · 1080p", "Subtitled · Voe · 1080p", "Latin American Spanish · Mix · 1080p"]);
   await assert.rejects(resolve("m:999"), (e) => e.userMessage === "We could not find that title.");
 });
 
@@ -225,4 +225,76 @@ test("resolver missing is recognised by its message when the runtime seals the e
   const realError = globalThis.kino.error;
   globalThis.kino = { ...globalThis.kino, error: (...a) => Object.freeze(realError(...a)) };
   await assert.rejects(resolve("m:1"), (e) => e.code === "unavailable" && /motor de reproducción/.test(e.userMessage));
+});
+
+// ---- final fix wave ----
+
+test("resolve: index read with a 4 s limit while there is time; after ~13 s it is only marked due (resolve stays inside 20 s)", async () => {
+  const { rel } = await setup();
+  const real = Date.now;
+  let clock = real();
+  Date.now = () => clock;
+  const asked = [];
+  const k = globalThis.kino;
+  globalThis.kino = { ...k, fetch: (u, o) => { asked.push(o && o.timeoutMs); return k.fetch(u, o); },
+    plugins: { call: async () => { clock += 7000; throw Object.assign(new Error("slow"), { code: "timeout" }); } } };
+  try {
+    await assert.rejects(resolve("m:1"), (e) => e.code === "not_found" && e.userMessage === "Este título no tiene una copia que cargue ahora.");
+  } finally { Date.now = real; }
+  assert.equal(rel.fetches["index.json"], undefined, "14 s gone: no index read now");
+  assert.equal(k.storage.get("refreshDue"), "1", "the next step or catch-up reads it");
+  globalThis.kino = { ...globalThis.kino, plugins: { call: async () => { throw Object.assign(new Error("dead"), { code: "x" }); } } };
+  await assert.rejects(resolve("m:1"), (e) => e.code === "not_found");
+  assert.equal(rel.fetches["index.json"], 1);
+  assert.deepEqual(asked, [4000]);
+  assert.equal(k.storage.get("refreshDue"), null);
+});
+
+test("resolve: an episode or title with no server says noStreams and reads the index again (not \"No encontramos\")", async () => {
+  const { rel } = await setup();
+  await assert.rejects(resolve("e:2:9:9"), (e) => e.code === "not_found" && e.userMessage === "Este título no tiene una copia que cargue ahora.");
+  assert.equal(rel.fetches["index.json"], 1);
+  await assert.rejects(resolve("m:999"), (e) => e.userMessage === "No encontramos ese título.");
+});
+
+test("labels: an unknown language, no quality, and a host under a second-level domain", async () => {
+  const pre = [...PRE, ["https://www.streamz.co.uk/e/", "www.streamz.co.uk", null], ["https://up.fast.com.br/", "up.fast.com.br", null]];
+  const titles = [{ i: "90", k: "m", t: "Sin idioma", y: 2001, g: "Drama", s: [[3, "x1", "?8"], [4, "x2", "L0"], [0, "x3", "L2"]] }];
+  await setup({ pre, titles });
+  const r = await resolve("m:90");
+  assert.equal(r.url, "https://cdn.test/x3.m3u8");
+  assert.deepEqual(r.alternatives.map((a) => a.label), ["Latino · Fast", "Desconocido · Streamz · 1080p"]);
+  await setup({ pre, titles, lang: "en-US" });
+  assert.deepEqual((await resolve("m:90")).alternatives.map((a) => a.label), ["Latin American Spanish · Fast", "Unknown · Streamz · 1080p"]);
+});
+
+test("browse a genre per tab: browse:genre:m:<name> only movies, browse:genre:s:<name> only series, paged", async () => {
+  await setup();
+  const enc = encodeURIComponent;
+  assert.deepEqual(refs((await browse("browse:genre:s:" + enc("Acción"), null)).items), ["s:28"]);
+  assert.deepEqual(refs((await browse("browse:genre:m:" + enc("Acción"), null)).items), ["m:1"]);
+  const p1 = await browse("browse:genre:m:Drama", null);
+  assert.equal(p1.items.length, 20);
+  assert.ok(p1.items.every((i) => i.kind === "movie"));
+  assert.ok(p1.next);
+  const p2 = await browse("browse:genre:m:Drama", p1.next);
+  assert.deepEqual(refs(p2.items), ["m:7", "m:6", "m:5", "m:4", "m:3"]);
+  assert.equal(p2.next, undefined);
+  assert.deepEqual(refs((await browse("browse:genre:s:Drama", null)).items), ["s:2"]);
+});
+
+test("a movie with more than 500 server blocks and a series with more than 500 episodes (key pages) play", async () => {
+  const many = { i: "95", k: "m", t: "Muchas copias", y: 2001, g: "Drama", s: Array.from({ length: 2100 }, (_, n) => [0, "z".repeat(1000) + n, "L8"]) };
+  const eps = Array.from({ length: 1200 }, (_, n) => [1 + Math.floor(n / 100), 1 + (n % 100), [[0, `ep${n}`, "L8"]]]);
+  const long = { i: "96", k: "s", t: "Serie larga", y: 2001, g: "Drama", e: eps };
+  await setup({ titles: [many, long] });
+  const t95 = (await globalThis.kino.catalog.get(["t:95"]))[0].data;
+  assert.ok(t95.vb > 500, "blocks: " + t95.vb);
+  const r = await resolve("m:95");
+  assert.equal(r.alternatives.length, 2099);
+  const t96 = (await globalThis.kino.catalog.get(["t:96"]))[0].data;
+  assert.ok(t96.n > 0, "the keys are in key pages");
+  const list = await episodes("s:96");
+  assert.equal(list.episodes.length, 1200);
+  assert.equal((await resolve("e:96:12:100")).url, "https://cdn.test/ep1199.m3u8");
 });

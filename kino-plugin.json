@@ -3,7 +3,7 @@
   "name": "MegaVideo",
   "version": "0.2.0",
   "telemetry": true,
-  "apiVersion": 34,
+  "apiVersion": 35,
   "entry": "plugin.js",
   "icon": "icon.png",
   "description": "Películas y series de muchas fuentes en un solo catálogo que se actualiza solo. En preparación.",
