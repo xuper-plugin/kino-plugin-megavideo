@@ -12,12 +12,18 @@ const cut = (s, n) => (String(s).length > n ? String(s).slice(0, n) : String(s))
 const hostOk = (url) => { const m = /^https:\/\/([^/:?#]+)[/:?#]?/i.exec(String(url)); return !!m && url.length <= 2048 && WIDGET_HOSTS.includes(m[1].toLowerCase()); };
 const badge = (s, e) => (isEs() ? "T" : "S") + `${s} · E${e}`;
 
+/** The widget's pictures: `image` (the poster, else the backdrop when only that is on a declared host) and `backdrop` (Kino's slider). */
+const pictures = (c) => {
+  const image = hostOk(c.poster) ? c.poster : hostOk(c.backdrop) ? c.backdrop : "";
+  return { ...(image ? { image } : {}), ...(hostOk(c.backdrop) ? { backdrop: c.backdrop } : {}) };
+};
+
 /** `{ title, items }` for the widget: Seguir viendo; else Nuevos capítulos; else Tendencias; `items` empty when there is nothing. */
 export async function widget() {
   const ES = isEs();
   const hidden = hiddenSet();
   const history = seenList().filter((x) => !hidden.has(x.id)).slice(0, WIDGET_MAX * 2);
-  let name = ES ? "Seguir viendo" : "Continue watching";
+  let name = ES ? "Seguir viendo en Kino" : "Continue watching on Kino";
   let ids = history.map((x) => x.id);
   let sub = (m) => { const x = history.find((h) => h.id === m.i); return x && x.kind === "s" && Number.isFinite(x.s) && Number.isFinite(x.e) ? badge(x.s, x.e) : ""; };
   if (!ids.length) {
@@ -35,7 +41,7 @@ export async function widget() {
     if (!m || m.adult === true || !m.t) continue;
     const c = card(m);
     const subtitle = sub(m);
-    items.push({ title: cut(m.t, 60), ...(subtitle ? { subtitle: cut(subtitle, 60) } : {}), ...(hostOk(c.poster) ? { image: c.poster } : {}), ref: c.ref, kind: c.kind, id: c.id });
+    items.push({ title: cut(m.t, 60), ...(subtitle ? { subtitle: cut(subtitle, 60) } : {}), ...pictures(c), ref: c.ref, kind: c.kind, id: c.id });
     if (items.length >= WIDGET_MAX) break;
   }
   return { title: cut(name, 40), items };

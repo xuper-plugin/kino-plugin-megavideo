@@ -2909,11 +2909,15 @@ var hostOk = (url) => {
   return !!m && url.length <= 2048 && WIDGET_HOSTS.includes(m[1].toLowerCase());
 };
 var badge = (s, e) => (isEs() ? "T" : "S") + `${s} \xB7 E${e}`;
+var pictures = (c) => {
+  const image = hostOk(c.poster) ? c.poster : hostOk(c.backdrop) ? c.backdrop : "";
+  return { ...image ? { image } : {}, ...hostOk(c.backdrop) ? { backdrop: c.backdrop } : {} };
+};
 async function widget() {
   const ES = isEs();
   const hidden = hiddenSet();
   const history = seenList().filter((x) => !hidden.has(x.id)).slice(0, WIDGET_MAX * 2);
-  let name = ES ? "Seguir viendo" : "Continue watching";
+  let name = ES ? "Seguir viendo en Kino" : "Continue watching on Kino";
   let ids = history.map((x) => x.id);
   let sub = (m) => {
     const x = history.find((h) => h.id === m.i);
@@ -2934,7 +2938,7 @@ async function widget() {
     if (!m || m.adult === true || !m.t) continue;
     const c = card(m);
     const subtitle = sub(m);
-    items.push({ title: cut2(m.t, 60), ...subtitle ? { subtitle: cut2(subtitle, 60) } : {}, ...hostOk(c.poster) ? { image: c.poster } : {}, ref: c.ref, kind: c.kind, id: c.id });
+    items.push({ title: cut2(m.t, 60), ...subtitle ? { subtitle: cut2(subtitle, 60) } : {}, ...pictures(c), ref: c.ref, kind: c.kind, id: c.id });
     if (items.length >= WIDGET_MAX) break;
   }
   return { title: cut2(name, 40), items };
