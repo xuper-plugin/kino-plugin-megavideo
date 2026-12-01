@@ -323,10 +323,12 @@ async function needsBase(ix) {
   return (await kino.catalog.count()) === 0; // emptied (reset, or a damaged file Kino replaced)
 }
 
-/** A (re)install from the current base: kino.catalog and the lists cleared first. */
+/** A (re)install from the current base: kino.catalog and the lists cleared first (the first part's file, if in hand, is kept). */
 async function startBase(ix) {
   await kino.catalog.clear();
-  dropStash();
+  const first = ix.base.parts[0];
+  const st = parse(sGet(K.stash), null);
+  if (!(first && ((held && held.sha === first.sha256) || (st && st.sha === first.sha256)))) dropStash();
   for (const k of [K.seq, K.baseId, K.schema, K.recentM, K.recentS, K.genres, K.buckets, K.cats, K.facets, K.gnames, K.titles, K.chunkSha, K.chunkCursor, K.chunkRemove]) sDel(k);
   sSet(K.importPart, 0);
   sSet(K.importCursor, 0);
@@ -587,9 +589,17 @@ export async function step(opts = {}) {
     const ix = storedIndex() || (opts.indexTried ? null : await readIndex(0, o.key));
     if (!ix) throw fail("unavailable", "catalog index unavailable");
     const importing = sGet(K.importBase);
-    let r;
-    if (importing != null ? importing !== baseKey(ix) : await needsBase(ix)) await startBase(ix);
-    if (sGet(K.importBase) != null) r = await importStep(ix, o);
+    let r = null;
+    if (importing != null ? importing !== baseKey(ix) : await needsBase(ix)) {
+      // A catalog already there (stale lists, a base cut again) is emptied only once the new base's first part is in hand: a step
+      // that cannot download (offline) leaves it as it is. A download ends the step, as it always did: the next one imports.
+      let downloaded = false;
+      if ((sGet(K.seq) != null || int(sGet(K.importPart)) >= 1) && ix.base.parts[0]) downloaded = !(await openKept(ix.base.parts[0], o));
+      await startBase(ix);
+      if (downloaded) r = importProgress(ix.base.parts);
+    }
+    if (r) { /* the import's first step was the download */ }
+    else if (sGet(K.importBase) != null) r = await importStep(ix, o);
     else {
       const next = pending(ix)[0];
       r = next ? await chunkStep(ix, next, o) : chunksStatus(ix);

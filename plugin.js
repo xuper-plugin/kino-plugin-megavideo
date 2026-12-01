@@ -759,7 +759,9 @@ async function needsBase(ix) {
 }
 async function startBase(ix) {
   await kino.catalog.clear();
-  dropStash();
+  const first = ix.base.parts[0];
+  const st = parse(sGet(K.stash), null);
+  if (!(first && (held && held.sha === first.sha256 || st && st.sha === first.sha256))) dropStash();
   for (const k of [K.seq, K.baseId, K.schema, K.recentM, K.recentS, K.genres, K.buckets, K.cats, K.facets, K.gnames, K.titles, K.chunkSha, K.chunkCursor, K.chunkRemove]) sDel(k);
   sSet(K.importPart, 0);
   sSet(K.importCursor, 0);
@@ -1002,9 +1004,15 @@ async function step(opts = {}) {
     const ix = storedIndex() || (opts.indexTried ? null : await readIndex(0, o.key));
     if (!ix) throw fail2("unavailable", "catalog index unavailable");
     const importing = sGet(K.importBase);
-    let r;
-    if (importing != null ? importing !== baseKey(ix) : await needsBase(ix)) await startBase(ix);
-    if (sGet(K.importBase) != null) r = await importStep(ix, o);
+    let r = null;
+    if (importing != null ? importing !== baseKey(ix) : await needsBase(ix)) {
+      let downloaded = false;
+      if ((sGet(K.seq) != null || int(sGet(K.importPart)) >= 1) && ix.base.parts[0]) downloaded = !await openKept(ix.base.parts[0], o);
+      await startBase(ix);
+      if (downloaded) r = importProgress(ix.base.parts);
+    }
+    if (r) {
+    } else if (sGet(K.importBase) != null) r = await importStep(ix, o);
     else {
       const next = pending(ix)[0];
       r = next ? await chunkStep(ix, next, o) : chunksStatus(ix);
