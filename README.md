@@ -58,7 +58,7 @@ upstream kit still says 5 MB.
 - `img`: `[prefix, …]`. A **picture** is `[imgIndex, rest]`.
 - `flags`: the language letter (`L` latino, `E` castellano, `S` subtitulado, `O` original, `?`) and the quality mask in
   base 36 (1 = 360, 2 = 480, 4 = 720, 8 = 1080, 16 = 2160; 0 unknown). `"L8"` = latino 1080p.
-- **Title**: `{ i: id, k: "m"|"s", t: name, o?: original name, y?: year, tm?: TMDB id, im?: IMDb id, g?: genres, ok?: 1,
+- **Title**: `{ i: id, k: "m"|"s", t: name, o?: original name, y?: year, tm?: TMDB id, im?: IMDb id, g?: genres, ok?: 1, l?: languages (`LES`),
   p?: poster, b?: backdrop, s?: [server] (movie), e?: [[season, episode, [server]]] (series) }`. `s` and `e` only in a base.
 - `g`: a JSON array of integer genre codes (at most 5, the category first) from a fixed table the plugin carries
   (`src/genres.js`, ES and EN names): 1 Anime, 2 Doramas, 3 Documentales, 4 Animados, 5 Donghua (the categories), then TMDB's
@@ -155,9 +155,21 @@ data, with Kino's apiVersion 35 screen capabilities detected at run time.
   each (section, device, caps, data version) so a revisit is the same object.
 - **Insets**: the rows clear side insets up to 48 dp (the top of Kino's spacing scale: a padding off it is dropped); the hero's text is
   positioned and clears any inset.
-- **Measured** (`test/ui-sections.test.mjs`, a 40 000-title catalog, Node): a `nav.*` event answers in under 1 ms; with the data load and
-  the first draw a section switch takes about 10-35 ms; the home data is about 79 000 characters. Largest trees: phone 123 nodes
-  (Inicio, caps off; 122 with caps), a kind section 88; TV 79 (Inicio).
+- **Measured** (`test/ui-sections.test.mjs`, `test/ui-home-tv.test.mjs`, a 40 000-title catalog, Node): a `nav.*` event answers in under
+  1 ms; with the data load and the first draw a section switch takes about 10-35 ms; the home data is about 79 000 characters.
+  Largest trees: phone 123 nodes (Inicio, caps off; 122 with caps), a kind section 88; TV about 90-160 nodes for the sections of the
+  tests and 265 with fourteen rows (with focusDetails every card is a `titleCard` node carrying its `focusData`: Kino ignores it on a
+  titleRail's items; the limit is 600).
+
+### Home-screen widget (`src/widget.js`)
+
+`widget()` feeds Kino's Android home-screen widget (additive in apiVersion 35, the `homeWidget` capability). Kino calls it in the
+background (20 s, no screen), so it answers only from what is stored, with no network: "Seguir viendo" when the person has history
+(a series' subtitle is its episode, "T2 · E5" / "S2 · E5"); else the curated row 4 (Nuevos capítulos), else row 1 (Tendencias); at most 6
+titles, none hidden on this phone, each `{ title, subtitle?, image?, ref, kind, id }` (a series' ref is `s:<id>`). The picture is
+offered only on a host the manifest declares (`image.tmdb.org`, the posters' CDN); a poster on another host goes without picture.
+**It is not active yet**: the capability is not in `kino-plugin.json` until the SDK copy knows `homeWidget` (it ships with Kino 0.9.94); then
+it is added to `capabilities` and the widget starts to be fed.
 
 ## Develop
 
