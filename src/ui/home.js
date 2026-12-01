@@ -17,6 +17,11 @@ const railSkeleton = (n) => ({ type: "Column", key: "skel" + n, gap: 8, children
   { type: "Row", key: `skelR${n}`, gap: 12, children: [1, 2, 3].map((i) => ({ type: "Skeleton", key: `sk${n}c${i}`, shape: "card", flex: 1 })) },
 ] });
 
+const pctOf = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
+/** "Importando catálogo… N %": the discreet line while the rest of the base is still coming in (`state.importing`); `[]` when not. */
+export const importingRows = (state) => (state && state.importing ? [{ type: "Text", key: "importing", style: "caption", color: "muted",
+  text: `Importando catálogo… ${pctOf(state.importPct)} %`, textEn: `Importing catalog… ${pctOf(state.importPct)} %` }] : []);
+
 /** The home screen for [ctx] from [data] (or null while it is not in). `section` / `kind` let the sections reuse it. */
 export function homeView(ctx, data, { section = "home", kind } = {}) {
   const c = caps(ctx);
@@ -25,10 +30,10 @@ export function homeView(ctx, data, { section = "home", kind } = {}) {
   const slides = data ? heroSlides(data, kind) : [];
   const failed = !data && state.homeFailed === true;
   const head = slides.length ? heroView(ctx, slides) : data || failed ? { type: "Spacer", key: "heroGap", h: snap(c.insets.top + 56) } : heroSkeleton();
-  const rows = data ? homeRows(data, kind)
+  const rows = [...importingRows(state), ...(data ? homeRows(data, kind)
     : failed ? [{ type: "MaterialBanner", key: "loadFailed", role: "error", text: "No pudimos cargar el catálogo.", textEn: "We could not load the catalog.",
       action: { label: "Reintentar", labelEn: "Retry", onTap: HOME_RETRY } }]
-      : [railSkeleton(1), railSkeleton(2)];
+      : [railSkeleton(1), railSkeleton(2)])];
   const body = { type: "SingleChildScrollView", key: "home-scroll", ...(c.immersive || (ctx && ctx.device === "tv") ? { positioned: { top: 0, left: 0, right: 0, bottom: 0 } } : { flex: 1 }), children: [
     head,
     { type: "Column", key: "homeRows", gap: 24, padding: side, crossAxisAlignment: "stretch", children: rows },
