@@ -666,5 +666,8 @@ export function status() {
   // usable: the rows can be drawn (part 1 of the base is in, or the base is whole); the rest imports behind them
   // a catalog whose lists an older plugin made is not usable: the next step installs the base again
   const stale = sGet(K.seq) != null && !importing && sGet(K.listsV) !== String(LISTS_V);
-  return { ready, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null, usable: !stale && (ready || (importing && int(sGet(K.importPart)) >= 1)) };
+  // an import another plugin version started (0.2.1 kept the base id alone as its key; ours is "<id>:<hashes>") built other lists:
+  // its parts are not drawn from, the next step starts the import again
+  const ours = /^[^:]+:/.test(String(sGet(K.importBase)));
+  return { ready, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null, usable: !stale && (ready || (importing && ours && int(sGet(K.importPart)) >= 1)) };
 }

@@ -221,3 +221,17 @@ test("a step with little of its event left does not open the part it has kept (t
   await step({ key });
   assert.ok(status().cursor > 0, "opened and imported by a step with its whole event");
 });
+
+test("a 0.2.1 install in the middle of its import (an import key of the old format, part >= 1) is not usable: its lists are not this plugin's; the next step starts the import again", async () => {
+  fresh({ parts: 3, per: 6 });
+  for (let n = 0; n < 20 && !status().usable; n++) await step({ key });
+  assert.equal(status().usable, true);
+  assert.equal(status().ready, false);
+  const k = globalThis.kino.storage;
+  k.set("importBase", "1"); // what 0.2.1 wrote: the base id alone
+  assert.equal(status().importing, true);
+  assert.equal(status().usable, false, "the old import's data is not drawn from");
+  for (let n = 0; n < 40; n++) if ((await step({ key })).done) break;
+  assert.equal(status().ready, true);
+  assert.equal(status().usable, true);
+});

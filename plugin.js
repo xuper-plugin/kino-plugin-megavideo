@@ -1070,7 +1070,8 @@ function status() {
   }
   const ready2 = sGet(K.seq) != null && !importing;
   const stale = sGet(K.seq) != null && !importing && sGet(K.listsV) !== String(LISTS_V);
-  return { ready: ready2, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null, usable: !stale && (ready2 || importing && int(sGet(K.importPart)) >= 1) };
+  const ours = /^[^:]+:/.test(String(sGet(K.importBase)));
+  return { ready: ready2, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null, usable: !stale && (ready2 || importing && ours && int(sGet(K.importPart)) >= 1) };
 }
 
 // src/ui/caps.js
