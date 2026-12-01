@@ -92,6 +92,7 @@ const MAX_TRIES = 6; // copies tried per play
 const TRY_BUDGET_MS = 10000; // resolve has 20 s: an attempt that starts just under this can take 10 s more, so no new copy is tried after it
 const REFRESH_BEFORE_MS = 13000; // resolve reads the index again only this early (with REFRESH_INDEX_MS at most); later it marks it due
 const REFRESH_INDEX_MS = 4000;
+const MAX_HOME_ROWS = 20;
 const HOME_ROW = 12; // titles in a row
 const MIN_OK = 6; // a row with fewer verified titles is completed with the newest of the rest
 const SLIDES = 8; // slides asked of std (it shows as many as its MAX_SLIDES allows)
@@ -205,7 +206,7 @@ function curatedSpecs(hidden, kind) {
   for (const { r, ids } of curatedRows()) {
     if (kind && HOME_ROW_KIND[r] && HOME_ROW_KIND[r] !== kind) continue;
     const [es, en] = HOME_ROW_NAMES[r];
-    specs.push({ id: "home:" + r, title: es, titleEn: en, ref: `browse:h:${kind || "a"}:${r}`, ids: ids.map(String).filter((i) => !hidden.has(i)), only: kind || "", min: MIN_CURATED });
+    specs.push({ id: "home." + r, title: es, titleEn: en, ref: `browse:h:${kind || "a"}:${r}`, ids: ids.map(String).filter((i) => !hidden.has(i)), only: kind || "", min: MIN_CURATED });
   }
   return specs;
 }
@@ -244,7 +245,7 @@ function genreNames(B, prefix, min = MIN_GENRE) {
   return [...new Set(codes)].map((code) => ({ code, n: size(code) })).filter((x) => x.n >= min)
     .sort((x, y) => y.n - x.n || x.code - y.code).map((x) => x.code);
 }
-const genreSpec = (code, ref, ids) => ({ id: "genre:" + code, title: nameOf(code, true), titleEn: nameOf(code, false), ref, ids });
+const genreSpec = (code, ref, ids) => ({ id: "genre." + code, title: nameOf(code, true), titleEn: nameOf(code, false), ref, ids });
 
 /**
  * Rows from specs { id, title, titleEn, ref, ids } and the slides from candidate ids (ok first, then the newest): every title
@@ -290,7 +291,7 @@ export async function home() {
   ];
   for (const c of CATS) {
     const mix = merge(bucketOf(B, c + ":m"), bucketOf(B, c + ":s"));
-    specs.push({ id: "cat:" + c, title: nameOf(c, isEs()), ref: "browse:g:a:" + c, ids: rowIds(mix, hidden) });
+    specs.push({ id: "cat." + c, title: nameOf(c, isEs()), ref: "browse:g:a:" + c, ids: rowIds(mix, hidden) });
   }
   const names = new Set([...genreNames(B, "m/"), ...genreNames(B, "s/")]);
   const mixed = (code) => merge(bucketOf(B, "m/" + code), bucketOf(B, "s/" + code));
@@ -298,7 +299,8 @@ export async function home() {
     .sort((x, y) => y.n - x.n || x.code - y.code).slice(0, HOME_GENRES);
   for (const { code } of ranked) specs.push({ ...genreSpec(code, "browse:g:a:" + code, rowIds(mixed(code), hidden)), title: nameOf(code, isEs()) });
   const { rows } = await dress(specs);
-  return rows.map(({ titleEn, ...r }) => (isEs() ? r : { ...r, title: titleEn || r.title }));
+  // Kino keeps at most 20 rows (maxHomeRows); the specs are in priority order
+  return rows.slice(0, MAX_HOME_ROWS).map(({ titleEn, ...r }) => (isEs() ? r : { ...r, title: titleEn || r.title }));
 }
 
 export async function section() {

@@ -184,12 +184,12 @@ test("home(): recent rows, a row per category present, then genres, all ok first
   const by = (id) => rows.find((r) => r.id === id);
   assert.deepEqual(rows.slice(0, 2).map((r) => r.id), ["recent", "recentTv"]);
   assert.ok(rows.every((r) => r.items.length > 0 && r.items.length <= 12));
-  assert.deepEqual(by("cat:1").items.map((i) => i.ref), ["s:22", "s:24", "s:23", "m:21"]);
-  assert.equal(by("cat:1").ref, "browse:g:a:1");
-  assert.equal(by("cat:1").title, "Anime");
-  assert.deepEqual(by("cat:5").items.map((i) => i.ref), ["s:26", "s:25"]);
-  assert.deepEqual(by("genre:10").items.map((i) => i.ref), ["s:22", "m:27", "s:25", "s:24", "s:23", "m:21"]);
-  assert.equal(by("genre:10").ref, "browse:g:a:10");
+  assert.deepEqual(by("cat.1").items.map((i) => i.ref), ["s:22", "s:24", "s:23", "m:21"]);
+  assert.equal(by("cat.1").ref, "browse:g:a:1");
+  assert.equal(by("cat.1").title, "Anime");
+  assert.deepEqual(by("cat.5").items.map((i) => i.ref), ["s:26", "s:25"]);
+  assert.deepEqual(by("genre.10").items.map((i) => i.ref), ["s:22", "m:27", "s:25", "s:24", "s:23", "m:21"]);
+  assert.equal(by("genre.10").ref, "browse:g:a:10");
   const sec = await plugin.section();
   assert.deepEqual(sec.rows.map((r) => r.id), rows.map((r) => r.id));
 });

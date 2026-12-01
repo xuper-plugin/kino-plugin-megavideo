@@ -100,13 +100,13 @@ test("home() shows the curated rows first: only titles that are imported, not hi
   ]));
   kino.storage.set("noCopy", JSON.stringify([["2", Date.now()]]));
   const rows = await plugin.home();
-  assert.deepEqual(rows.slice(0, 2).map((r) => r.id), ["home:1", "home:7"]);
+  assert.deepEqual(rows.slice(0, 2).map((r) => r.id), ["home.1", "home.7"]);
   assert.equal(rows[0].title, "Tendencias");
   assert.deepEqual(rows[0].items.map((i) => i.ref), ["s:21", "m:1", "s:22", "m:3"]);
   assert.equal(rows[0].ref, "browse:h:a:1");
   assert.equal(rows[1].title, "Las más vistas: películas");
   assert.ok(rows.some((r) => r.id === "recent"), "then what was there");
-  assert.ok(!rows.some((r) => r.id === "home:5"));
+  assert.ok(!rows.some((r) => r.id === "home.5"));
 });
 
 test("the Películas / Series tabs show them first, each with its kind (a mixed row keeps the tab's kind)", async () => {
@@ -136,5 +136,18 @@ test("a curated row's Ver todo pages its titles (browse:h:<kind>:<row>)", async 
 
 test("without a home file nothing changes: no curated row", async () => {
   const { plugin } = await setup(null);
-  assert.ok(!(await plugin.home()).some((r) => r.id.startsWith("home:")));
+  assert.ok(!(await plugin.home()).some((r) => r.id.startsWith("home.")));
+});
+
+import { checkOutput } from "../sdk/contract.mjs";
+test("Kino's own checker keeps every row of home() and section(): valid ids, at most 20 rows", async () => {
+  const { plugin, kino } = await setup(doc(range(1, 8).map((r) => ({ r, ids: ["1", "2", "3", "4", "21", "22"] }))));
+  const rows = await plugin.home();
+  assert.ok(rows.length >= 8 && rows.length <= 20);
+  const out = checkOutput("home", rows, manifest);
+  assert.deepEqual(out.drops, []);
+  assert.equal(out.value.length, rows.length);
+  const sec = checkOutput("section", await plugin.section(), manifest);
+  assert.deepEqual(sec.drops, []);
+  assert.ok(kino);
 });

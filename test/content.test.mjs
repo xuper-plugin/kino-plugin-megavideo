@@ -70,7 +70,7 @@ test("home: recent movies and series with posters, then rows by genre", async ()
   assert.equal(first.kind, "movie");
   assert.equal(first.poster, "https://img.test/p/27.jpg");
   assert.equal(first.title, "Relleno 27");
-  const drama = rows.find((r) => r.id === "genre:15");
+  const drama = rows.find((r) => r.id === "genre.15");
   assert.ok(drama, "a Drama row");
   assert.equal(drama.title, "Drama");
   assert.equal(drama.ref, "browse:g:a:15");
