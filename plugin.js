@@ -922,6 +922,16 @@ async function buildTitles(slice, metaById, serversOf2) {
   }
   return { out, dropped: res.dropped, skipped: res.skipped };
 }
+function unhide(ids) {
+  if (!ids.length) return;
+  try {
+    const list = parse(sGet("noCopy"), []);
+    if (!Array.isArray(list)) return;
+    const kept = list.filter((x) => !(Array.isArray(x) && ids.includes(String(x[0]))));
+    if (kept.length !== list.length) sSet("noCopy", JSON.stringify(kept));
+  } catch {
+  }
+}
 async function chunkStep(ix, c, o) {
   if (sGet(K.chunkSha) !== c.sha256) {
     sSet(K.chunkCursor, 0);
@@ -976,6 +986,7 @@ async function chunkStep(ix, c, o) {
         listDrop(L2, t2.id);
         if (t2.kind) listAdd(L2, t2.id, t2.kind, t2.g, t2.ok, t2.y, t2.l);
       }
+      unhide(group.filter((t2) => !t2.skip && (serversOf2.get(t2.id) || []).some((x) => x.alive)).map((t2) => t2.id));
       cursor += group.length;
       if (!savedAt || Date.now() - savedAt >= SAVE_MS) save();
     }
@@ -3293,7 +3304,10 @@ async function catalogView(c, settings) {
   if (settings || !(c.installed && c.installed[RESOLVER_REPO])) return standard().screen(c);
   const section2 = isSection((c.state || {}).section) ? c.state.section : "home";
   if (section2 === "menu") return menuView(c);
-  return sectionTree(c, readHome2(), section2);
+  const data = readHome2();
+  const st = c.state || {};
+  const stale = data && !st.homeLoad && !st.homeFailed && !st.importing && homeStale();
+  return sectionTree(stale ? { ...c, state: { ...st, homeLoad: true } } : c, data, section2);
 }
 async function navigate(ev, section2) {
   const state = ev && ev.state || {};

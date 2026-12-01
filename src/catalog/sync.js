@@ -499,6 +499,17 @@ async function buildTitles(slice, metaById, serversOf) {
  * right after; the cursor and the lists saved at the end of the step. Its changes are absolute states, so the titles of
  * a step cut short are simply written again by the next one.
  */
+/** The titles hidden here because every copy failed (`noCopy`, written by plugin.js), without [ids]: a new live copy may work. */
+function unhide(ids) {
+  if (!ids.length) return;
+  try {
+    const list = parse(sGet("noCopy"), []);
+    if (!Array.isArray(list)) return;
+    const kept = list.filter((x) => !(Array.isArray(x) && ids.includes(String(x[0]))));
+    if (kept.length !== list.length) sSet("noCopy", JSON.stringify(kept));
+  } catch { /* no storage: the title just stays hidden for its 7 days */ }
+}
+
 async function chunkStep(ix, c, o) {
   if (sGet(K.chunkSha) !== c.sha256) { // another chunk, or the open one grew: from its first title
     // The ids a cut try still owed (chunkRemove) stay owed: the open chunk only grows, so their titles are written again
@@ -550,6 +561,8 @@ async function chunkStep(ix, c, o) {
         listDrop(L, t.id);
         if (t.kind) listAdd(L, t.id, t.kind, t.g, t.ok, t.y, t.l);
       }
+      // a live copy that arrives for a title hidden on this phone (every copy failed) gives it another chance
+      unhide(group.filter((t) => !t.skip && (serversOf.get(t.id) || []).some((x) => x.alive)).map((t) => t.id));
       cursor += group.length;
       if (!savedAt || Date.now() - savedAt >= SAVE_MS) save();
     }

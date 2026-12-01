@@ -350,3 +350,14 @@ test("a catch-up tick reads the index at most once, even with a read owed and th
   assert.equal(reads, 1);
   assert.ok(rel);
 });
+
+test("a chunk that brings a live copy for a title hidden here (noCopy) clears that entry; a title with no new copy stays hidden", async () => {
+  const { kino, publish } = fresh();
+  let state = (await tickUntilReady((await open()).state)).state;
+  kino.storage.set("noCopy", JSON.stringify([["1", Date.now()], ["2", Date.now()]])); // the chunk adds a live copy of title 1 only
+  publish();
+  kino.storage.remove("indexAt");
+  state = { ...state, ...(await open()).state };
+  for (let n = 0; n < 20 && state.catchUp; n++) state = { ...state, ...(await screenEvent({ name: "catchUp", state, route: main, device: "phone" })).state };
+  assert.deepEqual(JSON.parse(kino.storage.get("noCopy")).map((x) => x[0]), ["2"]);
+});

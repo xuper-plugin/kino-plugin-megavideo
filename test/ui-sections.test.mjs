@@ -460,3 +460,19 @@ test("a category section: its history first, its movies and series, Donghua insi
   assert.deepEqual(check(tree).dropped, []);
   assert.ok(nodes(tree).filter((n) => n.type === "titleRail").length >= 9);
 });
+
+test("a play (history) or a hidden title changes what the sections read: the screen asks for the data again on its own, once", async () => {
+  const plugin = await setup(60, [{ r: 1, ids: movieIds(1, 30) }]);
+  let state = (await plugin.screenEvent(ev("open", {}))).state;
+  state = { ...state, ...(await plugin.screenEvent(ev("homeTick", state))).state };
+  const timers = (t) => [].concat(t.every || []).filter((e) => /^homeTick/.test(e.event));
+  assert.equal(timers(await draw(plugin, state)).length, 0, "nothing changed: no timer");
+  globalThis.kino.storage.set("seen1", JSON.stringify([{ id: "1", kind: "m", at: Date.now() + 5 }])); // a play (resolve writes it)
+  const t = await draw(plugin, state);
+  assert.equal(timers(t).length, 1, "the history moved: the data is read again");
+  state = { ...state, ...(await plugin.screenEvent(ev("homeTick", state))).state };
+  assert.equal(timers(await draw(plugin, state)).length, 0);
+  assert.ok(nodes(await draw(plugin, state)).some((n) => n.key === "rail-seen"), "and Seguir viendo shows it");
+  globalThis.kino.storage.set("noCopy", JSON.stringify([["2", Date.now()]]));
+  assert.equal(timers(await draw(plugin, state)).length, 1, "a hidden title too");
+});

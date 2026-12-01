@@ -503,7 +503,12 @@ async function catalogView(c, settings) {
   // a section name that is none (a stale state) is the first section, never a loading screen with no end
   const section = isSection((c.state || {}).section) ? c.state.section : "home";
   if (section === "menu") return menuView(c);
-  return sectionTree(c, readHome(), section);
+  const data = readHome();
+  // what the data was read from changed meanwhile (a play wrote the history, a title was hidden): the screen asks for it again, once
+  // (not after a failed read: its Retry banner is there)
+  const st = c.state || {};
+  const stale = data && !st.homeLoad && !st.homeFailed && !st.importing && homeStale(); // while importing the catalog moves every tick: the end of the import reloads it
+  return sectionTree(stale ? { ...c, state: { ...st, homeLoad: true } } : c, data, section);
 }
 
 /**
