@@ -241,3 +241,16 @@ test("a file that matches its sha but cannot be opened (wrong iv: decrypt fails)
   await ensureFresh({ force: true, key });
   assert.ok(kino.storage.get("homeTry"), "a file that does not match its sha is still just a failed try, tried again");
 });
+
+test("a new curated file that the catch-up reads asks for the home data again (the index changed, the catalog did not)", async () => {
+  const { plugin, publish, kino } = await setup(doc([{ r: 1, ids: ["1", "2", "3", "4"] }]));
+  const evn = (name, state) => ({ name, state, route: main, device: "phone" });
+  let state = (await plugin.screenEvent(evn("open", {}))).state;
+  state = { ...state, ...(await plugin.screenEvent(evn("homeTick", state))).state };
+  assert.equal(state.homeLoad, false);
+  publish(doc([{ r: 1, ids: ["5", "6", "7", "8"] }], 2));
+  kino.storage.remove("indexAt");
+  const r = await plugin.screenEvent(evn("catchUp", state));
+  assert.equal(r.state.catchUp, false);
+  assert.equal(r.state.homeLoad, true, "the data is read again with the new curated rows");
+});

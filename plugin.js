@@ -3429,6 +3429,7 @@ async function screenEvent(ev) {
           const f = importFlags();
           return st.importing && !f.importing && homeStale() ? { ...f, homeLoad: true } : f;
         };
+        const done = () => ({ ...flags(), ...homeStale() ? { homeLoad: true } : {} });
         if (int2(st.wait) > 0) return { state: { catchUp: true, wait: int2(st.wait) - 1, ...flags() } };
         const deadline = Date.now() + EVENT_MS;
         try {
@@ -3445,8 +3446,8 @@ async function screenEvent(ev) {
           const seq = kino.storage.get("seq");
           const r = await step({ budgetMs: CATCHUP_BUDGET_MS, indexTried: tried, deadline });
           if (!status().usable) return gate(r.label);
-          if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...flags() } };
-          if (kino.storage.get("seq") === seq) return { state: { catchUp: false, retry: 0, wait: 0, ...flags() } };
+          if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...done() } };
+          if (kino.storage.get("seq") === seq) return { state: { catchUp: false, retry: 0, wait: 0, ...done() } };
           return { state: { catchUp: false, retry: 0, wait: 0, ...flags(), homeLoad: true } };
         } catch (e) {
           try {

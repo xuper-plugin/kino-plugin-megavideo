@@ -642,8 +642,10 @@ export async function screenEvent(ev) {
         const gate = (label) => ({ state: { syncing: true, syncFailed: false, catchUp: false, progress: progressNow(), ...(label ? { label } : {}) } });
         if (!status().usable) return gate();
         const st = (ev && ev.state) || {};
-        // the flags, and the home data read again when the import ends (it was read from a partial catalog)
-        const flags = () => { const f = importFlags(); return st.importing && !f.importing && homeStale() ? { ...f, homeLoad: true } : f; };
+        // the flags, and the home data read again when the import ends (it was read from a partial catalog) or when what it was read
+        // from changed meanwhile (a new curated file the tick took in)
+        const flags = () => { const f = importFlags(); return (st.importing && !f.importing) && homeStale() ? { ...f, homeLoad: true } : f; };
+        const done = () => ({ ...flags(), ...(homeStale() ? { homeLoad: true } : {}) });
         // a failing import waits (1, 2, 4... ticks) before it tries again, and never gives up while the base is still coming in
         if (int(st.wait) > 0) return { state: { catchUp: true, wait: int(st.wait) - 1, ...flags() } };
         const deadline = Date.now() + EVENT_MS;
@@ -654,8 +656,8 @@ export async function screenEvent(ev) {
           // once the rows are on show a step is short (3 s) and alone: the person's taps wait behind it
           const r = await step({ budgetMs: CATCHUP_BUDGET_MS, indexTried: tried, deadline });
           if (!status().usable) return gate(r.label); // the step started a new base: the gate's ticks finish it
-          if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...flags() } };
-          if (kino.storage.get("seq") === seq) return { state: { catchUp: false, retry: 0, wait: 0, ...flags() } };
+          if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...done() } };
+          if (kino.storage.get("seq") === seq) return { state: { catchUp: false, retry: 0, wait: 0, ...done() } };
           // changes were applied: the loaded rows are read again, so the new titles show without reopening
           return { state: { catchUp: false, retry: 0, wait: 0, ...flags(), homeLoad: true } };
         } catch (e) {
