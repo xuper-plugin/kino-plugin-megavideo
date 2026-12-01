@@ -9,6 +9,9 @@ export const HOME_TICK = "homeTick"; // the timer event that loads the data (a s
 export const HOME_RETRY = "homeRetry";
 const LOAD_MS = 1000; // Kino's shortest timer
 
+/** The root fields of a home screen: the load timer while `state.homeLoad` is set. */
+export const loadRoot = (state) => (state && state.homeLoad ? { every: { ms: LOAD_MS, event: HOME_TICK } } : {});
+
 const railSkeleton = (n) => ({ type: "Column", key: "skel" + n, gap: 8, children: [
   { type: "Skeleton", key: `skelT${n}`, shape: "line", width: 120 },
   { type: "Row", key: `skelR${n}`, gap: 12, children: [1, 2, 3].map((i) => ({ type: "Skeleton", key: `sk${n}c${i}`, shape: "card", flex: 1 })) },
@@ -31,6 +34,5 @@ export function homeView(ctx, data, { section = "home", kind } = {}) {
     { type: "Column", key: "homeRows", gap: 24, padding: side, crossAxisAlignment: "stretch", children: rows },
     { type: "Spacer", key: "homeEnd", h: snap(c.insets.bottom + 16) },
   ] };
-  const root = state.homeLoad ? { every: { ms: LOAD_MS, event: HOME_TICK } } : {};
-  return shell(ctx, { section, body, root, inset: false });
+  return shell(ctx, { section, body, root: loadRoot(state), inset: false });
 }

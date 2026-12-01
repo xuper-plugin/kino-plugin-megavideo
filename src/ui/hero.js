@@ -2,12 +2,33 @@
 // the two buttons ("Ver ahora" plays, "Más info" opens the title page). The slides come from the curated Tendencias row, or from
 // the newest titles with a backdrop when the curated rows are missing.
 import { caps } from "./caps.js";
+import { scrimDown } from "./brand.js";
 import { nameOf } from "../genres.js";
+import { langsOf } from "../catalog/lists.js";
 
 export const MAX_HERO = 5;
 export const HERO_H = 480; // dp, on Kino's size scale
 const KIND_ROW = { m: "home.2", s: "home.3" };
 const KIND_NAME = { movie: ["Película", "Movie"], series: ["Serie", "Series"] };
+const LANG_NAME = { L: ["Latino", "Latin Spanish"], E: ["Castellano", "Castilian"], S: ["Subtitulado", "Subtitled"] };
+
+/** "Latino · Castellano · Subtitulado" / "Latin Spanish · Castilian · Subtitled" of a title's `l` letters; "" when it has none. */
+export function langLine(l, es = true) {
+  return [...langsOf(l)].map((c) => LANG_NAME[c][es ? 0 : 1]).join(" · ");
+}
+
+/** The line about a card: "Película · 2020 · Drama" (type, year, first genre) and its languages, in both languages of the app. */
+export function lineOf(data, c) {
+  const [kes, ken] = KIND_NAME[c.kind] || KIND_NAME.movie;
+  const g = data && data.genre && data.genre[c.id] ? data.genre[c.id] : 0;
+  const l = data && data.lang ? data.lang[c.id] : "";
+  return {
+    g,
+    sub: [kes, c.year, g ? nameOf(g, true) : null].filter(Boolean).join(" · "),
+    subEn: [ken, c.year, g ? nameOf(g, false) : null].filter(Boolean).join(" · "),
+    langs: langLine(l, true), langsEn: langLine(l, false),
+  };
+}
 
 /** The curated row a section reads: its own kind's (Tendencias de películas / series), else the mixed Tendencias, filtered by the kind. */
 export function trendingOf(data, kind) {
@@ -31,14 +52,10 @@ export function heroSlides(data, kind) {
   let list = withPic(trendingOf(data, kind));
   let curated = list.length > 0;
   if (!curated) list = withPic((data && Array.isArray(data.fresh) ? data.fresh : []).filter((c) => !want || c.kind === want));
-  const genre = data && data.genre ? data.genre : {};
   return list.slice(0, MAX_HERO).map((c, i) => {
-    const [kes, ken] = KIND_NAME[c.kind] || KIND_NAME.movie;
-    const g = genre[c.id] ? genre[c.id] : 0;
+    const resume = data && data.resume && data.resume[c.id] ? data.resume[c.id] : null;
     return {
-      id: c.id, ref: c.ref, kind: c.kind, title: c.title, backdrop: c.backdrop, g,
-      sub: [kes, c.year, g ? nameOf(g, true) : null].filter(Boolean).join(" · "),
-      subEn: [ken, c.year, g ? nameOf(g, false) : null].filter(Boolean).join(" · "),
+      id: c.id, ref: c.ref, kind: c.kind, title: c.title, backdrop: c.backdrop, resume, ...lineOf(data, c),
       tag: curated ? `TENDENCIA #${i + 1}` : "NUEVO", tagEn: curated ? `TRENDING #${i + 1}` : "NEW",
     };
   });
@@ -46,6 +63,16 @@ export function heroSlides(data, kind) {
 
 const twin = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
 const titleGo = (s) => ({ ref: s.ref, kind: s.kind, id: s.id, title: s.title });
+
+/**
+ * What "Ver ahora" does: a movie plays; a series opens its title page, or goes on from the episode in Seguir viendo when the
+ * person has history for it (the episode's own ref, as the plugin's resolve reads it).
+ */
+export function watchAction(s) {
+  if (s.kind !== "series") return { go: { play: titleGo(s) } };
+  if (s.resume) return { go: { play: { ref: `e:${s.ref.slice(2)}:${s.resume[0]}:${s.resume[1]}`, kind: s.kind, id: s.id, title: s.title } } };
+  return { go: { title: titleGo(s) } };
+}
 const FILL = { top: 0, left: 0, right: 0, bottom: 0 };
 
 /** One slide: the backdrop, a scrim that fades into the page, then the tag, title, line and buttons at the bottom. */
@@ -53,7 +80,7 @@ function slide(s, c) {
   const pad = (side) => 20 + c.insets[side];
   return { type: "Stack", key: "slide-" + s.id, h: HERO_H, onTap: { go: { title: titleGo(s) } }, children: [
     { type: "Image", key: "slideImage-" + s.id, url: s.backdrop, fit: "cover", alt: s.title, altEn: s.title, positioned: FILL },
-    ...[[240, 0.3], [160, 0.3], [88, 0.4]].map(([h, o], i) => ({ type: "Stack", key: `scrim${i}-${s.id}`, background: "surface", opacity: o, positioned: { left: 0, right: 0, bottom: 0, height: h } })),
+    { type: "Image", key: "scrim-" + s.id, url: scrimDown(), fit: "cover", alt: "", altEn: "", positioned: { left: 0, right: 0, bottom: 0, height: 240 } },
     { type: "Column", key: "slideText-" + s.id, gap: 12, positioned: { left: pad("left"), right: pad("right"), bottom: 16 }, children: [
       { type: "Row", key: "slideChips-" + s.id, gap: 8, crossAxisAlignment: "center", children: [
         { type: "Row", key: "slideTagBox-" + s.id, padding: { x: 8, y: 4 }, radius: "small", background: "primary", children: [
@@ -61,8 +88,9 @@ function slide(s, c) {
         { type: "Text", key: "slideSub-" + s.id, style: "caption", color: "muted", maxLines: 1, text: s.sub, textEn: s.subEn },
       ] },
       { type: "Text", key: "slideTitle-" + s.id, style: "h1", bold: true, maxLines: 2, text: s.title, textEn: s.title },
+      ...(s.langs ? [{ type: "Text", key: "slideLangs-" + s.id, style: "caption", color: "muted", maxLines: 1, text: s.langs, textEn: s.langsEn }] : []),
       { type: "Row", key: "slideButtons-" + s.id, gap: 8, crossAxisAlignment: "center", children: [
-        { type: "ElevatedButton", key: "watch-" + s.id, flex: 1, icon: "play", ...twin("Ver ahora", "Watch now", "labelText"), onPressed: { go: { play: titleGo(s) } } },
+        { type: "ElevatedButton", key: "watch-" + s.id, flex: 1, icon: "play", ...twin("Ver ahora", "Watch now", "labelText"), onPressed: watchAction(s) },
         { type: "TextButton", key: "info-" + s.id, ...twin("Más info", "More info", "labelText"), onPressed: { go: { title: titleGo(s) } } },
       ] },
     ] },

@@ -95,7 +95,9 @@ test("homeView: rows in order, wide history, Top 10 with numbers, new-episode ba
   assert.ok(news.items.every((i) => i.badges && i.badges[0] === "T2 · E5"));
   assert.ok(news.items.every((i) => !i.backdrop), "a rail of posters");
   const top = nodes(col.children[1]);
-  assert.deepEqual(top.filter((n) => n.key && n.key.startsWith("topN-")).map((n) => n.text), range(1, 10).map(String));
+  const numbers = top.filter((n) => n.key && n.key.startsWith("topN-"));
+  assert.deepEqual(numbers.map((n) => n.alt), range(1, 10).map(String), "the numbers 1 to 10, drawn as outlined pictures");
+  assert.ok(numbers.every((n) => n.type === "Image" && n.url.startsWith("data:image/png;base64,")));
   const mood = nodes(col.children[3]).filter((n) => n.key && n.key.startsWith("mood-") && n.onTap);
   assert.deepEqual(mood.map((n) => n.onTap.go.browse.ref), ["13", "10", "19", "22", "17", "23"].map((c) => "browse:g:a:" + c));
 });
@@ -239,9 +241,17 @@ test("phone home: a failing load shows the retry; retry asks again; without caps
   assert.deepEqual(check(off).dropped, []);
 });
 
-test("tv keeps the provisional body until the TV home exists", async () => {
-  const { plugin } = await setup([mv(1)]);
-  const state = (await plugin.screenEvent({ name: "open", state: {}, route: main, device: "tv" })).state;
-  const tree = await plugin.screen({ device: "tv", state, installed, route: main });
-  assert.ok(!nodes(tree).some((n) => n.key === "home-scroll"));
+test("home data: the languages of a title, its first genre and the episode of a series in the history reach the hero", async () => {
+  const titles = [{ ...mv(1), l: "SL" }, { ...mv(2), l: "E" }, mv(3), { ...sr(4), l: "LES" }, mv(5), mv(6)];
+  const { plugin } = await setup(titles, [{ r: 1, ids: ["4", "1", "2", "3", "5", "6"] }]);
+  globalThis.kino.storage.set("seen1", JSON.stringify([{ id: "4", kind: "s", s: 1, e: 1, at: Date.now() }]));
+  let state = (await plugin.screenEvent(ev("open", {}))).state;
+  state = { ...state, ...(await plugin.screenEvent(ev("homeTick", state))).state };
+  const all = nodes(await draw(plugin, state));
+  assert.equal(all.find((n) => n.key === "slideLangs-s4").text, "Latino · Castellano · Subtitulado");
+  assert.equal(all.find((n) => n.key === "slideLangs-s4").textEn, "Latin Spanish · Castilian · Subtitled");
+  assert.equal(all.find((n) => n.key === "slideLangs-m1").text, "Latino · Subtitulado", "in the fixed order, whatever the order of the record");
+  assert.ok(!all.some((n) => n.key === "slideLangs-m3"), "no languages known, no line");
+  assert.equal(all.find((n) => n.key === "slideSub-s4").text, "Serie · 2010 · Drama");
+  assert.deepEqual(all.find((n) => n.key === "watch-s4").onPressed.go.play.ref, "e:4:1:1", "a series with history goes on from its episode");
 });

@@ -2,6 +2,8 @@
 // and the categories. Cards are Kino's own titleRail items (a tap opens the title page).
 import { nameOf } from "../genres.js";
 import { trendingOf } from "./hero.js";
+import { numberArt } from "./brand.js";
+import { snap } from "./shell.js";
 
 export const TOP_N = 10;
 const MOODS = [[13, "Para reír", "To laugh"], [10, "Adrenalina", "Adrenaline"], [19, "Miedo", "Fear"], [22, "Romance", "Romance"],
@@ -27,20 +29,33 @@ export const railItems = (items, wide = false) => {
   return items.map((i) => (all || !i.backdrop ? i : (({ backdrop, ...rest }) => rest)(i)));
 };
 
-/** A titleRail from a data row (`{ id, title, titleEn, ref, items }`); the history row is wide cards. */
-export function railNode(row, { wide = false } = {}) {
+/**
+ * A titleRail from a data row (`{ id, title, titleEn, ref, items }`); the history row is wide cards. `focus(card)` (the TV, with
+ * focusDetails) gives each card its `focusData`, read before the backdrop of a poster rail is dropped.
+ */
+export function railNode(row, { wide = false, focus } = {}) {
+  const items = railItems(row.items, wide);
   return { type: "titleRail", key: "rail-" + slug(row.id), title: row.title, titleEn: row.titleEn || row.title,
-    ...(row.ref ? { ref: row.ref } : {}), items: railItems(row.items, wide) };
+    ...(row.ref ? { ref: row.ref } : {}),
+    items: focus ? items.map((it, i) => ({ ...it, focusData: focus(row.items[i]) })) : items };
 }
 
 const titleGo = (c) => ({ ref: c.ref, kind: c.kind, id: c.id, title: c.title });
 
-/** The Top 10 row: a giant number and the poster of each title, in a sideways scroll. */
-export function top10Node(items) {
-  const cell = (c, i) => ({ type: "Row", key: "top-" + c.id, gap: 0, crossAxisAlignment: "end", onTap: { go: { title: titleGo(c) } }, children: [
-    { type: "Text", key: "topN-" + c.id, style: "hero", bold: true, color: "muted", text: String(i + 1), textEn: String(i + 1) },
-    ...(c.poster || c.backdrop ? [{ type: "Image", key: "topPoster-" + c.id, url: c.poster || c.backdrop, aspect: "2:3", fit: "cover", h: 160, radius: "medium", alt: c.title, altEn: c.title }] : []),
-  ] });
+/**
+ * The Top 10 row: a giant outlined number (a picture: src/ui/art.js) and the poster of each title, in a sideways scroll.
+ * `h` is the poster's height (the number is three quarters of it); `focus(card)` gives each cell its `focusData` (the TV).
+ */
+export function top10Node(items, { h = 160, focus } = {}) {
+  const numH = snap(h * 0.75);
+  const cell = (c, i) => {
+    const art = numberArt(i + 1);
+    return { type: "Row", key: "top-" + c.id, gap: 0, crossAxisAlignment: "end", onTap: { go: { title: titleGo(c) } }, ...(focus ? { focusData: focus(c) } : {}), children: [
+      art ? { type: "Image", key: "topN-" + c.id, url: art.url, aspect: art.aspect, fit: "contain", h: numH, alt: String(i + 1), altEn: String(i + 1) }
+        : { type: "Text", key: "topN-" + c.id, style: "hero", bold: true, color: "muted", text: String(i + 1), textEn: String(i + 1) },
+      ...(c.poster || c.backdrop ? [{ type: "Image", key: "topPoster-" + c.id, url: c.poster || c.backdrop, aspect: "2:3", fit: "cover", h, radius: "medium", alt: c.title, altEn: c.title }] : []),
+    ] };
+  };
   return { type: "Column", key: "top10", gap: 8, children: [
     heading("top10Title", "Top 10 de la semana", "This week's Top 10"),
     { type: "SingleChildScrollView", key: "top10Scroll", direction: "horizontal", children: [{ type: "Row", key: "top10Row", gap: 16, children: items.map(cell) }] },
@@ -62,20 +77,20 @@ export function moodsNode() {
  * The rows of the home, in order: Seguir viendo (if any) · Top 10 · Nuevos capítulos · ¿Qué te provoca? · Estrenos · the rest
  * (recent, categories). `data.rows` are the rows the catalog gave; a missing one is just left out.
  */
-export function homeRows(data, kind) {
+export function homeRows(data, kind, { focus, topH } = {}) {
   const rows = data && Array.isArray(data.rows) ? data.rows : [];
   const by = (id) => rows.find((r) => r.id === id);
   const out = [];
   const seen = by("seen");
-  if (seen && seen.items.length) out.push(railNode(seen, { wide: true }));
+  if (seen && seen.items.length) out.push(railNode(seen, { wide: true, focus }));
   const top = top10(data, kind);
-  if (top.length) out.push(top10Node(top));
+  if (top.length) out.push(top10Node(top, { ...(topH ? { h: topH } : {}), focus }));
   const news = by("home.4");
-  if (news && news.items.length) out.push(railNode(news));
+  if (news && news.items.length) out.push(railNode(news, { focus }));
   out.push(moodsNode());
   const premieres = by("home.5");
-  if (premieres && premieres.items.length) out.push(railNode(premieres));
+  if (premieres && premieres.items.length) out.push(railNode(premieres, { focus }));
   const used = new Set(["seen", "home.1", "home.4", "home.5"]);
-  for (const r of rows) if (!used.has(r.id) && !/^home\./.test(r.id) && r.items.length) out.push(railNode(r));
+  for (const r of rows) if (!used.has(r.id) && !/^home\./.test(r.id) && r.items.length) out.push(railNode(r, { focus }));
   return out;
 }

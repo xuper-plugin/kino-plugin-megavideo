@@ -1,7 +1,7 @@
 // What the Cine home draws, read from the local catalog: the rows (history, curated, newest, categories), the newest titles with a
 // backdrop (the hero's fallback) and each lead title's first genre. The screen is a pure view, so the data is loaded by an event
 // (loadHome), kept in memory and as a copy in kino.storage, and read back synchronously (readHome).
-import { CATS, merge } from "../catalog/lists.js";
+import { CATS, merge, langsOf } from "../catalog/lists.js";
 import { isCat, nameOf, codesOf } from "../genres.js";
 import {
   stored, hiddenSet, bucketOf, recentBucket, seenList, seenSpec, curatedSpecs, rowIds, slideIds, dress, latestBadge,
@@ -13,7 +13,7 @@ const MAX_CHARS = 100000;
 const CURATED = new Set(["home.1", "home.4", "home.5"]); // Tendencias (hero + Top 10), Nuevos capítulos, Estrenos
 
 /** @typedef {{ id: string, title: string, titleEn?: string, ref?: string, items: any[] }} HomeRow */
-/** @typedef {{ at: number, seenAt: number, hidden: number, rows: HomeRow[], fresh: any[], genre: Record<string, number> }} HomeData */
+/** @typedef {{ at: number, seenAt: number, hidden: number, rows: HomeRow[], fresh: any[], genre: Record<string, number>, lang?: Record<string, string>, resume?: Record<string, [number, number]> }} HomeData */
 
 let memo = /** @type {HomeData | null} */ (null);
 
@@ -54,11 +54,20 @@ export async function loadHome() {
   const candidates = [];
   for (let i = 0; i < Math.max(a.length, b.length); i++) { if (i < a.length) candidates.push(a[i]); if (i < b.length) candidates.push(b[i]); }
   const { rows, slides, byId } = await dress(specs, candidates);
-  const genre = {};
-  const lead = [...(rows.find((r) => r.id === "home.1") || { items: [] }).items, ...slides];
-  for (const c of lead) { const m = byId.get(c.ref.slice(2)); const g = m ? genreOf(m) : 0; if (g) genre[c.id] = g; }
+  // by card id: the first genre, the languages (letters of `l`) and, for a series in the history, the episode to go on from
+  const genre = {}, lang = {}, resume = {};
+  const lead = [...rows.flatMap((r) => r.items), ...slides];
+  for (const c of lead) {
+    const m = byId.get(c.ref.slice(2));
+    if (!m) continue;
+    const g = genreOf(m);
+    if (g) genre[c.id] = g;
+    const l = langsOf(m.l);
+    if (l) lang[c.id] = l;
+  }
+  for (const x of seenList()) if (x.kind === "s" && Number.isFinite(x.s) && Number.isFinite(x.e)) resume["s" + x.id] = [x.s, x.e];
   /** @type {HomeData} */
-  const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, rows, fresh: slides, genre };
+  const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, rows, fresh: slides, genre, lang, resume };
   memo = data;
   try {
     let text = JSON.stringify(data);
