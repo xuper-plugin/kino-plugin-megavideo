@@ -2653,8 +2653,8 @@ async function home() {
 }
 async function section() {
   const rows = await home();
-  const lead = rows.find((r) => r.id.startsWith("home.")) || rows.find((r) => r.id !== "seen");
-  const first = lead && lead.items.find((i) => i.backdrop);
+  const rank = (r) => r.id.startsWith("home.") ? 0 : r.id === "seen" ? 2 : 1;
+  const first = [...rows].sort((a, b) => rank(a) - rank(b)).flatMap((r) => r.items).find((i) => i.backdrop);
   return { rows, ...first ? { hero: { title: first.title, image: first.backdrop } } : {} };
 }
 async function kindPage(list, from, kind) {

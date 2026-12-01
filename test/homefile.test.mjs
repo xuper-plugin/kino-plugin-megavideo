@@ -208,3 +208,15 @@ test("a file that matches its sha but is not a curated file is remembered by its
   await ensureFresh({ force: true, key });
   assert.equal(stored(kino).rows[0].r, 3, "a good file after it is read");
 });
+
+test("section()'s hero: the trending row has no backdrop, so the next row with one gives it (curated first, history last)", async () => {
+  const withB = TITLES.map((t) => (t.k === "m" ? { ...t, b: [0, `b${t.i}.jpg`] } : t)); // only the movies have a backdrop
+  const { plugin, kino } = await setup(doc([{ r: 1, ids: ["21", "22", "23", "24"] }]), withB);
+  kino.storage.set("seen1", JSON.stringify([{ id: "1", kind: "m", at: Date.now() }]));
+  const sec = await plugin.section();
+  assert.ok(sec.hero, "a hero");
+  assert.match(sec.hero.title, /^Peli /);
+  assert.match(sec.hero.image, /\/b\d+\.jpg$|b\d+\.jpg/);
+  const none = await setup(doc([{ r: 1, ids: ["21", "22", "23", "24"] }]));
+  assert.equal((await none.plugin.section()).hero, undefined, "no backdrop anywhere: no hero");
+});

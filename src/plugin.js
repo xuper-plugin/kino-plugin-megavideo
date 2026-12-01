@@ -126,9 +126,9 @@ export async function home() {
 
 export async function section() {
   const rows = await home();
-  // the hero is the first curated row's (trending), else the first row that is not the person's history
-  const lead = rows.find((r) => r.id.startsWith("home.")) || rows.find((r) => r.id !== "seen");
-  const first = lead && lead.items.find((i) => i.backdrop);
+  // the hero is the first item with a backdrop: the curated rows' first (trending leads), then the others, the person's history last
+  const rank = (r) => (r.id.startsWith("home.") ? 0 : r.id === "seen" ? 2 : 1);
+  const first = [...rows].sort((a, b) => rank(a) - rank(b)).flatMap((r) => r.items).find((i) => i.backdrop);
   return { rows, ...(first ? { hero: { title: first.title, image: first.backdrop } } : {}) };
 }
 
