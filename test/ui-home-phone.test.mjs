@@ -1,0 +1,247 @@
+// P2: the phone's Cine home: hero carousel, Top 10, moods, new episodes, the rows' order and the insets, from the pure views and
+// through the plugin's events (the data is loaded by an event, the screen only draws it).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { checkScreenTree, countNodes } from "../sdk/screen.mjs";
+import { heroSlides } from "../src/ui/hero.js";
+import { top10, moodTiles } from "../src/ui/rows.js";
+import { homeView } from "../src/ui/home.js";
+
+const INSETS = { top: 37, bottom: 24, left: 8, right: 12 };
+const ctx = (on, state = {}) => ({ device: "phone", state, ...(on ? { caps: ["immersive", "focusDetails"], insets: INSETS } : {}) });
+const nodes = (t, out = []) => {
+  if (Array.isArray(t)) { for (const x of t) nodes(x, out); return out; }
+  if (!t || typeof t !== "object") return out;
+  if (typeof t.type === "string") out.push(t);
+  for (const v of Object.values(t)) if (v && typeof v === "object") nodes(v, out);
+  return out;
+};
+const pos = (n) => (n.positioned && n.positioned.compact ? n.positioned.compact : n.positioned);
+const card = (i, o = {}) => ({ id: (o.kind === "series" ? "s" : "m") + i, ref: (o.kind === "series" ? "s:" : "m:") + i, title: `Titulo ${i}`, kind: o.kind || "movie", year: 2020,
+  poster: `https://img.test/p/${i}.jpg`, ...(o.nob ? {} : { backdrop: `https://img.test/b/${i}.jpg` }), ...(o.badge ? { badges: [o.badge] } : {}) });
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, n) => a + n);
+const row = (id, title, items, ref) => ({ id, title, titleEn: title, ...(ref ? { ref } : {}), items });
+const full = () => ({
+  at: Date.now(), seenAt: 0, hidden: 0, genre: { m1: 15 }, fresh: range(60, 64).map((i) => card(i)),
+  rows: [
+    row("seen", "Seguir viendo", [card(30, { kind: "series", badge: "T1 · E2" }), card(31)]),
+    row("home.1", "Tendencias", range(1, 12).map((i) => card(i, i === 2 ? { nob: true } : {}))),
+    row("home.4", "Nuevos capítulos este mes", range(40, 47).map((i) => card(i, { kind: "series", badge: "T2 · E5" })), "browse:h:a:4"),
+    row("home.5", "Estrenos", range(50, 57).map((i) => card(i)), "browse:h:a:5"),
+    row("recent", "Películas recién agregadas", range(70, 77).map((i) => card(i)), "browse:recent"),
+    row("cat.1", "Anime", range(80, 87).map((i) => card(i)), "browse:g:a:1"),
+  ],
+});
+const check = (tree) => checkScreenTree(tree, "es", undefined, { apiVersion: 35 });
+
+test("heroSlides: at most 5, only titles with a backdrop, from the first curated row", () => {
+  const s = heroSlides(full());
+  assert.equal(s.length, 5);
+  assert.ok(s.every((x) => x.backdrop));
+  assert.deepEqual(s.map((x) => x.ref), ["m:1", "m:3", "m:4", "m:5", "m:6"], "m:2 has no backdrop");
+  assert.equal(s[0].tag, "TENDENCIA #1");
+  assert.match(s[0].sub, /^Película · 2020 · Drama$/);
+  assert.match(s[0].subEn, /^Movie · 2020 · Drama$/);
+});
+
+test("heroSlides: no curated rows (fresh install, file not downloaded, partial import) falls back to the newest with a backdrop", () => {
+  for (const rows of [[], [row("home.1", "Tendencias", [])], [row("home.1", "Tendencias", [card(1, { nob: true }), card(2, { nob: true })])]]) {
+    const s = heroSlides({ ...full(), rows });
+    assert.deepEqual(s.map((x) => x.ref), ["m:60", "m:61", "m:62", "m:63", "m:64"]);
+    assert.equal(s[0].tag, "NUEVO");
+  }
+  assert.deepEqual(heroSlides({ rows: [], fresh: [] }), []);
+  assert.deepEqual(heroSlides(null), []);
+});
+
+test("heroSlides: a kind keeps the titles of that kind", () => {
+  const d = full();
+  d.rows[1].items = [...range(1, 6).map((i) => card(i)), ...range(7, 12).map((i) => card(i, { kind: "series" }))];
+  assert.deepEqual(heroSlides(d, "s").map((x) => x.ref), ["s:7", "s:8", "s:9", "s:10", "s:11"]);
+});
+
+test("top10: the first 10 of the curated row, and nothing when there are fewer", () => {
+  assert.equal(top10(full()).length, 10);
+  assert.deepEqual(top10(full()).map((c) => c.ref).slice(0, 3), ["m:1", "m:2", "m:3"]);
+  const d = full();
+  d.rows[1].items = d.rows[1].items.slice(0, 9);
+  assert.deepEqual(top10(d), []);
+  assert.deepEqual(top10({ rows: [], fresh: [] }), []);
+});
+
+test("moodTiles: the six moods and their genre codes", () => {
+  assert.deepEqual(moodTiles().map((m) => [m.code, m.label]), [[13, "Para reír"], [10, "Adrenalina"], [19, "Miedo"], [22, "Romance"], [17, "Fantasía"], [23, "Ciencia ficción"]]);
+  assert.ok(moodTiles().every((m) => m.labelEn));
+});
+
+for (const on of [true, false]) {
+  test(`homeView, caps ${on ? "on" : "off"}: valid tree, no drops, within the limits`, () => {
+    const tree = homeView(ctx(on), full());
+    const r = check(tree);
+    assert.deepEqual(r.dropped, []);
+    assert.ok(countNodes(r.tree) <= 600, "nodes " + countNodes(r.tree));
+    assert.ok(nodes(tree).filter((n) => n.animate).length <= 24);
+    console.log(`home phone caps ${on ? "on" : "off"}: ${countNodes(r.tree)} nodes`);
+  });
+}
+
+test("homeView: rows in order, wide history, Top 10 with numbers, new-episode badges, moods before Estrenos", () => {
+  const tree = homeView(ctx(true), full());
+  const col = nodes(tree).find((n) => n.key === "homeRows");
+  assert.deepEqual(col.children.map((n) => n.key), ["rail-seen", "top10", "rail-home_4", "moods", "rail-home_5", "rail-recent", "rail-cat_1"]);
+  const seen = col.children[0];
+  assert.deepEqual(seen.items[0].badges, ["T1 · E2"]);
+  const news = col.children[2];
+  assert.ok(news.items.every((i) => i.badges && i.badges[0] === "T2 · E5"));
+  assert.ok(news.items.every((i) => !i.backdrop), "a rail of posters");
+  const top = nodes(col.children[1]);
+  assert.deepEqual(top.filter((n) => n.key && n.key.startsWith("topN-")).map((n) => n.text), range(1, 10).map(String));
+  const mood = nodes(col.children[3]).filter((n) => n.key && n.key.startsWith("mood-") && n.onTap);
+  assert.deepEqual(mood.map((n) => n.onTap.go.browse.ref), ["13", "10", "19", "22", "17", "23"].map((c) => "browse:g:a:" + c));
+});
+
+test("homeView: no history and no Top 10 leave those rows out; moods stay", () => {
+  const d = full();
+  d.rows = d.rows.filter((r) => r.id !== "seen");
+  d.rows[0].items = d.rows[0].items.slice(0, 5);
+  const col = nodes(homeView(ctx(true), d)).find((n) => n.key === "homeRows");
+  assert.deepEqual(col.children.map((n) => n.key), ["rail-home_4", "moods", "rail-home_5", "rail-recent", "rail-cat_1"]);
+});
+
+test("homeView: the hero's buttons play and open the title; a tap on the slide opens it", () => {
+  const tree = homeView(ctx(true), full());
+  const all = nodes(tree);
+  const watch = all.find((n) => n.key === "watch-m1");
+  assert.deepEqual(watch.onPressed.go.play, { ref: "m:1", kind: "movie", id: "m1", title: "Titulo 1" });
+  assert.deepEqual(all.find((n) => n.key === "info-m1").onPressed.go.title, { ref: "m:1", kind: "movie", id: "m1", title: "Titulo 1" });
+  assert.deepEqual(all.find((n) => n.key === "slide-m1").onTap.go.title.ref, "m:1");
+  assert.equal(all.find((n) => n.type === "PageView").autoPlayMs, 6000);
+});
+
+test("homeView: nothing is hidden under the floating controls or the system bars", () => {
+  const tree = homeView(ctx(true), full());
+  const all = nodes(tree);
+  const pill = all.find((n) => n.key === "menuPill");
+  assert.ok(pos(pill).top >= INSETS.top + 8);
+  assert.ok(pos(pill).left >= INSETS.left + 8);
+  const holder = all.find((n) => n.key === "searchHolder");
+  assert.ok(pos(holder).right >= INSETS.right + 56);
+  assert.ok(pos(holder).top >= INSETS.top + 8);
+  assert.ok(all.find((n) => n.key === "homeEnd").h >= INSETS.bottom + 16, "the last row clears the gesture bar");
+  const text = all.find((n) => n.key === "slideText-m1");
+  assert.ok(pos(text).left >= 20 + INSETS.left && pos(text).right >= 20 + INSETS.right);
+  const col = all.find((n) => n.key === "homeRows");
+  assert.ok(col.padding.start >= 16 + INSETS.left && col.padding.end >= 16 + INSETS.right);
+});
+
+test("homeView: the hero runs under the pill (no top inset); without titles the rows start below it", () => {
+  const tree = homeView(ctx(true), { ...full(), rows: [], fresh: [] });
+  const all = nodes(tree);
+  assert.ok(!all.some((n) => n.key === "cineTop"), "inset:false");
+  assert.ok(all.find((n) => n.key === "heroGap").h >= INSETS.top + 8 + 40);
+  assert.deepEqual(check(tree).dropped, []);
+});
+
+test("homeView: skeletons while the data is not in, a timer only while it loads, a retry when it failed", () => {
+  const wait = homeView(ctx(true, { homeLoad: true }), null);
+  assert.deepEqual(wait.every, { ms: 1000, event: "homeTick" });
+  assert.ok(nodes(wait).some((n) => n.key === "heroSkeleton"));
+  assert.deepEqual(check(wait).dropped, []);
+  assert.ok(!homeView(ctx(true), full()).every, "no timer with the data in");
+  const bad = homeView(ctx(true, { homeFailed: true }), null);
+  assert.equal(nodes(bad).find((n) => n.key === "loadFailed").action.onTap, "homeRetry");
+  assert.deepEqual(check(bad).dropped, []);
+});
+
+// ---- through the plugin: the data is loaded by an event and the screen draws it ----
+
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { randomBytes } from "node:crypto";
+import { createKino } from "../sdk/kino-shim.mjs";
+import { step } from "../src/catalog/sync.js";
+import { key, release, gc } from "./helpers.mjs";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
+const RESOLVER = "xuper-plugin/kino-plugin-kino-resolver";
+const installed = { [RESOLVER]: true };
+const main = { name: "main", params: {} };
+const PRE = [["https://voe.test/e/", "voe.test", null]];
+const IMG = ["https://img.test/p/", "https://img.test/b/"];
+const mv = (i, o = {}) => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2000, g: gc("Drama"), p: [0, `${i}.jpg`], ...(o.nob ? {} : { b: [1, `${i}.jpg`] }), s: [[0, `m${i}`, "L8"]] });
+const sr = (i) => ({ i: String(i), k: "s", t: `Serie ${i}`, y: 2010, g: gc("Drama"), p: [0, `${i}.jpg`], b: [1, `${i}.jpg`], e: [[1, 1, [[0, `s${i}`, "L8"]]]] });
+let dir, seq = 0;
+test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-uihome-")); });
+test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
+
+async function setup(titles, curated) {
+  const rel = release();
+  const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: PRE, img: IMG, titles }, { titles: titles.length });
+  const f = curated ? rel.put("home.json.gz.enc", { v: 1, at: 1, rows: curated }, { at: "2026-12-01T00:00:00Z" }) : null;
+  rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5, ...(f ? { home: f } : {}) });
+  const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`) });
+  globalThis.kino = { ...kino, secret: () => key };
+  for (let n = 0; n < 100; n++) if ((await step({ key })).done) break;
+  return { plugin: await import(`../src/plugin.js?ui=${++seq}`), data: await import(`../src/data/home.js?ui=${seq}`) };
+}
+const ev = (name, state) => ({ name, state, route: main, device: "phone" });
+const draw = (plugin, state, on = true) => plugin.screen({ ...ctx(on), state, installed, route: main });
+
+test("phone home through the plugin: open asks for the data, the timer loads it, the tree draws hero and rows", async () => {
+  const titles = [...range(1, 12).map((i) => mv(i)), ...range(21, 30).map(sr)];
+  const { plugin } = await setup(titles, [{ r: 1, ids: range(1, 12).map(String) }, { r: 4, ids: range(21, 28).map(String) }, { r: 5, ids: range(5, 12).map(String) }]);
+  let state = (await plugin.screenEvent(ev("open", {}))).state;
+  assert.equal(state.homeLoad, true, "no data yet: the load is asked for");
+  const wait = await draw(plugin, state);
+  assert.ok([].concat(wait.every).some((e) => e.event === "homeTick" && e.ms === 1000), "the load timer (beside the catch-up's)");
+  assert.ok(nodes(wait).some((n) => n.key === "heroSkeleton"));
+  state = { ...state, ...(await plugin.screenEvent(ev("homeTick", state))).state };
+  assert.equal(state.homeLoad, false);
+  const tree = await draw(plugin, state);
+  assert.ok(![].concat(tree.every || []).some((e) => e.event === "homeTick"), "no load timer once it is in");
+  const r = check(tree);
+  assert.deepEqual(r.dropped, []);
+  console.log(`home phone (plugin): ${countNodes(r.tree)} nodes`);
+  const all = nodes(tree);
+  assert.deepEqual(all.filter((n) => n.key && n.key.startsWith("watch-")).map((n) => n.key), ["watch-m1", "watch-m2", "watch-m3", "watch-m4", "watch-m5"]);
+  const col = all.find((n) => n.key === "homeRows");
+  assert.deepEqual(col.children.map((n) => n.key).slice(0, 4), ["top10", "rail-home_4", "moods", "rail-home_5"]);
+  assert.ok(col.children.find((n) => n.key === "rail-home_4").items.every((i) => /^T\d+ · E\d+$/.test(i.badges[0])), "the latest episode as the badge");
+  state = { ...state, ...(await plugin.screenEvent(ev("nav.home", state))).state };
+  assert.ok(!state.homeLoad, "the data in memory is not read again");
+});
+
+test("phone home: with no curated rows the hero is the newest with a backdrop and there is no Top 10", async () => {
+  const { plugin } = await setup([...range(1, 6).map((i) => mv(i, i === 6 ? { nob: true } : {})), mv(7, { nob: true }), sr(8)]);
+  let state = (await plugin.screenEvent(ev("open", {}))).state;
+  state = { ...state, ...(await plugin.screenEvent(ev("homeTick", state))).state };
+  const tree = await draw(plugin, state);
+  assert.deepEqual(check(tree).dropped, []);
+  const all = nodes(tree);
+  assert.equal(all.filter((n) => n.key && n.key.startsWith("watch-")).length, 5);
+  assert.ok(all.every((n) => n.key !== "top10"));
+  assert.ok(all.filter((n) => n.key && n.key.startsWith("slideTag-")).every((n) => n.text === "NUEVO"));
+});
+
+test("phone home: a failing load shows the retry; retry asks again; without caps it is the merged-bar layout", async () => {
+  const { plugin } = await setup([mv(1)]);
+  let state = (await plugin.screenEvent(ev("open", {}))).state;
+  state = { ...state, ...(await plugin.screenEvent(ev("homeTick", state))).state };
+  state = { ...state, ...(await plugin.screenEvent(ev("homeRetry", state))).state };
+  assert.equal(state.homeLoad, true);
+  assert.equal(state.homeFailed, false);
+  const off = await draw(plugin, state, false);
+  assert.ok(!off.immersive);
+  assert.equal(off.appBar.mergeWithKinoBar, true);
+  assert.deepEqual(check(off).dropped, []);
+});
+
+test("tv keeps the provisional body until the TV home exists", async () => {
+  const { plugin } = await setup([mv(1)]);
+  const state = (await plugin.screenEvent({ name: "open", state: {}, route: main, device: "tv" })).state;
+  const tree = await plugin.screen({ device: "tv", state, installed, route: main });
+  assert.ok(!nodes(tree).some((n) => n.key === "home-scroll"));
+});

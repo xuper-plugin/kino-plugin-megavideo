@@ -109,7 +109,7 @@ test("the gate ends once part 1 is in; the rest imports behind the rows with a d
   assert.ok(state.importPct > 0 && state.importPct < 100, "pct " + state.importPct);
   // rows work on the partial catalog; the label is on the tab
   for (let n = 0; n < 5 && Array.isArray(state.pending) && state.pending.length; n++) state = { ...state, ...((await screenEvent(ev("tick", state))) || {}).state };
-  const tree = await screen({ state, device: "phone", installed, route: main });
+  const tree = await screen({ state: { ...state, section: "kind.m" }, device: "phone", installed, route: main });
   const all = nodes(tree);
   assert.ok(all.some((n) => n.type === "titleRail" && n.items.length > 0), "rows from what is in");
   assert.ok(!all.some((n) => n.type === "LinearProgressIndicator"), "no gate");

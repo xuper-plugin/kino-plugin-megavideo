@@ -1,0 +1,81 @@
+// The rows under the Cine hero: Seguir viendo, Top 10 (giant numbers), Nuevos capítulos, ¿Qué te provoca? (mood tiles), Estrenos
+// and the categories. Cards are Kino's own titleRail items (a tap opens the title page).
+import { nameOf } from "../genres.js";
+import { trendingOf } from "./hero.js";
+
+export const TOP_N = 10;
+const MOODS = [[13, "Para reír", "To laugh"], [10, "Adrenalina", "Adrenaline"], [19, "Miedo", "Fear"], [22, "Romance", "Romance"],
+  [17, "Fantasía", "Fantasy"], [23, "Ciencia ficción", "Sci-fi"]];
+const MOOD_ROLES = ["primaryContainer", "surfaceVariant", "primaryContainer", "surfaceVariant", "primaryContainer", "surfaceVariant"];
+
+const twin = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
+const slug = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, "_");
+const heading = (key, es, en) => ({ type: "Text", key, style: "h5", bold: true, ...twin(es, en) });
+
+/** The first TOP_N titles of the curated Tendencias row, or `[]` when it has fewer (a half Top 10 is not a Top 10). */
+export function top10(data, kind) {
+  const items = trendingOf(data, kind);
+  return items.length >= TOP_N ? items.slice(0, TOP_N) : [];
+}
+
+/** The mood tiles, each opening the browse of a genre code. */
+export const moodTiles = () => MOODS.map(([code, label, labelEn]) => ({ label, labelEn, code }));
+
+/** A row's cards for Kino's rail: with a backdrop all of them (wide cards) or none (posters), as Kino draws a rail in one shape. */
+export const railItems = (items, wide = false) => {
+  const all = wide && items.every((i) => i.backdrop);
+  return items.map((i) => (all || !i.backdrop ? i : (({ backdrop, ...rest }) => rest)(i)));
+};
+
+/** A titleRail from a data row (`{ id, title, titleEn, ref, items }`); the history row is wide cards. */
+export function railNode(row, { wide = false } = {}) {
+  return { type: "titleRail", key: "rail-" + slug(row.id), title: row.title, titleEn: row.titleEn || row.title,
+    ...(row.ref ? { ref: row.ref } : {}), items: railItems(row.items, wide) };
+}
+
+const titleGo = (c) => ({ ref: c.ref, kind: c.kind, id: c.id, title: c.title });
+
+/** The Top 10 row: a giant number and the poster of each title, in a sideways scroll. */
+export function top10Node(items) {
+  const cell = (c, i) => ({ type: "Row", key: "top-" + c.id, gap: 0, crossAxisAlignment: "end", onTap: { go: { title: titleGo(c) } }, children: [
+    { type: "Text", key: "topN-" + c.id, style: "hero", bold: true, color: "muted", text: String(i + 1), textEn: String(i + 1) },
+    ...(c.poster || c.backdrop ? [{ type: "Image", key: "topPoster-" + c.id, url: c.poster || c.backdrop, aspect: "2:3", fit: "cover", h: 160, radius: "medium", alt: c.title, altEn: c.title }] : []),
+  ] });
+  return { type: "Column", key: "top10", gap: 8, children: [
+    heading("top10Title", "Top 10 de la semana", "This week's Top 10"),
+    { type: "SingleChildScrollView", key: "top10Scroll", direction: "horizontal", children: [{ type: "Row", key: "top10Row", gap: 16, children: items.map(cell) }] },
+  ] };
+}
+
+/** The mood row: tiles that open the browse of a genre. */
+export function moodsNode() {
+  const tile = (m, i) => ({ type: "Column", key: "mood-" + m.code, w: 160, h: 80, radius: "medium", background: MOOD_ROLES[i % MOOD_ROLES.length], align: "center", justify: "center",
+    onTap: { go: { browse: { ref: "browse:g:a:" + m.code, title: nameOf(m.code, true), titleEn: nameOf(m.code, false) } } },
+    children: [{ type: "Text", key: "moodLabel-" + m.code, style: "h5", bold: true, textAlign: "center", ...twin(m.label, m.labelEn) }] });
+  return { type: "Column", key: "moods", gap: 8, children: [
+    heading("moodsTitle", "¿Qué te provoca?", "What are you in the mood for?"),
+    { type: "SingleChildScrollView", key: "moodsScroll", direction: "horizontal", children: [{ type: "Row", key: "moodsRow", gap: 8, children: moodTiles().map(tile) }] },
+  ] };
+}
+
+/**
+ * The rows of the home, in order: Seguir viendo (if any) · Top 10 · Nuevos capítulos · ¿Qué te provoca? · Estrenos · the rest
+ * (recent, categories). `data.rows` are the rows the catalog gave; a missing one is just left out.
+ */
+export function homeRows(data, kind) {
+  const rows = data && Array.isArray(data.rows) ? data.rows : [];
+  const by = (id) => rows.find((r) => r.id === id);
+  const out = [];
+  const seen = by("seen");
+  if (seen && seen.items.length) out.push(railNode(seen, { wide: true }));
+  const top = top10(data, kind);
+  if (top.length) out.push(top10Node(top));
+  const news = by("home.4");
+  if (news && news.items.length) out.push(railNode(news));
+  out.push(moodsNode());
+  const premieres = by("home.5");
+  if (premieres && premieres.items.length) out.push(railNode(premieres));
+  const used = new Set(["seen", "home.1", "home.4", "home.5"]);
+  for (const r of rows) if (!used.has(r.id) && !/^home\./.test(r.id) && r.items.length) out.push(railNode(r));
+  return out;
+}

@@ -1662,7 +1662,7 @@ function makeStandardScreen({ kino: kino2, name, nameEn, nameStyle = null, logo 
     ok: !!(a && a.ok),
     items: a && a.ok && Array.isArray(a.items) ? a.items.filter((x) => x && x.id && x.ref && x.title).slice(0, 40).map((x) => ({ ...x, id: ("p" + index + "~" + x.id).slice(0, 128), origin: a.repo })) : []
   });
-  const memo = /* @__PURE__ */ new Map();
+  const memo2 = /* @__PURE__ */ new Map();
   const log = (...a) => {
     try {
       kino2.log("[std]", ...a);
@@ -1715,10 +1715,10 @@ function makeStandardScreen({ kino: kino2, name, nameEn, nameStyle = null, logo 
     return TAB_IDS.includes(t2) ? t2 : null;
   };
   function dataOf(tab) {
-    if (memo.has(tab)) return memo.get(tab).data;
+    if (memo2.has(tab)) return memo2.get(tab).data;
     const snap2 = readSnap(tab) || homeSeed(tab);
     if (snap2) {
-      memo.set(tab, { data: snap2, whole: false });
+      memo2.set(tab, { data: snap2, whole: false });
       return snap2;
     }
     return null;
@@ -1746,7 +1746,7 @@ function makeStandardScreen({ kino: kino2, name, nameEn, nameStyle = null, logo 
     return TAB_IDS.includes(a.tab) ? a.tab : null;
   };
   function needed(tab) {
-    return memo.get(tab) && memo.get(tab).whole ? [] : [tab];
+    return memo2.get(tab) && memo2.get(tab).whole ? [] : [tab];
   }
   function screen2(ctx) {
     const c = ctx || {};
@@ -1767,7 +1767,7 @@ function makeStandardScreen({ kino: kino2, name, nameEn, nameStyle = null, logo 
     const st = c.state && typeof c.state === "object" ? c.state : {};
     const tab = TAB_IDS.includes(st.tab) ? st.tab : tabFromArgs(c.route) ?? stored2() ?? TAB_IDS[0];
     const data = enrich(dataOf(tab));
-    const loaded = TAB_IDS.map((t2) => memo.get(t2)).filter(Boolean).map((m) => m.data);
+    const loaded = TAB_IDS.map((t2) => memo2.get(t2)).filter(Boolean).map((m) => m.data);
     const pending2 = Array.isArray(st.pending) && st.pending.length > 0;
     const searching = st.searching === true;
     if (page) {
@@ -1823,7 +1823,7 @@ function makeStandardScreen({ kino: kino2, name, nameEn, nameStyle = null, logo 
     }
     const data = tabOf(page2);
     if (data) {
-      memo.set(tab, { data, whole: true });
+      memo2.set(tab, { data, whole: true });
       writeSnap(tab, data);
     }
     return data !== null;
@@ -1854,7 +1854,7 @@ function makeStandardScreen({ kino: kino2, name, nameEn, nameStyle = null, logo 
       const failed = { ...state.failed || {} };
       delete failed[tab];
       const pending2 = [tab, ...Array.isArray(state.pending) ? state.pending.filter((t2) => t2 !== tab) : []];
-      return { state: { tab, pending: memo.get(tab) && memo.get(tab).whole ? pending2.slice(1) : pending2, failed } };
+      return { state: { tab, pending: memo2.get(tab) && memo2.get(tab).whole ? pending2.slice(1) : pending2, failed } };
     },
     retry({ state }) {
       const tab = TAB_IDS.includes(state.tab) ? state.tab : TAB_IDS[0];
@@ -1885,7 +1885,7 @@ function makeStandardScreen({ kino: kino2, name, nameEn, nameStyle = null, logo 
       const failed = { ...state.failed || {} };
       if (next.startsWith("meta:")) {
         const tab = next.slice(5);
-        const m = memo.get(tab);
+        const m = memo2.get(tab);
         if (!m) return { state: { pending: rest } };
         const ask = (x) => ({ id: x.id, title: x.title, kind: x.kind, ...x.year !== void 0 ? { year: x.year } : {} });
         const noOwnSlides = m.data.slides.length === 0;
@@ -1999,7 +1999,9 @@ var PILL_H = 40;
 var SEARCH_RIGHT = 56;
 var TV_RIGHT = 96;
 var SIZES = [16, 24, 32, 40, 48, 64, 80, 96, 120, 160, 200, 240, 320, 400, 480, 560, 640];
+var SPACES = [0, 4, 8, 12, 16, 24, 32, 48];
 var snap = (n) => SIZES.find((x) => x >= n) || SIZES[SIZES.length - 1];
+var sp = (n) => SPACES.find((x) => x >= n) || SPACES[SPACES.length - 1];
 var SECTIONS = [
   { id: "home", label: "Inicio", labelEn: "Home" },
   { id: "kind.m", label: "Pel\xEDculas", labelEn: "Movies" },
@@ -2070,10 +2072,7 @@ function shell(ctx, { section: section2 = "home", body, root = {}, inset = true 
   const fill2 = { top: 0, left: 0, right: 0, bottom: 0 };
   if (c.immersive) {
     const head = tv ? PILL_TOP + 56 : top + PILL_H + PILL_TOP;
-    const content = { type: "Column", key: "cineBody", positioned: fill2, children: [
-      ...inset ? [{ type: "Spacer", key: "cineTop", h: snap(head) }] : [],
-      { type: "Column", key: "cineContent", flex: 1, children: nodes }
-    ] };
+    const content = { type: "Column", key: "cineBody", positioned: fill2, children: inset ? [{ type: "Spacer", key: "cineTop", h: snap(head) }, { type: "Column", key: "cineContent", flex: 1, children: nodes }] : nodes };
     const floating = tv ? [{ ...tvNav(section2), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }] : [pill(top, insets.left + 12), searchHolder(top, insets.right + SEARCH_RIGHT)];
     return { type: "Scaffold", immersive: true, ...root, body: { type: "Stack", key: "cine", children: [content, ...floating] } };
   }
@@ -2096,6 +2095,187 @@ function menuBody() {
     { type: "Text", key: "menuTitle", text: "Men\xFA", textEn: "Menu", style: "h4" },
     ...SECTIONS.map((s) => ({ type: "TextButton", key: "menu-" + s.id, ...twin2(s.label, s.labelEn), onPressed: "nav." + s.id }))
   ] };
+}
+
+// src/ui/hero.js
+var MAX_HERO = 5;
+var HERO_H = 480;
+var KIND_ROW = { m: "home.2", s: "home.3" };
+var KIND_NAME = { movie: ["Pel\xEDcula", "Movie"], series: ["Serie", "Series"] };
+function trendingOf(data, kind) {
+  const rows = data && Array.isArray(data.rows) ? data.rows : [];
+  const want = kind === "m" ? "movie" : kind === "s" ? "series" : null;
+  for (const id of [KIND_ROW[kind], "home.1"]) {
+    const row = id && rows.find((r) => r.id === id);
+    const items = row ? row.items.filter((c) => !want || c.kind === want) : [];
+    if (items.length) return items;
+  }
+  return [];
+}
+function heroSlides(data, kind) {
+  const want = kind === "m" ? "movie" : kind === "s" ? "series" : null;
+  const withPic = (l) => l.filter((c) => c && c.backdrop);
+  let list = withPic(trendingOf(data, kind));
+  let curated = list.length > 0;
+  if (!curated) list = withPic((data && Array.isArray(data.fresh) ? data.fresh : []).filter((c) => !want || c.kind === want));
+  const genre = data && data.genre ? data.genre : {};
+  return list.slice(0, MAX_HERO).map((c, i) => {
+    const [kes, ken] = KIND_NAME[c.kind] || KIND_NAME.movie;
+    const g = genre[c.id] ? genre[c.id] : 0;
+    return {
+      id: c.id,
+      ref: c.ref,
+      kind: c.kind,
+      title: c.title,
+      backdrop: c.backdrop,
+      g,
+      sub: [kes, c.year, g ? nameOf(g, true) : null].filter(Boolean).join(" \xB7 "),
+      subEn: [ken, c.year, g ? nameOf(g, false) : null].filter(Boolean).join(" \xB7 "),
+      tag: curated ? `TENDENCIA #${i + 1}` : "NUEVO",
+      tagEn: curated ? `TRENDING #${i + 1}` : "NEW"
+    };
+  });
+}
+var twin3 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
+var titleGo = (s) => ({ ref: s.ref, kind: s.kind, id: s.id, title: s.title });
+var FILL = { top: 0, left: 0, right: 0, bottom: 0 };
+function slide(s, c) {
+  const pad = (side) => 20 + c.insets[side];
+  return { type: "Stack", key: "slide-" + s.id, h: HERO_H, onTap: { go: { title: titleGo(s) } }, children: [
+    { type: "Image", key: "slideImage-" + s.id, url: s.backdrop, fit: "cover", alt: s.title, altEn: s.title, positioned: FILL },
+    ...[[240, 0.3], [160, 0.3], [88, 0.4]].map(([h, o], i) => ({ type: "Stack", key: `scrim${i}-${s.id}`, background: "surface", opacity: o, positioned: { left: 0, right: 0, bottom: 0, height: h } })),
+    { type: "Column", key: "slideText-" + s.id, gap: 12, positioned: { left: pad("left"), right: pad("right"), bottom: 16 }, children: [
+      { type: "Row", key: "slideChips-" + s.id, gap: 8, crossAxisAlignment: "center", children: [
+        { type: "Row", key: "slideTagBox-" + s.id, padding: { x: 8, y: 4 }, radius: "small", background: "primary", children: [
+          { type: "Text", key: "slideTag-" + s.id, style: "label", bold: true, ...twin3(s.tag, s.tagEn) }
+        ] },
+        { type: "Text", key: "slideSub-" + s.id, style: "caption", color: "muted", maxLines: 1, text: s.sub, textEn: s.subEn }
+      ] },
+      { type: "Text", key: "slideTitle-" + s.id, style: "h1", bold: true, maxLines: 2, text: s.title, textEn: s.title },
+      { type: "Row", key: "slideButtons-" + s.id, gap: 8, crossAxisAlignment: "center", children: [
+        { type: "ElevatedButton", key: "watch-" + s.id, flex: 1, icon: "play", ...twin3("Ver ahora", "Watch now", "labelText"), onPressed: { go: { play: titleGo(s) } } },
+        { type: "TextButton", key: "info-" + s.id, ...twin3("M\xE1s info", "More info", "labelText"), onPressed: { go: { title: titleGo(s) } } }
+      ] }
+    ] }
+  ] };
+}
+function heroView(ctx, slides) {
+  const c = caps(ctx);
+  const nodes = slides.map((s) => slide(s, c));
+  return nodes.length === 1 ? nodes[0] : { type: "PageView", key: "hero" + nodes.length, autoPlayMs: 6e3, h: HERO_H, children: nodes };
+}
+var heroSkeleton2 = () => ({ type: "Skeleton", key: "heroSkeleton", shape: "block", height: HERO_H });
+
+// src/ui/rows.js
+var TOP_N = 10;
+var MOODS = [
+  [13, "Para re\xEDr", "To laugh"],
+  [10, "Adrenalina", "Adrenaline"],
+  [19, "Miedo", "Fear"],
+  [22, "Romance", "Romance"],
+  [17, "Fantas\xEDa", "Fantasy"],
+  [23, "Ciencia ficci\xF3n", "Sci-fi"]
+];
+var MOOD_ROLES = ["primaryContainer", "surfaceVariant", "primaryContainer", "surfaceVariant", "primaryContainer", "surfaceVariant"];
+var twin4 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
+var slug = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, "_");
+var heading = (key, es, en) => ({ type: "Text", key, style: "h5", bold: true, ...twin4(es, en) });
+function top10(data, kind) {
+  const items = trendingOf(data, kind);
+  return items.length >= TOP_N ? items.slice(0, TOP_N) : [];
+}
+var moodTiles = () => MOODS.map(([code, label2, labelEn]) => ({ label: label2, labelEn, code }));
+var railItems = (items, wide = false) => {
+  const all = wide && items.every((i) => i.backdrop);
+  return items.map((i) => all || !i.backdrop ? i : (({ backdrop, ...rest }) => rest)(i));
+};
+function railNode(row, { wide = false } = {}) {
+  return {
+    type: "titleRail",
+    key: "rail-" + slug(row.id),
+    title: row.title,
+    titleEn: row.titleEn || row.title,
+    ...row.ref ? { ref: row.ref } : {},
+    items: railItems(row.items, wide)
+  };
+}
+var titleGo2 = (c) => ({ ref: c.ref, kind: c.kind, id: c.id, title: c.title });
+function top10Node(items) {
+  const cell = (c, i) => ({ type: "Row", key: "top-" + c.id, gap: 0, crossAxisAlignment: "end", onTap: { go: { title: titleGo2(c) } }, children: [
+    { type: "Text", key: "topN-" + c.id, style: "hero", bold: true, color: "muted", text: String(i + 1), textEn: String(i + 1) },
+    ...c.poster || c.backdrop ? [{ type: "Image", key: "topPoster-" + c.id, url: c.poster || c.backdrop, aspect: "2:3", fit: "cover", h: 160, radius: "medium", alt: c.title, altEn: c.title }] : []
+  ] });
+  return { type: "Column", key: "top10", gap: 8, children: [
+    heading("top10Title", "Top 10 de la semana", "This week's Top 10"),
+    { type: "SingleChildScrollView", key: "top10Scroll", direction: "horizontal", children: [{ type: "Row", key: "top10Row", gap: 16, children: items.map(cell) }] }
+  ] };
+}
+function moodsNode() {
+  const tile = (m, i) => ({
+    type: "Column",
+    key: "mood-" + m.code,
+    w: 160,
+    h: 80,
+    radius: "medium",
+    background: MOOD_ROLES[i % MOOD_ROLES.length],
+    align: "center",
+    justify: "center",
+    onTap: { go: { browse: { ref: "browse:g:a:" + m.code, title: nameOf(m.code, true), titleEn: nameOf(m.code, false) } } },
+    children: [{ type: "Text", key: "moodLabel-" + m.code, style: "h5", bold: true, textAlign: "center", ...twin4(m.label, m.labelEn) }]
+  });
+  return { type: "Column", key: "moods", gap: 8, children: [
+    heading("moodsTitle", "\xBFQu\xE9 te provoca?", "What are you in the mood for?"),
+    { type: "SingleChildScrollView", key: "moodsScroll", direction: "horizontal", children: [{ type: "Row", key: "moodsRow", gap: 8, children: moodTiles().map(tile) }] }
+  ] };
+}
+function homeRows(data, kind) {
+  const rows = data && Array.isArray(data.rows) ? data.rows : [];
+  const by = (id) => rows.find((r) => r.id === id);
+  const out = [];
+  const seen = by("seen");
+  if (seen && seen.items.length) out.push(railNode(seen, { wide: true }));
+  const top = top10(data, kind);
+  if (top.length) out.push(top10Node(top));
+  const news = by("home.4");
+  if (news && news.items.length) out.push(railNode(news));
+  out.push(moodsNode());
+  const premieres = by("home.5");
+  if (premieres && premieres.items.length) out.push(railNode(premieres));
+  const used = /* @__PURE__ */ new Set(["seen", "home.1", "home.4", "home.5"]);
+  for (const r of rows) if (!used.has(r.id) && !/^home\./.test(r.id) && r.items.length) out.push(railNode(r));
+  return out;
+}
+
+// src/ui/home.js
+var HOME_TICK = "homeTick";
+var HOME_RETRY = "homeRetry";
+var LOAD_MS = 1e3;
+var railSkeleton2 = (n) => ({ type: "Column", key: "skel" + n, gap: 8, children: [
+  { type: "Skeleton", key: `skelT${n}`, shape: "line", width: 120 },
+  { type: "Row", key: `skelR${n}`, gap: 12, children: [1, 2, 3].map((i) => ({ type: "Skeleton", key: `sk${n}c${i}`, shape: "card", flex: 1 })) }
+] });
+function homeView(ctx, data, { section: section2 = "home", kind } = {}) {
+  const c = caps(ctx);
+  const state = ctx && ctx.state || {};
+  const side = { top: 0, bottom: 0, start: sp(16 + c.insets.left), end: sp(16 + c.insets.right) };
+  const slides = data ? heroSlides(data, kind) : [];
+  const failed = !data && state.homeFailed === true;
+  const head = slides.length ? heroView(ctx, slides) : data || failed ? { type: "Spacer", key: "heroGap", h: snap(c.insets.top + 56) } : heroSkeleton2();
+  const rows = data ? homeRows(data, kind) : failed ? [{
+    type: "MaterialBanner",
+    key: "loadFailed",
+    role: "error",
+    text: "No pudimos cargar el cat\xE1logo.",
+    textEn: "We could not load the catalog.",
+    action: { label: "Reintentar", labelEn: "Retry", onTap: HOME_RETRY }
+  }] : [railSkeleton2(1), railSkeleton2(2)];
+  const body = { type: "SingleChildScrollView", key: "home-scroll", flex: 1, children: [
+    head,
+    { type: "Column", key: "homeRows", gap: 24, padding: side, crossAxisAlignment: "stretch", children: rows },
+    { type: "Spacer", key: "homeEnd", h: snap(c.insets.bottom + 16) }
+  ] };
+  const root = state.homeLoad ? { every: { ms: LOAD_MS, event: HOME_TICK } } : {};
+  return shell(ctx, { section: section2, body, root, inset: false });
 }
 
 // src/data/rows.js
@@ -2233,6 +2413,15 @@ function seenSpec(hidden, kind, cats) {
   for (const x of list) if (x.kind === "s" && x.s != null && x.e != null) badges[x.id] = (isEs() ? "T" : "S") + `${x.s} \xB7 E${x.e}`;
   return { id: "seen", title: "Seguir viendo", titleEn: "Continue watching", ids: list.map((x) => x.id), only: kind || "", has: cats || null, min: 1, badges };
 }
+function latestBadge(m) {
+  if (!m || m.k !== "s" || typeof m.e !== "string") return "";
+  let best = null;
+  for (const k of m.e.split(",")) {
+    const [a, b] = k.split(".").map(Number);
+    if (Number.isFinite(a) && Number.isFinite(b) && (!best || a > best[0] || a === best[0] && b > best[1])) best = [a, b];
+  }
+  return best ? (isEs() ? "T" : "S") + `${best[0]} \xB7 E${best[1]}` : "";
+}
 var rowIds = (bucket, hidden) => pick(bucket, hidden, HOME_ROW, MIN_OK);
 function genreNames(B, prefix, min = MIN_GENRE) {
   const size = (code) => {
@@ -2252,9 +2441,13 @@ async function dress(specs, candidates = []) {
     const m = byId.get(i);
     return !!m && (!spec.only || m.k === spec.only) && (!spec.has || codesOf(m.g).some((c) => spec.has.includes(c)));
   };
-  const rows = specs.map(({ ids, only, has: has2, min, badges, ...r }) => {
+  const rows = specs.map(({ ids, only, has: has2, min, badges, badge, ...r }) => {
     const spec = { only, has: has2 };
-    const items = ids.filter((i) => fits(spec, i)).slice(0, HOME_ROW).map((i) => badges && badges[i] ? { ...card(byId.get(i)), badges: [badges[i]] } : card(byId.get(i)));
+    const items = ids.filter((i) => fits(spec, i)).slice(0, HOME_ROW).map((i) => {
+      const m = byId.get(i);
+      const b = badges && badges[i] ? badges[i] : badge ? badge(m) : "";
+      return b ? { ...card(m), badges: [b] } : card(m);
+    });
     return { ...r, items, need: min || 1 };
   }).filter((r) => r.items.length >= r.need).map(({ need, ...r }) => r);
   if (status().ready && specs.some((s) => s.id === "seen")) {
@@ -2268,12 +2461,78 @@ async function dress(specs, candidates = []) {
     }
   }
   const slides = candidates.map((i) => byId.get(i)).filter((m) => m && m.b).slice(0, SLIDES).map(card);
-  return { rows, slides };
+  return { rows, slides, byId };
 }
 function slideIds(bucket, hidden) {
   const [o, r] = bucket;
   const keep = (l) => (hidden ? l.filter((i) => !hidden.has(i)) : l).slice(0, SLIDE_CANDIDATES);
   return [...keep(o), ...keep(r)];
+}
+
+// src/data/home.js
+var KEY2 = "ui1:home";
+var MAX_AGE_MS = 10 * 60 * 1e3;
+var MAX_CHARS = 1e5;
+var CURATED = /* @__PURE__ */ new Set(["home.1", "home.4", "home.5"]);
+var memo = (
+  /** @type {HomeData | null} */
+  null
+);
+var seenAt = () => {
+  const l = seenList();
+  return l.length ? Number(l[0].at) || 0 : 0;
+};
+function readHome2() {
+  if (memo) return memo;
+  const d = stored(KEY2, null);
+  if (d && Array.isArray(d.rows) && Array.isArray(d.fresh)) memo = d;
+  return memo;
+}
+function homeStale() {
+  const d = readHome2();
+  return !d || Date.now() - Number(d.at) > MAX_AGE_MS || d.seenAt !== seenAt() || d.hidden !== hiddenSet().size;
+}
+var genreOf = (m) => codesOf(m.g).find((c) => !isCat(c)) || 0;
+async function loadHome() {
+  const B = stored("buckets", {});
+  const hidden = hiddenSet();
+  const M = recentBucket(B, "m"), S = recentBucket(B, "s");
+  const specs = [
+    seenSpec(hidden, "", null),
+    ...curatedSpecs(hidden, null).filter((s) => CURATED.has(s.id)).map((s) => s.id === "home.4" ? { ...s, badge: latestBadge } : s),
+    { id: "recent", title: "Pel\xEDculas reci\xE9n agregadas", titleEn: "Recently added movies", ref: "browse:recent", ids: rowIds(M, hidden) },
+    { id: "recentTv", title: "Series reci\xE9n agregadas", titleEn: "Recently added series", ref: "browse:recentTv", ids: rowIds(S, hidden) },
+    ...CATS.map((c) => ({
+      id: "cat." + c,
+      title: nameOf(c, true),
+      titleEn: nameOf(c, false),
+      ref: "browse:g:a:" + c,
+      ids: rowIds(merge(bucketOf(B, c + ":m"), bucketOf(B, c + ":s")), hidden)
+    }))
+  ];
+  const a = slideIds(M, hidden), b = slideIds(S, hidden);
+  const candidates = [];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if (i < a.length) candidates.push(a[i]);
+    if (i < b.length) candidates.push(b[i]);
+  }
+  const { rows, slides, byId } = await dress(specs, candidates);
+  const genre = {};
+  const lead = [...(rows.find((r) => r.id === "home.1") || { items: [] }).items, ...slides];
+  for (const c of lead) {
+    const m = byId.get(c.ref.slice(2));
+    const g = m ? genreOf(m) : 0;
+    if (g) genre[c.id] = g;
+  }
+  const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, rows, fresh: slides, genre };
+  memo = data;
+  try {
+    let text = JSON.stringify(data);
+    if (text.length > MAX_CHARS) text = JSON.stringify({ ...data, rows: data.rows.slice(0, 6) });
+    if (text.length <= MAX_CHARS) kino.storage.set(KEY2, text);
+  } catch {
+  }
+  return data;
 }
 
 // src/plugin.js
@@ -2760,6 +3019,7 @@ async function catalogView(c, settings) {
   const section2 = typeof (c.state || {}).section === "string" ? c.state.section : "home";
   const root = section2 === "home" ? {} : { onBack: "nav.home" };
   if (section2 === "menu") return shell(c, { section: section2, body: menuBody(), root });
+  if (section2 === "home" && (c.device || "phone") !== "tv") return homeView(c, readHome2());
   const t2 = await standard().screen(c);
   if (t2 && t2.every) root.every = t2.every;
   return shell(c, { section: section2, body: t2.body, root });
@@ -2770,6 +3030,7 @@ function tabOfSection(section2) {
   return (tabs.find((x) => x.id === want) || tabs[0]).id;
 }
 async function navigate(ev, section2) {
+  if (section2 === "home") return { state: { section: section2, homeLoad: homeStale(), homeFailed: false } };
   if (section2 === "explore") return { route: { push: "explore" }, state: { ex: exState(ev && ev.state) } };
   if (section2 === "menu") return { state: { section: section2 } };
   if (section2 === "seen") return { state: { section: section2 } };
@@ -2884,7 +3145,7 @@ var progressNow = () => {
 };
 async function ready(ev, extra = {}) {
   const o = await standard().screenEvent({ ...ev, name: "open" });
-  return { state: { ...extra, ready: true, ...o && o.state || {} } };
+  return { state: { ...extra, ready: true, ...o && o.state || {}, ...homeStale() ? { homeLoad: true } : {} } };
 }
 async function screenEvent(ev) {
   const raw = ev && (ev.name != null ? ev.name : ev.event);
@@ -2918,7 +3179,7 @@ async function screenEvent(ev) {
           if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...importFlags() } };
           if (kino.storage.get("seq") === seq) return { state: { catchUp: false, retry: 0, wait: 0, ...importFlags() } };
           const o = await standard().screenEvent({ ...ev, name: "retry" });
-          return { state: { catchUp: false, retry: 0, wait: 0, ...importFlags(), ...o && o.state || {} } };
+          return { state: { catchUp: false, retry: 0, wait: 0, ...importFlags(), ...o && o.state || {}, homeLoad: true } };
         } catch (e) {
           try {
             kino.log("catchUp failed: " + (e && (e.code || e.message) || e));
@@ -2960,6 +3221,19 @@ async function screenEvent(ev) {
       }
       case "close_screen":
         return { close: true };
+      case HOME_TICK:
+        try {
+          await loadHome();
+          return { state: { homeLoad: false, homeFailed: false } };
+        } catch (e) {
+          try {
+            kino.log("home failed: " + (e && (e.code || e.message) || e));
+          } catch {
+          }
+          return { state: { homeLoad: false, homeFailed: true } };
+        }
+      case HOME_RETRY:
+        return { state: { homeLoad: true, homeFailed: false } };
       default:
         if (navSection(name)) return navigate(ev, navSection(name));
         if (typeof name === "string" && Object.hasOwn(EX_EVENTS, name)) {

@@ -146,6 +146,17 @@ export function seenSpec(hidden, kind, cats) {
   return { id: "seen", title: "Seguir viendo", titleEn: "Continue watching", ids: list.map((x) => x.id), only: kind || "", has: cats || null, min: 1, badges };
 }
 
+/** "T2 · E5" of a series' latest episode (its record's episode keys "S.E"), or "" for a movie or a record with none kept in it. */
+export function latestBadge(m) {
+  if (!m || m.k !== "s" || typeof m.e !== "string") return "";
+  let best = null;
+  for (const k of m.e.split(",")) {
+    const [a, b] = k.split(".").map(Number);
+    if (Number.isFinite(a) && Number.isFinite(b) && (!best || a > best[0] || (a === best[0] && b > best[1]))) best = [a, b];
+  }
+  return best ? (isEs() ? "T" : "S") + `${best[0]} · E${best[1]}` : "";
+}
+
 /** A row's ids, of a bucket: the ok ones first, completed with the newest when there are few; never a title that failed here. */
 export const rowIds = (bucket, hidden) => pick(bucket, hidden, HOME_ROW, MIN_OK);
 
@@ -168,9 +179,13 @@ export async function dress(specs, candidates = []) {
   const byId = new Map((await titles(all)).map((m) => [m.i, m]));
   const cardsOf = (ids) => ids.map((i) => byId.get(i)).filter(Boolean).map(card);
   const fits = (spec, i) => { const m = byId.get(i); return !!m && (!spec.only || m.k === spec.only) && (!spec.has || codesOf(m.g).some((c) => spec.has.includes(c))); };
-  const rows = specs.map(({ ids, only, has, min, badges, ...r }) => {
+  const rows = specs.map(({ ids, only, has, min, badges, badge, ...r }) => {
     const spec = { only, has };
-    const items = ids.filter((i) => fits(spec, i)).slice(0, HOME_ROW).map((i) => (badges && badges[i] ? { ...card(byId.get(i)), badges: [badges[i]] } : card(byId.get(i))));
+    const items = ids.filter((i) => fits(spec, i)).slice(0, HOME_ROW).map((i) => {
+      const m = byId.get(i);
+      const b = badges && badges[i] ? badges[i] : badge ? badge(m) : "";
+      return b ? { ...card(m), badges: [b] } : card(m);
+    });
     return { ...r, items, need: min || 1 };
   }).filter((r) => r.items.length >= r.need).map(({ need, ...r }) => r);
   // a title that left the catalog leaves the history too
@@ -180,7 +195,7 @@ export async function dress(specs, candidates = []) {
     if (kept.length !== seen.length) { try { kino.storage.set(SEEN_KEY, JSON.stringify(kept)); } catch { /* no storage */ } }
   }
   const slides = candidates.map((i) => byId.get(i)).filter((m) => m && m.b).slice(0, SLIDES).map(card);
-  return { rows, slides };
+  return { rows, slides, byId };
 }
 /** The ids a slider reads: ok first, then the newest, hidden ones left out. */
 export function slideIds(bucket, hidden) {

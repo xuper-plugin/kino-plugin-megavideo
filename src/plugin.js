@@ -19,6 +19,8 @@ import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
 import { shell, menuBody, navSection } from "./ui/shell.js";
+import { homeView, HOME_TICK, HOME_RETRY } from "./ui/home.js";
+import { readHome, loadHome, homeStale } from "./data/home.js";
 import { isEs, MIN_GENRE, stored, hiddenSet, noteFailed, forgetFailed, bucketOf, recentBucket, unique, getAll, titles, yearOf, idsOf, genresOf, card, cards, HOME_ROW_NAMES, curatedRows, curatedSpecs, noteSeen, seenSpec, rowIds, genreNames, genreSpec, dress, slideIds } from "./data/rows.js";
 
 // ---- texts ----
@@ -555,6 +557,8 @@ async function catalogView(c, settings) {
   // Back from any section but the first goes to the first (Kino closes the screen by itself when this call fails)
   const root = section === "home" ? {} : { onBack: "nav.home" };
   if (section === "menu") return shell(c, { section, body: menuBody(), root });
+  // the phone's home is the Cine home (its data is loaded by the homeTick event); the TV and the other sections come later
+  if (section === "home" && (c.device || "phone") !== "tv") return homeView(c, readHome());
   const t = await standard().screen(c);
   if (t && t.every) root.every = t.every;
   return shell(c, { section, body: t.body, root });
@@ -569,6 +573,7 @@ function tabOfSection(section) {
 
 /** A "nav.<section>" event: Explorar is its own route, the menu is a section, the others pick a section (and its std tab). */
 async function navigate(ev, section) {
+  if (section === "home") return { state: { section, homeLoad: homeStale(), homeFailed: false } };
   if (section === "explore") return { route: { push: "explore" }, state: { ex: exState(ev && ev.state) } };
   if (section === "menu") return { state: { section } };
   if (section === "seen") return { state: { section } };
@@ -678,7 +683,7 @@ const progressNow = () => { const s = status(); return s.total ? Math.min(1, s.c
 /** The catalog is ready: std's own `open` (the tab to load) merged with this plugin's flags. */
 async function ready(ev, extra = {}) {
   const o = await standard().screenEvent({ ...ev, name: "open" });
-  return { state: { ...extra, ready: true, ...((o && o.state) || {}) } };
+  return { state: { ...extra, ready: true, ...((o && o.state) || {}), ...(homeStale() ? { homeLoad: true } : {}) } };
 }
 
 export async function screenEvent(ev) {
@@ -712,7 +717,7 @@ export async function screenEvent(ev) {
           if (kino.storage.get("seq") === seq) return { state: { catchUp: false, retry: 0, wait: 0, ...importFlags() } };
           // changes were applied: the loaded rows are read again, so the new titles show without reopening
           const o = await standard().screenEvent({ ...ev, name: "retry" });
-          return { state: { catchUp: false, retry: 0, wait: 0, ...importFlags(), ...((o && o.state) || {}) } };
+          return { state: { catchUp: false, retry: 0, wait: 0, ...importFlags(), ...((o && o.state) || {}), homeLoad: true } };
         } catch (e) {
           try { kino.log("catchUp failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
           if (status().importing) {
@@ -749,6 +754,13 @@ export async function screenEvent(ev) {
       }
       case "close_screen":
         return { close: true };
+      case HOME_TICK:
+        try { await loadHome(); return { state: { homeLoad: false, homeFailed: false } }; } catch (e) {
+          try { kino.log("home failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
+          return { state: { homeLoad: false, homeFailed: true } };
+        }
+      case HOME_RETRY:
+        return { state: { homeLoad: true, homeFailed: false } };
       default:
         if (navSection(name)) return navigate(ev, navSection(name));
         if (typeof name === "string" && Object.hasOwn(EX_EVENTS, name)) {

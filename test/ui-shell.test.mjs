@@ -171,11 +171,11 @@ test("routing: the resolver gate and settings stay std's; the catalog goes throu
 });
 
 test("routing: without the caps the catalog screen is the merged-bar layout, and the body's timer survives", async () => {
-  const state = await ready({ pending: ["movies"] });
+  const state = await ready({ pending: ["movies"], section: "kind.m" });
   const tree = await screen({ state, ...phoneCtx(false), installed, route: main });
   assert.ok(!tree.immersive);
   assert.equal(tree.appBar.mergeWithKinoBar, true);
-  assert.equal(tree.every && tree.every.event, "tick", "std's poll while a tab loads");
+  assert.equal(tree.every && tree.every.event, "tick", "std's poll while a tab loads (the sections have no own view yet)");
 });
 
 test("routing: the catalog gate keeps its own bar and no shell", async () => {

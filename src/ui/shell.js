@@ -15,7 +15,11 @@ const PILL_H = 40;
 const SEARCH_RIGHT = 56; // dp from the edge (past the insets): Kino's 40 dp Close sits at the corner, Search to its left
 const TV_RIGHT = 96; // the nav stops short of Kino's Close
 const SIZES = [16, 24, 32, 40, 48, 64, 80, 96, 120, 160, 200, 240, 320, 400, 480, 560, 640]; // Kino's size scale (a `h` off it is dropped)
-const snap = (n) => SIZES.find((x) => x >= n) || SIZES[SIZES.length - 1];
+const SPACES = [0, 4, 8, 12, 16, 24, 32, 48]; // Kino's spacing scale (a padding or gap off it is dropped)
+/** The smallest size of Kino's scale that is at least `n` dp (for `h`, `w`, a Spacer). */
+export const snap = (n) => SIZES.find((x) => x >= n) || SIZES[SIZES.length - 1];
+/** The smallest step of Kino's spacing scale that is at least `n` dp (for a padding or a gap). */
+export const sp = (n) => SPACES.find((x) => x >= n) || SPACES[SPACES.length - 1];
 
 /** The menu's destinations, in order; `id` is the section (state.section) and the event is "nav." + id. */
 export const SECTIONS = [
@@ -77,10 +81,10 @@ export function shell(ctx, { section = "home", body, root = {}, inset = true } =
 
   if (c.immersive) {
     const head = tv ? PILL_TOP + 56 : top + PILL_H + PILL_TOP;
-    const content = { type: "Column", key: "cineBody", positioned: fill, children: [
-      ...(inset ? [{ type: "Spacer", key: "cineTop", h: snap(head) }] : []),
-      { type: "Column", key: "cineContent", flex: 1, children: nodes },
-    ] };
+    // inset:false hands the body's nodes to the column itself (one level less: a body that runs edge to edge needs the depth)
+    const content = { type: "Column", key: "cineBody", positioned: fill, children: inset
+      ? [{ type: "Spacer", key: "cineTop", h: snap(head) }, { type: "Column", key: "cineContent", flex: 1, children: nodes }]
+      : nodes };
     const floating = tv
       ? [{ ...tvNav(section), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }]
       : [pill(top, insets.left + 12), searchHolder(top, insets.right + SEARCH_RIGHT)];
