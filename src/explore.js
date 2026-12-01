@@ -6,6 +6,7 @@
 import { CATS, DECADES, recentYears, decadeOf, yearNum, genresOf } from "./catalog/lists.js";
 import { nameOf, isCode, isCat } from "./genres.js";
 import { shell } from "./ui/shell.js";
+import { importingRows } from "./ui/home.js";
 
 export const PAGE_N = 60; // results per page ("Más" adds this many)
 export const EX_MAX = 500; // the most Kino draws and keeps in a grid (its MAX_LIST_ITEMS): the list never grows past it
@@ -112,7 +113,7 @@ export function exploreTree({ ex, genres, items, total, now = Date.now(), ctx })
     : shown.length === 0 ? { type: "Text", key: "exNone", ...T("empty"), color: "muted", padding: 16 }
       : { type: "titleGrid", key: "exGrid", items: shown, flex: 1, onEndReached: { event: "exMore" }, done: shown.length >= Math.min(total, EX_MAX) };
   const every = items ? [] : [{ ms: 1000, event: "exLoad" }];
-  if (ctx) return shell(ctx, { section: "explore", body: [filters, body], root: every.length ? { every } : {}, leading: "back" });
+  if (ctx) return shell(ctx, { section: "explore", body: [...importingRows(ctx.state), filters, body], root: every.length ? { every } : {}, leading: "back" });
   return {
     type: "Scaffold",
     appBar: { type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false,

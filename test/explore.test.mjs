@@ -257,3 +257,17 @@ test("exactly 500 results are 500, not 'more'", async () => {
   assert.equal(count(tree), "500 títulos");
   assert.equal(grid(tree).done, true);
 });
+
+test("while the catalog imports, Explorar and Settings keep the catch-up timer (the import must not pause there), and Explorar shows the import line", async () => {
+  const { plugin } = await setup();
+  const state = { ...(await open(plugin)), catchUp: true, importing: true, importPct: 40 };
+  const on = (t) => [].concat(t.every || []).filter((e) => e.event === "catchUp");
+  const ex = await plugin.screen({ device: "phone", caps: ["immersive"], insets: { top: 0, bottom: 0, left: 0, right: 0 }, state, installed, route: explore });
+  assert.equal(on(ex).length, 1, "Explorar");
+  assert.equal(on(ex)[0].ms, 1000);
+  assert.ok(nodes(ex).some((n) => n.key === "importing" && /40 %/.test(n.text)), "the import line");
+  const settings = await plugin.screen({ device: "phone", state, installed, route: { name: "settings", params: {} } });
+  assert.equal(on(settings).length, 1, "Settings");
+  const quiet = await plugin.screen({ device: "phone", caps: ["immersive"], state: { ...state, catchUp: false, importing: false }, installed, route: explore });
+  assert.equal(on(quiet).length, 0, "no import, no timer");
+});

@@ -533,10 +533,11 @@ export async function screen(arg) {
     if (state.syncing) return gateView(state, device, "syncing");
     if (state.syncFailed) return gateView(state, device, "failed");
   }
-  if (c.route && c.route.name === "explore" && (!c.installed || c.installed[RESOLVER_REPO]) && !state.syncing && !state.syncFailed) return exView(c);
-  const tree = await catalogView(c, settings);
-  // A usable catalog with changes still to apply: the rows are on show and a timer applies them, one step at a time.
-  if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && !settings && tree && typeof tree === "object") {
+  const inExplore = c.route && c.route.name === "explore" && (!c.installed || c.installed[RESOLVER_REPO]) && !state.syncing && !state.syncFailed;
+  const tree = inExplore ? await exView(c) : await catalogView(c, settings);
+  // A usable catalog with changes still to apply: the rows are on show and a timer applies them, one step at a time. It runs on
+  // Explorar and Settings too: the import must not pause there.
+  if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && tree && typeof tree === "object") {
     const own = { ms: state.importing ? 1000 : CATCHUP_MS, event: "catchUp" }; // Kino's floor is 1 s
     const std = tree.every ? (Array.isArray(tree.every) ? tree.every : [tree.every]) : [];
     return { ...tree, every: [...std, own] };

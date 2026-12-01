@@ -1212,6 +1212,230 @@ function shell(ctx, { section: section2 = "home", body, root = {}, inset = true,
   return { type: "Scaffold", ...root, appBar, body: { type: "Column", key: "cine", children: nodes } };
 }
 
+// src/ui/hero.js
+var MAX_HERO = 5;
+var HERO_H = 480;
+var KIND_ROW = { m: "home.2", s: "home.3" };
+var KIND_NAME = { movie: ["Pel\xEDcula", "Movie"], series: ["Serie", "Series"] };
+var LANG_NAME = { L: ["Latino", "Latin Spanish"], E: ["Castellano", "Castilian"], S: ["Subtitulado", "Subtitled"] };
+function langLine(l, es = true) {
+  return [...langsOf(l)].map((c) => LANG_NAME[c][es ? 0 : 1]).join(" \xB7 ");
+}
+function lineOf(data, c) {
+  const [kes, ken] = KIND_NAME[c.kind] || KIND_NAME.movie;
+  const g = data && data.genre && data.genre[c.id] ? data.genre[c.id] : 0;
+  const l = data && data.lang ? data.lang[c.id] : "";
+  return {
+    g,
+    sub: [kes, c.year, g ? nameOf(g, true) : null].filter(Boolean).join(" \xB7 "),
+    subEn: [ken, c.year, g ? nameOf(g, false) : null].filter(Boolean).join(" \xB7 "),
+    langs: langLine(l, true),
+    langsEn: langLine(l, false)
+  };
+}
+function trendingOf(data, kind) {
+  const rows = data && Array.isArray(data.rows) ? data.rows : [];
+  const want = kind === "m" ? "movie" : kind === "s" ? "series" : null;
+  for (const id of [KIND_ROW[kind], "home.1"]) {
+    const row = id && rows.find((r) => r.id === id);
+    const items = row ? row.items.filter((c) => !want || c.kind === want) : [];
+    if (items.length) return items;
+  }
+  return [];
+}
+function heroSlides(data, kind) {
+  const want = kind === "m" ? "movie" : kind === "s" ? "series" : null;
+  const withPic = (l) => l.filter((c) => c && c.backdrop);
+  let list = withPic(trendingOf(data, kind));
+  let curated = list.length > 0;
+  if (!curated) list = withPic((data && Array.isArray(data.fresh) ? data.fresh : []).filter((c) => !want || c.kind === want));
+  return list.slice(0, MAX_HERO).map((c, i) => {
+    return {
+      id: c.id,
+      ref: c.ref,
+      kind: c.kind,
+      title: c.title,
+      backdrop: c.backdrop,
+      ...lineOf(data, c),
+      tag: curated ? `TENDENCIA #${i + 1}` : "NUEVO",
+      tagEn: curated ? `TRENDING #${i + 1}` : "NEW"
+    };
+  });
+}
+var twin2 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
+var titleGo = (s) => ({ ref: s.ref, kind: s.kind, id: s.id, title: s.title });
+function watchAction(s) {
+  return { go: { play: titleGo(s) } };
+}
+var FILL = { top: 0, left: 0, right: 0, bottom: 0 };
+function slide(s, c) {
+  const pad = (side) => 20 + c.insets[side];
+  return { type: "Stack", key: "slide-" + s.id, h: HERO_H, onTap: { go: { title: titleGo(s) } }, children: [
+    { type: "Image", key: "slideImage-" + s.id, url: s.backdrop, fit: "cover", alt: s.title, altEn: s.title, positioned: FILL },
+    { type: "Image", key: "scrim-" + s.id, url: scrimDown(), fit: "cover", alt: "", altEn: "", positioned: { left: 0, right: 0, bottom: 0, height: 240 } },
+    { type: "Column", key: "slideText-" + s.id, gap: 12, positioned: { left: pad("left"), right: pad("right"), bottom: 16 }, children: [
+      { type: "Row", key: "slideTagBox-" + s.id, alignSelf: "start", padding: { x: 8, y: 4 }, radius: "small", background: "primary", children: [
+        { type: "Text", key: "slideTag-" + s.id, style: "label", bold: true, ...twin2(s.tag, s.tagEn) }
+      ] },
+      { type: "Text", key: "slideTitle-" + s.id, style: "h1", bold: true, maxLines: 2, text: s.title, textEn: s.title },
+      { type: "Text", key: "slideSub-" + s.id, style: "caption", color: "muted", maxLines: 1, text: s.sub, textEn: s.subEn },
+      ...s.langs ? [{ type: "Text", key: "slideLangs-" + s.id, style: "caption", color: "muted", maxLines: 1, text: s.langs, textEn: s.langsEn }] : [],
+      { type: "Row", key: "slideButtons-" + s.id, gap: 8, crossAxisAlignment: "center", children: [
+        { type: "ElevatedButton", key: "watch-" + s.id, flex: 1, icon: "play", ...twin2("Ver ahora", "Watch now", "labelText"), onPressed: watchAction(s) },
+        { type: "TextButton", key: "info-" + s.id, ...twin2("M\xE1s info", "More info", "labelText"), onPressed: { go: { title: titleGo(s) } } }
+      ] }
+    ] }
+  ] };
+}
+function heroView(ctx, slides) {
+  const c = caps(ctx);
+  const nodes = slides.map((s) => slide(s, c));
+  return nodes.length === 1 ? nodes[0] : { type: "PageView", key: "hero" + nodes.length, autoPlayMs: 6e3, h: HERO_H, children: nodes };
+}
+var heroSkeleton = () => ({ type: "Skeleton", key: "heroSkeleton", shape: "block", height: HERO_H });
+
+// src/ui/rows.js
+var TOP_N = 10;
+var MOODS = [
+  [13, "Para re\xEDr", "To laugh"],
+  [10, "Adrenalina", "Adrenaline"],
+  [19, "Miedo", "Fear"],
+  [22, "Romance", "Romance"],
+  [17, "Fantas\xEDa", "Fantasy"],
+  [23, "Ciencia ficci\xF3n", "Sci-fi"]
+];
+var MOOD_ROLES = ["primaryContainer", "surfaceVariant", "primaryContainer", "surfaceVariant", "primaryContainer", "surfaceVariant"];
+var twin3 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
+var slug = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, "_");
+var heading = (key, es, en) => ({ type: "Text", key, style: "h5", bold: true, ...twin3(es, en) });
+function top10(data, kind) {
+  const items = trendingOf(data, kind);
+  return items.length >= TOP_N ? items.slice(0, TOP_N) : [];
+}
+var moodTiles = () => MOODS.map(([code, label2, labelEn]) => ({ label: label2, labelEn, code }));
+var railItems = (items, wide = false) => {
+  const all = wide && items.every((i) => i.backdrop);
+  return items.map((i) => all || !i.backdrop ? i : (({ backdrop, ...rest }) => rest)(i));
+};
+function railNode(row, { wide = false, focus } = {}) {
+  const items = railItems(row.items, wide);
+  const key = "rail-" + slug(row.id);
+  const titleEn = row.titleEn || row.title;
+  if (!focus) return { type: "titleRail", key, title: row.title, titleEn, ...row.ref ? { ref: row.ref } : {}, items };
+  return { type: "Column", key, gap: 8, children: [
+    { type: "Row", key: key + "-head", gap: 8, crossAxisAlignment: "center", children: [
+      { type: "Text", key: key + "-title", style: "h5", bold: true, flex: 1, ...twin3(row.title, titleEn) },
+      ...row.ref ? [{ type: "TextButton", key: key + "-more", ...twin3("Ver todo", "See all", "labelText"), onPressed: { go: { browse: { ref: row.ref, title: row.title, titleEn } } } }] : []
+    ] },
+    { type: "SingleChildScrollView", key: key + "-row", direction: "horizontal", gap: 12, children: items.map((it, i) => ({
+      type: "titleCard",
+      key: `${key}-${it.id}`,
+      item: it,
+      size: wide ? "large" : "medium",
+      focusData: focus(row.items[i])
+    })) }
+  ] };
+}
+var titleGo2 = (c) => ({ ref: c.ref, kind: c.kind, id: c.id, title: c.title });
+function top10Node(items, { h = 160, focus } = {}) {
+  const numH = snap(h * 0.75);
+  const cell = (c, i) => {
+    const art = numberArt(i + 1);
+    return { type: "Row", key: "top-" + c.id, gap: 0, crossAxisAlignment: "end", onTap: { go: { title: titleGo2(c) } }, ...focus ? { focusData: focus(c) } : {}, children: [
+      art ? { type: "Image", key: "topN-" + c.id, url: art.url, aspect: art.aspect, fit: "contain", h: numH, alt: String(i + 1), altEn: String(i + 1) } : { type: "Text", key: "topN-" + c.id, style: "hero", bold: true, color: "muted", text: String(i + 1), textEn: String(i + 1) },
+      ...c.poster || c.backdrop ? [{ type: "Image", key: "topPoster-" + c.id, url: c.poster || c.backdrop, aspect: "2:3", fit: "cover", h, radius: "medium", alt: c.title, altEn: c.title }] : []
+    ] };
+  };
+  return { type: "Column", key: "top10", gap: 8, children: [
+    heading("top10Title", "Top 10 de la semana", "This week's Top 10"),
+    { type: "SingleChildScrollView", key: "top10Row", direction: "horizontal", gap: 16, children: items.map(cell) }
+  ] };
+}
+function moodsNode({ row = false } = {}) {
+  const tile = (m, i) => ({
+    type: "Column",
+    key: "mood-" + m.code,
+    ...row ? { w: 160 } : { fill: true },
+    h: 80,
+    radius: "medium",
+    background: MOOD_ROLES[i % MOOD_ROLES.length],
+    align: "center",
+    justify: "center",
+    onTap: { go: { browse: { ref: "browse:g:a:" + m.code, title: nameOf(m.code, true), titleEn: nameOf(m.code, false) } } },
+    children: [{ type: "Text", key: "moodLabel-" + m.code, style: "h5", bold: true, textAlign: "center", ...twin3(m.label, m.labelEn) }]
+  });
+  return { type: "Column", key: "moods", gap: 8, children: [
+    heading("moodsTitle", "\xBFQu\xE9 te provoca?", "What are you in the mood for?"),
+    row ? { type: "SingleChildScrollView", key: "moodsRow", direction: "horizontal", gap: 8, children: moodTiles().map(tile) } : { type: "GridView", key: "moodsGrid", columns: 2, gap: 8, children: moodTiles().map(tile) }
+  ] };
+}
+function homeRows(data, kind, { focus, topH, moodsRow = false } = {}) {
+  const rows = data && Array.isArray(data.rows) ? data.rows : [];
+  const by = (id) => rows.find((r) => r.id === id);
+  const out = [];
+  const seen = by("seen");
+  if (seen && seen.items.length) out.push(railNode(seen, { wide: true, focus }));
+  const top = top10(data, kind);
+  if (top.length) out.push(top10Node(top, { ...topH ? { h: topH } : {}, focus }));
+  const news = by("home.4");
+  if (news && news.items.length) out.push(railNode(news, { focus }));
+  if (!(data && data.noMoods)) out.push(moodsNode({ row: moodsRow }));
+  const premieres = by("home.5");
+  if (premieres && premieres.items.length) out.push(railNode(premieres, { focus }));
+  const used = /* @__PURE__ */ new Set(["seen", "home.1", "home.4", "home.5"]);
+  for (const r of rows) if (!used.has(r.id) && !/^(home|sec)\./.test(r.id) && r.items.length) out.push(railNode(r, { focus }));
+  return out;
+}
+
+// src/ui/home.js
+var HOME_TICK = "homeTick";
+var HOME_RETRY = "homeRetry";
+var LOAD_MS = 1e3;
+var gen = (state) => {
+  const n = Math.trunc(Number(state && state.homeGen));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+var homeTickEvent = (state) => gen(state) > 0 ? `${HOME_TICK}.${gen(state)}` : HOME_TICK;
+var isHomeTick = (name) => /^homeTick(\.\d+)?$/.test(String(name));
+var nextHomeGen = (state) => gen(state) + 1;
+var loadRoot = (state, waiting = false) => state && state.homeLoad || waiting ? { every: { ms: LOAD_MS, event: homeTickEvent(state) } } : {};
+var railSkeleton = (n) => ({ type: "Column", key: "skel" + n, gap: 8, children: [
+  { type: "Skeleton", key: `skelT${n}`, shape: "line", width: 120 },
+  { type: "Row", key: `skelR${n}`, gap: 12, children: [1, 2, 3].map((i) => ({ type: "Skeleton", key: `sk${n}c${i}`, shape: "card", flex: 1 })) }
+] });
+var sectionRoot = (state, section2, waiting = false) => ({ ...loadRoot(state, waiting), ...section2 === "home" ? {} : { onBack: "nav.home" } });
+var pctOf = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
+var importingRows = (state) => state && state.importing ? [{
+  type: "Text",
+  key: "importing",
+  style: "caption",
+  color: "muted",
+  text: `Importando cat\xE1logo\u2026 ${pctOf(state.importPct)} %`,
+  textEn: `Importing catalog\u2026 ${pctOf(state.importPct)} %`
+}] : [];
+function homeView(ctx, data, { section: section2 = "home", kind } = {}) {
+  const c = caps(ctx);
+  const state = ctx && ctx.state || {};
+  const side = { top: 0, bottom: 0, start: sp(16 + c.insets.left), end: sp(16 + c.insets.right) };
+  const slides = data ? heroSlides(data, kind) : [];
+  const failed = !data && state.homeFailed === true;
+  const head = slides.length ? heroView(ctx, slides) : data || failed ? { type: "Spacer", key: "heroGap", h: snap(c.insets.top + 56) } : heroSkeleton();
+  const rows = [...importingRows(state), ...data ? homeRows(data, kind) : failed ? [{
+    type: "MaterialBanner",
+    key: "loadFailed",
+    role: "error",
+    text: "No pudimos cargar el cat\xE1logo.",
+    textEn: "We could not load the catalog.",
+    action: { label: "Reintentar", labelEn: "Retry", onTap: HOME_RETRY }
+  }] : [railSkeleton(1), railSkeleton(2)]];
+  const body = { type: "SingleChildScrollView", key: "home-scroll", ...c.immersive || ctx && ctx.device === "tv" ? { positioned: { top: 0, left: 0, right: 0, bottom: 0 } } : { flex: 1 }, children: [
+    head,
+    { type: "Column", key: "homeRows", gap: 24, padding: side, crossAxisAlignment: "stretch", children: rows },
+    { type: "Spacer", key: "homeEnd", h: snap(c.insets.bottom + 16) }
+  ] };
+  return shell(ctx, { section: section2, body, root: sectionRoot(state, section2, !data && !failed), inset: false });
+}
+
 // src/explore.js
 var PAGE_N = 60;
 var EX_MAX = 500;
@@ -1311,7 +1535,7 @@ function exploreTree({ ex, genres, items, total, now = Date.now(), ctx }) {
   const shown = items ? items.slice(0, ex.n) : [];
   const body = !items ? { type: "Column", key: "exWait", mainAxisAlignment: "center", children: [{ type: "Text", key: "exWaitText", ...T("loading"), color: "muted" }], flex: 1 } : shown.length === 0 ? { type: "Text", key: "exNone", ...T("empty"), color: "muted", padding: 16 } : { type: "titleGrid", key: "exGrid", items: shown, flex: 1, onEndReached: { event: "exMore" }, done: shown.length >= Math.min(total, EX_MAX) };
   const every = items ? [] : [{ ms: 1e3, event: "exLoad" }];
-  if (ctx) return shell(ctx, { section: "explore", body: [filters, body], root: every.length ? { every } : {}, leading: "back" });
+  if (ctx) return shell(ctx, { section: "explore", body: [...importingRows(ctx.state), filters, body], root: every.length ? { every } : {}, leading: "back" });
   return {
     type: "Scaffold",
     appBar: {
@@ -1438,7 +1662,7 @@ var WORDS = {
   gateInstall: ["Instalar Kino Resolver", "Install Kino Resolver"]
 };
 var fill = (s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => vars && vars[k] != null ? String(vars[k]) : m);
-function twin2(key, field = "text", vars) {
+function twin4(key, field = "text", vars) {
   const [es, en] = WORDS[key];
   const pick2 = (i) => vars && Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, Array.isArray(v) ? v[i] : v]));
   return { [field]: fill(es, pick2(0)), [field + "En"]: fill(en, pick2(1)) };
@@ -1471,7 +1695,7 @@ var tabBar = (tabs, active) => ({
   onChanged: "tab",
   tabs: tabs.map((t2) => ({ value: t2.id, label: t2.label, labelEn: t2.labelEn || t2.label }))
 });
-var iconButton2 = (key, icon, word, onPressed) => ({ type: "IconButton", key, icon, ...twin2(word, "labelText"), ...twin2(word, "tooltip"), onPressed });
+var iconButton2 = (key, icon, word, onPressed) => ({ type: "IconButton", key, icon, ...twin4(word, "labelText"), ...twin4(word, "tooltip"), onPressed });
 var searchOpenOps = (tabsInBar) => [
   { hide: "close" },
   { hide: "brand" },
@@ -1494,11 +1718,11 @@ var searchClosedOps = (tabsInBar) => [
 ];
 var leaveButton = (cfg2) => cfg2.backArrow ? iconButton2("close", "arrow_back", "back", { go: { close: true } }) : iconButton2("close", "close", "close", { go: { close: true } });
 function supportNode(device) {
-  if (device === "tv") return { type: "QrImage", key: "donate", value: SUPPORT_URL, size: "large", ...twin2("supportTv", "labelText") };
-  return { type: "ElevatedButton", key: "donate", icon: "heart", ...twin2("support", "labelText"), onPressed: { go: { url: { href: SUPPORT_URL } } } };
+  if (device === "tv") return { type: "QrImage", key: "donate", value: SUPPORT_URL, size: "large", ...twin4("supportTv", "labelText") };
+  return { type: "ElevatedButton", key: "donate", icon: "heart", ...twin4("support", "labelText"), onPressed: { go: { url: { href: SUPPORT_URL } } } };
 }
 var bar = ({ leading, title, actions = [] }) => ({ type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false, leading, title, actions });
-var railSkeleton = (n) => ({
+var railSkeleton2 = (n) => ({
   type: "Column",
   key: "skel" + n,
   gap: 8,
@@ -1508,7 +1732,7 @@ var railSkeleton = (n) => ({
     { type: "Row", gap: 12, sizes: ["medium", "expanded"], children: [1, 2, 3, 4, 5, 6].map((i) => ({ type: "Skeleton", shape: "card", key: `sk${n}w${i}`, flex: 1 })) }
   ]
 });
-var heroSkeleton = () => ({ type: "Skeleton", key: "heroSkeleton", shape: "block", height: { compact: 200, expanded: 320 } });
+var heroSkeleton2 = () => ({ type: "Skeleton", key: "heroSkeleton", shape: "block", height: { compact: 200, expanded: 320 } });
 var titleOf = (s) => ({ ref: s.ref, kind: s.kind, id: s.id, title: s.title });
 var withHeaders = (headers) => headers ? { headers } : {};
 var slideNode = (s, headers) => ({
@@ -1521,8 +1745,8 @@ var slideNode = (s, headers) => ({
   image: s.image,
   ...withHeaders(headers),
   buttons: [
-    { type: "ElevatedButton", key: "watch-" + s.id, ...twin2("watch", "labelText"), icon: "play", onPressed: { go: { play: titleOf(s) } } },
-    { type: "TextButton", key: "info-" + s.id, ...twin2("info", "labelText"), onPressed: { go: { title: titleOf(s) } } }
+    { type: "ElevatedButton", key: "watch-" + s.id, ...twin4("watch", "labelText"), icon: "play", onPressed: { go: { play: titleOf(s) } } },
+    { type: "TextButton", key: "info-" + s.id, ...twin4("info", "labelText"), onPressed: { go: { title: titleOf(s) } } }
   ]
 });
 var hero = (slides, headers) => slides.length === 1 ? slideNode(slides[0], headers) : {
@@ -1552,13 +1776,13 @@ function browseView(cfg2, { tab, data, recent, pending: pending2, failed, search
   } else if (data) {
     const h = cfg2.imageHeaders;
     if (data.slides.length > 0) body.push(hero(data.slides, h));
-    if (recent.length > 0) body.push(rail({ items: recent }, "recent", twin2("recent", "title"), h));
+    if (recent.length > 0) body.push(rail({ items: recent }, "recent", twin4("recent", "title"), h));
     for (const r of data.rails) body.push(rail(r, "rail-" + String(r.id).replace(/[^A-Za-z0-9_-]/g, "_"), null, h));
-    if (data.rails.length === 0) body.push({ type: "Text", key: "empty", ...twin2("empty"), color: "muted" });
+    if (data.rails.length === 0) body.push({ type: "Text", key: "empty", ...twin4("empty"), color: "muted" });
   } else if (failed) {
-    body.push({ type: "MaterialBanner", key: "loadFailed", role: "error", ...twin2("failed"), action: { ...twin2("retry", "label"), onTap: "retry" } });
+    body.push({ type: "MaterialBanner", key: "loadFailed", role: "error", ...twin4("failed"), action: { ...twin4("retry", "label"), onTap: "retry" } });
   } else {
-    body.push(heroSkeleton(), railSkeleton(1), railSkeleton(2), railSkeleton(3));
+    body.push(heroSkeleton2(), railSkeleton2(1), railSkeleton2(2), railSkeleton2(3));
   }
   const isBanner = (n) => !!n && (n.type === "heroCard" || n.key === "heroSkeleton" || n.type === "PageView" && String(n.key).startsWith("hero"));
   const banner = body.length > 0 && isBanner(body[0]) ? body.shift() : null;
@@ -1576,10 +1800,10 @@ function browseView(cfg2, { tab, data, recent, pending: pending2, failed, search
         flex: 1,
         kind: "search",
         maxLength: 200,
-        ...twin2("searchHint", "hintText", { name: [cfg2.name, cfg2.nameEn || cfg2.name] }),
+        ...twin4("searchHint", "hintText", { name: [cfg2.name, cfg2.nameEn || cfg2.name] }),
         onSubmitted: "search",
         trailingIcon: "search",
-        ...twin2("search", "trailingLabel"),
+        ...twin4("search", "trailingLabel"),
         onTrailingTap: "search"
       }
     ] },
@@ -1610,25 +1834,25 @@ function resultsView(cfg2, { q, order, names, pending: pending2, found, device =
   order.forEach((repo, i) => {
     const name = [names[repo] || repo, names[repo] || repo];
     if (pending2.includes(repo)) {
-      body.push({ type: "Column", key: "wait-" + i, gap: 8, children: [{ type: "Text", key: "waitText-" + i, color: "muted", ...twin2("resultsSearching", "text", { name }) }, railSkeleton(i)] });
+      body.push({ type: "Column", key: "wait-" + i, gap: 8, children: [{ type: "Text", key: "waitText-" + i, color: "muted", ...twin4("resultsSearching", "text", { name }) }, railSkeleton2(i)] });
       return;
     }
     const r = found.get(repo);
     if (!r || !r.ok) {
-      body.push({ type: "Text", key: "failed-" + i, color: "muted", ...twin2("resultsFailed", "text", { name }) });
+      body.push({ type: "Text", key: "failed-" + i, color: "muted", ...twin4("resultsFailed", "text", { name }) });
       return;
     }
     if (!r.items.length) return;
     shown++;
-    body.push(rail({ items: r.items }, "found-" + i, twin2("resultsIn", "title", { name }), cfg2.imageHeaders));
+    body.push(rail({ items: r.items }, "found-" + i, twin4("resultsIn", "title", { name }), cfg2.imageHeaders));
   });
   if (!pending2.length && shown === 0 && order.some((r) => {
     const x = found.get(r);
     return x && x.ok;
-  })) body.unshift({ type: "Text", key: "noResults", ...twin2("noResults") });
+  })) body.unshift({ type: "Text", key: "noResults", ...twin4("noResults") });
   return {
     type: "Scaffold",
-    appBar: bar({ leading: iconButton2("back", "arrow_back", "back", "back"), title: { type: "Text", key: "resultsTitle", style: "h4", ...twin2("resultsTitle", "text", { q }) } }),
+    appBar: bar({ leading: iconButton2("back", "arrow_back", "back", "back"), title: { type: "Text", key: "resultsTitle", style: "h4", ...twin4("resultsTitle", "text", { q }) } }),
     body: { type: "SingleChildScrollView", key: "results-page", children: [{ type: "Column", padding: { compact: 12, expanded: 24 }, gap: 16, children: body }] },
     ...pending2.length ? { every: { ms: 1500, event: "tick" } } : {}
   };
@@ -1649,9 +1873,9 @@ function gateView(cfg2, device = "phone") {
     type: "Scaffold",
     appBar: bar({ leading: leaveButton(cfg2), title: brand(cfg2) }),
     body: { type: "Column", key: "gate", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 24, gap: 16, children: [
-      { type: "Text", key: "gateTitle", style: "h3", ...twin2("gateTitle") },
-      { type: "Text", key: "gateText", style: "p", ...twin2("gateText", "text", { name }) },
-      { type: "ElevatedButton", key: "installResolver", ...twin2("gateInstall", "labelText"), onPressed: { go: { installPlugin: { repo: RESOLVER_REPO } } } },
+      { type: "Text", key: "gateTitle", style: "h3", ...twin4("gateTitle") },
+      { type: "Text", key: "gateText", style: "p", ...twin4("gateText", "text", { name }) },
+      { type: "ElevatedButton", key: "installResolver", ...twin4("gateInstall", "labelText"), onPressed: { go: { installPlugin: { repo: RESOLVER_REPO } } } },
       supportNode(device)
     ] }
   };
@@ -2140,230 +2364,6 @@ function makeStandardScreen({ kino: kino2, name, nameEn, nameStyle = null, logo 
 // src/logo.js
 var LOGO = "data:image/png;base64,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";
 var LOGO_ASPECT = "1:1";
-
-// src/ui/hero.js
-var MAX_HERO = 5;
-var HERO_H = 480;
-var KIND_ROW = { m: "home.2", s: "home.3" };
-var KIND_NAME = { movie: ["Pel\xEDcula", "Movie"], series: ["Serie", "Series"] };
-var LANG_NAME = { L: ["Latino", "Latin Spanish"], E: ["Castellano", "Castilian"], S: ["Subtitulado", "Subtitled"] };
-function langLine(l, es = true) {
-  return [...langsOf(l)].map((c) => LANG_NAME[c][es ? 0 : 1]).join(" \xB7 ");
-}
-function lineOf(data, c) {
-  const [kes, ken] = KIND_NAME[c.kind] || KIND_NAME.movie;
-  const g = data && data.genre && data.genre[c.id] ? data.genre[c.id] : 0;
-  const l = data && data.lang ? data.lang[c.id] : "";
-  return {
-    g,
-    sub: [kes, c.year, g ? nameOf(g, true) : null].filter(Boolean).join(" \xB7 "),
-    subEn: [ken, c.year, g ? nameOf(g, false) : null].filter(Boolean).join(" \xB7 "),
-    langs: langLine(l, true),
-    langsEn: langLine(l, false)
-  };
-}
-function trendingOf(data, kind) {
-  const rows = data && Array.isArray(data.rows) ? data.rows : [];
-  const want = kind === "m" ? "movie" : kind === "s" ? "series" : null;
-  for (const id of [KIND_ROW[kind], "home.1"]) {
-    const row = id && rows.find((r) => r.id === id);
-    const items = row ? row.items.filter((c) => !want || c.kind === want) : [];
-    if (items.length) return items;
-  }
-  return [];
-}
-function heroSlides(data, kind) {
-  const want = kind === "m" ? "movie" : kind === "s" ? "series" : null;
-  const withPic = (l) => l.filter((c) => c && c.backdrop);
-  let list = withPic(trendingOf(data, kind));
-  let curated = list.length > 0;
-  if (!curated) list = withPic((data && Array.isArray(data.fresh) ? data.fresh : []).filter((c) => !want || c.kind === want));
-  return list.slice(0, MAX_HERO).map((c, i) => {
-    return {
-      id: c.id,
-      ref: c.ref,
-      kind: c.kind,
-      title: c.title,
-      backdrop: c.backdrop,
-      ...lineOf(data, c),
-      tag: curated ? `TENDENCIA #${i + 1}` : "NUEVO",
-      tagEn: curated ? `TRENDING #${i + 1}` : "NEW"
-    };
-  });
-}
-var twin3 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
-var titleGo = (s) => ({ ref: s.ref, kind: s.kind, id: s.id, title: s.title });
-function watchAction(s) {
-  return { go: { play: titleGo(s) } };
-}
-var FILL = { top: 0, left: 0, right: 0, bottom: 0 };
-function slide(s, c) {
-  const pad = (side) => 20 + c.insets[side];
-  return { type: "Stack", key: "slide-" + s.id, h: HERO_H, onTap: { go: { title: titleGo(s) } }, children: [
-    { type: "Image", key: "slideImage-" + s.id, url: s.backdrop, fit: "cover", alt: s.title, altEn: s.title, positioned: FILL },
-    { type: "Image", key: "scrim-" + s.id, url: scrimDown(), fit: "cover", alt: "", altEn: "", positioned: { left: 0, right: 0, bottom: 0, height: 240 } },
-    { type: "Column", key: "slideText-" + s.id, gap: 12, positioned: { left: pad("left"), right: pad("right"), bottom: 16 }, children: [
-      { type: "Row", key: "slideTagBox-" + s.id, alignSelf: "start", padding: { x: 8, y: 4 }, radius: "small", background: "primary", children: [
-        { type: "Text", key: "slideTag-" + s.id, style: "label", bold: true, ...twin3(s.tag, s.tagEn) }
-      ] },
-      { type: "Text", key: "slideTitle-" + s.id, style: "h1", bold: true, maxLines: 2, text: s.title, textEn: s.title },
-      { type: "Text", key: "slideSub-" + s.id, style: "caption", color: "muted", maxLines: 1, text: s.sub, textEn: s.subEn },
-      ...s.langs ? [{ type: "Text", key: "slideLangs-" + s.id, style: "caption", color: "muted", maxLines: 1, text: s.langs, textEn: s.langsEn }] : [],
-      { type: "Row", key: "slideButtons-" + s.id, gap: 8, crossAxisAlignment: "center", children: [
-        { type: "ElevatedButton", key: "watch-" + s.id, flex: 1, icon: "play", ...twin3("Ver ahora", "Watch now", "labelText"), onPressed: watchAction(s) },
-        { type: "TextButton", key: "info-" + s.id, ...twin3("M\xE1s info", "More info", "labelText"), onPressed: { go: { title: titleGo(s) } } }
-      ] }
-    ] }
-  ] };
-}
-function heroView(ctx, slides) {
-  const c = caps(ctx);
-  const nodes = slides.map((s) => slide(s, c));
-  return nodes.length === 1 ? nodes[0] : { type: "PageView", key: "hero" + nodes.length, autoPlayMs: 6e3, h: HERO_H, children: nodes };
-}
-var heroSkeleton2 = () => ({ type: "Skeleton", key: "heroSkeleton", shape: "block", height: HERO_H });
-
-// src/ui/rows.js
-var TOP_N = 10;
-var MOODS = [
-  [13, "Para re\xEDr", "To laugh"],
-  [10, "Adrenalina", "Adrenaline"],
-  [19, "Miedo", "Fear"],
-  [22, "Romance", "Romance"],
-  [17, "Fantas\xEDa", "Fantasy"],
-  [23, "Ciencia ficci\xF3n", "Sci-fi"]
-];
-var MOOD_ROLES = ["primaryContainer", "surfaceVariant", "primaryContainer", "surfaceVariant", "primaryContainer", "surfaceVariant"];
-var twin4 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
-var slug = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, "_");
-var heading = (key, es, en) => ({ type: "Text", key, style: "h5", bold: true, ...twin4(es, en) });
-function top10(data, kind) {
-  const items = trendingOf(data, kind);
-  return items.length >= TOP_N ? items.slice(0, TOP_N) : [];
-}
-var moodTiles = () => MOODS.map(([code, label2, labelEn]) => ({ label: label2, labelEn, code }));
-var railItems = (items, wide = false) => {
-  const all = wide && items.every((i) => i.backdrop);
-  return items.map((i) => all || !i.backdrop ? i : (({ backdrop, ...rest }) => rest)(i));
-};
-function railNode(row, { wide = false, focus } = {}) {
-  const items = railItems(row.items, wide);
-  const key = "rail-" + slug(row.id);
-  const titleEn = row.titleEn || row.title;
-  if (!focus) return { type: "titleRail", key, title: row.title, titleEn, ...row.ref ? { ref: row.ref } : {}, items };
-  return { type: "Column", key, gap: 8, children: [
-    { type: "Row", key: key + "-head", gap: 8, crossAxisAlignment: "center", children: [
-      { type: "Text", key: key + "-title", style: "h5", bold: true, flex: 1, ...twin4(row.title, titleEn) },
-      ...row.ref ? [{ type: "TextButton", key: key + "-more", ...twin4("Ver todo", "See all", "labelText"), onPressed: { go: { browse: { ref: row.ref, title: row.title, titleEn } } } }] : []
-    ] },
-    { type: "SingleChildScrollView", key: key + "-row", direction: "horizontal", gap: 12, children: items.map((it, i) => ({
-      type: "titleCard",
-      key: `${key}-${it.id}`,
-      item: it,
-      size: wide ? "large" : "medium",
-      focusData: focus(row.items[i])
-    })) }
-  ] };
-}
-var titleGo2 = (c) => ({ ref: c.ref, kind: c.kind, id: c.id, title: c.title });
-function top10Node(items, { h = 160, focus } = {}) {
-  const numH = snap(h * 0.75);
-  const cell = (c, i) => {
-    const art = numberArt(i + 1);
-    return { type: "Row", key: "top-" + c.id, gap: 0, crossAxisAlignment: "end", onTap: { go: { title: titleGo2(c) } }, ...focus ? { focusData: focus(c) } : {}, children: [
-      art ? { type: "Image", key: "topN-" + c.id, url: art.url, aspect: art.aspect, fit: "contain", h: numH, alt: String(i + 1), altEn: String(i + 1) } : { type: "Text", key: "topN-" + c.id, style: "hero", bold: true, color: "muted", text: String(i + 1), textEn: String(i + 1) },
-      ...c.poster || c.backdrop ? [{ type: "Image", key: "topPoster-" + c.id, url: c.poster || c.backdrop, aspect: "2:3", fit: "cover", h, radius: "medium", alt: c.title, altEn: c.title }] : []
-    ] };
-  };
-  return { type: "Column", key: "top10", gap: 8, children: [
-    heading("top10Title", "Top 10 de la semana", "This week's Top 10"),
-    { type: "SingleChildScrollView", key: "top10Row", direction: "horizontal", gap: 16, children: items.map(cell) }
-  ] };
-}
-function moodsNode({ row = false } = {}) {
-  const tile = (m, i) => ({
-    type: "Column",
-    key: "mood-" + m.code,
-    ...row ? { w: 160 } : { fill: true },
-    h: 80,
-    radius: "medium",
-    background: MOOD_ROLES[i % MOOD_ROLES.length],
-    align: "center",
-    justify: "center",
-    onTap: { go: { browse: { ref: "browse:g:a:" + m.code, title: nameOf(m.code, true), titleEn: nameOf(m.code, false) } } },
-    children: [{ type: "Text", key: "moodLabel-" + m.code, style: "h5", bold: true, textAlign: "center", ...twin4(m.label, m.labelEn) }]
-  });
-  return { type: "Column", key: "moods", gap: 8, children: [
-    heading("moodsTitle", "\xBFQu\xE9 te provoca?", "What are you in the mood for?"),
-    row ? { type: "SingleChildScrollView", key: "moodsRow", direction: "horizontal", gap: 8, children: moodTiles().map(tile) } : { type: "GridView", key: "moodsGrid", columns: 2, gap: 8, children: moodTiles().map(tile) }
-  ] };
-}
-function homeRows(data, kind, { focus, topH, moodsRow = false } = {}) {
-  const rows = data && Array.isArray(data.rows) ? data.rows : [];
-  const by = (id) => rows.find((r) => r.id === id);
-  const out = [];
-  const seen = by("seen");
-  if (seen && seen.items.length) out.push(railNode(seen, { wide: true, focus }));
-  const top = top10(data, kind);
-  if (top.length) out.push(top10Node(top, { ...topH ? { h: topH } : {}, focus }));
-  const news = by("home.4");
-  if (news && news.items.length) out.push(railNode(news, { focus }));
-  if (!(data && data.noMoods)) out.push(moodsNode({ row: moodsRow }));
-  const premieres = by("home.5");
-  if (premieres && premieres.items.length) out.push(railNode(premieres, { focus }));
-  const used = /* @__PURE__ */ new Set(["seen", "home.1", "home.4", "home.5"]);
-  for (const r of rows) if (!used.has(r.id) && !/^(home|sec)\./.test(r.id) && r.items.length) out.push(railNode(r, { focus }));
-  return out;
-}
-
-// src/ui/home.js
-var HOME_TICK = "homeTick";
-var HOME_RETRY = "homeRetry";
-var LOAD_MS = 1e3;
-var gen = (state) => {
-  const n = Math.trunc(Number(state && state.homeGen));
-  return Number.isFinite(n) && n > 0 ? n : 0;
-};
-var homeTickEvent = (state) => gen(state) > 0 ? `${HOME_TICK}.${gen(state)}` : HOME_TICK;
-var isHomeTick = (name) => /^homeTick(\.\d+)?$/.test(String(name));
-var nextHomeGen = (state) => gen(state) + 1;
-var loadRoot = (state, waiting = false) => state && state.homeLoad || waiting ? { every: { ms: LOAD_MS, event: homeTickEvent(state) } } : {};
-var railSkeleton2 = (n) => ({ type: "Column", key: "skel" + n, gap: 8, children: [
-  { type: "Skeleton", key: `skelT${n}`, shape: "line", width: 120 },
-  { type: "Row", key: `skelR${n}`, gap: 12, children: [1, 2, 3].map((i) => ({ type: "Skeleton", key: `sk${n}c${i}`, shape: "card", flex: 1 })) }
-] });
-var sectionRoot = (state, section2, waiting = false) => ({ ...loadRoot(state, waiting), ...section2 === "home" ? {} : { onBack: "nav.home" } });
-var pctOf = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
-var importingRows = (state) => state && state.importing ? [{
-  type: "Text",
-  key: "importing",
-  style: "caption",
-  color: "muted",
-  text: `Importando cat\xE1logo\u2026 ${pctOf(state.importPct)} %`,
-  textEn: `Importing catalog\u2026 ${pctOf(state.importPct)} %`
-}] : [];
-function homeView(ctx, data, { section: section2 = "home", kind } = {}) {
-  const c = caps(ctx);
-  const state = ctx && ctx.state || {};
-  const side = { top: 0, bottom: 0, start: sp(16 + c.insets.left), end: sp(16 + c.insets.right) };
-  const slides = data ? heroSlides(data, kind) : [];
-  const failed = !data && state.homeFailed === true;
-  const head = slides.length ? heroView(ctx, slides) : data || failed ? { type: "Spacer", key: "heroGap", h: snap(c.insets.top + 56) } : heroSkeleton2();
-  const rows = [...importingRows(state), ...data ? homeRows(data, kind) : failed ? [{
-    type: "MaterialBanner",
-    key: "loadFailed",
-    role: "error",
-    text: "No pudimos cargar el cat\xE1logo.",
-    textEn: "We could not load the catalog.",
-    action: { label: "Reintentar", labelEn: "Retry", onTap: HOME_RETRY }
-  }] : [railSkeleton2(1), railSkeleton2(2)]];
-  const body = { type: "SingleChildScrollView", key: "home-scroll", ...c.immersive || ctx && ctx.device === "tv" ? { positioned: { top: 0, left: 0, right: 0, bottom: 0 } } : { flex: 1 }, children: [
-    head,
-    { type: "Column", key: "homeRows", gap: 24, padding: side, crossAxisAlignment: "stretch", children: rows },
-    { type: "Spacer", key: "homeEnd", h: snap(c.insets.bottom + 16) }
-  ] };
-  return shell(ctx, { section: section2, body, root: sectionRoot(state, section2, !data && !failed), inset: false });
-}
 
 // src/ui/tv.js
 var INFO_H = 240;
@@ -3313,9 +3313,9 @@ async function screen(arg) {
     if (state.syncing) return gateView2(state, device, "syncing");
     if (state.syncFailed) return gateView2(state, device, "failed");
   }
-  if (c.route && c.route.name === "explore" && (!c.installed || c.installed[RESOLVER_REPO]) && !state.syncing && !state.syncFailed) return exView(c);
-  const tree = await catalogView(c, settings);
-  if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && !settings && tree && typeof tree === "object") {
+  const inExplore = c.route && c.route.name === "explore" && (!c.installed || c.installed[RESOLVER_REPO]) && !state.syncing && !state.syncFailed;
+  const tree = inExplore ? await exView(c) : await catalogView(c, settings);
+  if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && tree && typeof tree === "object") {
     const own = { ms: state.importing ? 1e3 : CATCHUP_MS, event: "catchUp" };
     const std2 = tree.every ? Array.isArray(tree.every) ? tree.every : [tree.every] : [];
     return { ...tree, every: [...std2, own] };
