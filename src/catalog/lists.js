@@ -5,24 +5,24 @@
 // fill from the rest; storage stays small whatever the catalog grows to (a bucket is <= 2 * CAP ids).
 //
 //   m, s                  every movie / series
-//   m/<genre>, s/<genre>  a genre of a kind (the genre is any name of `g` that is not a category)
-//   <Cat>:m, <Cat>:s      a category of a kind (Anime, Dorama, Documental, Animados, Donghua)
-//   <Cat>/<genre>         a genre inside a category (both kinds)
+//   m/<genre>, s/<genre>  a genre of a kind (<genre>: a code of `g` that is not a category, see genres.js)
+//   <cat>:m, <cat>:s      a category (code 1-5) of a kind
+//   <cat>/<genre>         a genre inside a category (both kinds)
 
-/** The categories of origin, as `g` names them first (a title's `g`: "Anime, Acción, Aventura"). */
-export const CATS = ["Anime", "Dorama", "Documental", "Animados", "Donghua"];
+import { CATS, isCat, codesOf } from "../genres.js";
+export { CATS, isCat, codesOf };
 export const CAP = 150; // ids per part of a bucket
 
-export const genresOf = (g) => (typeof g === "string" ? g.split(",").map((s) => s.trim()).filter(Boolean) : []);
+export const genresOf = codesOf;
 
-/** The key of a kind's bucket for a name: a category's or a genre's. */
-export const kindKey = (kind, name) => (CATS.includes(name) ? `${name}:${kind}` : `${kind}/${name}`);
+/** The key of a kind's bucket for a code: a category's or a genre's. */
+export const kindKey = (kind, code) => (isCat(Number(code)) ? `${code}:${kind}` : `${kind}/${code}`);
 
 /** The buckets a title belongs to: its kind, each genre, each category and each category x genre. */
 export function bucketKeys(kind, g) {
-  const names = [...new Set(genresOf(g))];
-  const cats = names.filter((n) => CATS.includes(n));
-  const gens = names.filter((n) => !CATS.includes(n));
+  const names = genresOf(g);
+  const cats = names.filter(isCat);
+  const gens = names.filter((n) => !isCat(n));
   const keys = [kind];
   for (const x of gens) keys.push(`${kind}/${x}`);
   for (const c of cats) {

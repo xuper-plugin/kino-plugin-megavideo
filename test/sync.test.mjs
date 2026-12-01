@@ -18,7 +18,7 @@ const SMALL = { key, batch: 2, batches: 1 }; // about one title per step, so a p
 const PRE = [["https://cdn.a.test/", "cdn.a.test", null], ["https://cdn.b.test/v/", "cdn.b.test", "https://ref.test/"]];
 const IMG = ["https://img.test/p/"];
 function title(i) {
-  const g = i % 2 ? "Drama" : "Acción";
+  const g = i % 2 ? [15] : [10];
   return i % 2
     ? { i: String(i), k: "m", t: `Película ${i}`, y: 2000 + i, g, p: [0, `${i}.jpg`], s: [[0, `m${i}a.m3u8`, "L8"], [1, `m${i}b.mp4`, "E4", 900 + i]] }
     : { i: String(i), k: "s", t: `Serie ${i}`, y: 2000 + i, g, p: [0, `${i}.jpg`], e: [[1, 2, [[0, `s${i}e2.m3u8`, "S4"]]], [1, 1, [[0, `s${i}e1.m3u8`, "L8"]]]] };
@@ -34,7 +34,7 @@ function published() {
   const p1 = rel.put("base-1-part-01.json.gz.enc", partDoc(1, 1, 2, 10, ids(7, 12)), { titles: 6 });
   const c1 = rel.put("chunk-1-9-15.json.gz.enc", {
     v: 1, type: "chunk", n: 1, from: 9, to: 15, pre: PRE, img: IMG,
-    titles: [meta(1), meta(2), meta(3), { ...meta(5), g: "Comedia" }, { i: "13", k: "m", t: "Película 13", y: 2013, g: "Acción", p: [0, "13.jpg"] }],
+    titles: [meta(1), meta(2), meta(3), { ...meta(5), g: [13] }, { i: "13", k: "m", t: "Película 13", y: 2013, g: [10], p: [0, "13.jpg"] }],
     servers: [
       ["1", null, null, 0, "m1a.m3u8", "L8", 0],
       ["2", 1, 3, 0, "s2e3.m3u8", "L8", 1],
@@ -116,13 +116,13 @@ test("a new install reaches done in steps: every title and server, seq = head, l
   assert.equal(t2.e, "1.1,1.2,1.3");
   assert.equal(t2.eb, 1);
   assert.deepEqual(Object.keys(await servers(k, "e:2:0")), ["1.1", "1.2", "1.3"]);
-  assert.equal((await servers(k, "t:5")).g, "Comedia");
+  assert.deepEqual((await servers(k, "t:5")).g, [13]);
   assert.equal((await servers(k, "t:13")).vb, 1);
   assert.equal((await servers(k, "t:12")).p, "https://img.test/p/12.jpg");
   assert.deepEqual(lists(k), {
     m: ["13", "11", "9", "7", "5", "1"],
     s: ["12", "10", "8", "6", "4", "2"],
-    g: { "Acción": ["13", "12", "10", "8", "6", "4", "2"], Drama: ["11", "9", "7", "1"], Comedia: ["5"] },
+    g: { 10: ["13", "12", "10", "8", "6", "4", "2"], 15: ["11", "9", "7", "1"], 13: ["5"] },
   });
   assert.equal((await step(SMALL)).done, true);
   assert.deepEqual(rel.fetches, { "index.json": 1, [p0.name]: 1, [p1.name]: 1, [c1.name]: 1, [c2.name]: 1 });
@@ -195,7 +195,7 @@ test("too far behind (oldest > seq + 1): reinstall from the current base, kino.c
   const titles = (await dump(k)).filter((x) => /^t:[^:]+$/.test(x.id)).map((x) => x.id).sort();
   assert.deepEqual(titles, ["t:20", "t:21", "t:22", "t:23"]);
   assert.equal((await servers(k, "v:21:0")).s.length, 3);
-  assert.deepEqual(lists(k), { m: ["23", "21"], s: ["22", "20"], g: { "Acción": ["22", "20"], Drama: ["23", "21"] } });
+  assert.deepEqual(lists(k), { m: ["23", "21"], s: ["22", "20"], g: { 10: ["22", "20"], 15: ["23", "21"] } });
 });
 
 test("a different schema: reinstall the same way", async () => {
@@ -271,13 +271,13 @@ test("a release whose oldest change is past its own base (oldest > base.seq + 1)
 function bigChunk() {
   const rel = release();
   const long = (n) => `${"r".repeat(40)}-${n}.m3u8`;
-  const big = { i: "50", k: "s", t: "Serie 50", y: 2050, g: "Drama", e: [[1, 1, Array.from({ length: 75 }, (_, n) => [0, long(n), "L8"])], [1, 2, [[0, "s50e2.m3u8", "L8"]]]] };
+  const big = { i: "50", k: "s", t: "Serie 50", y: 2050, g: [15], e: [[1, 1, Array.from({ length: 75 }, (_, n) => [0, long(n), "L8"])], [1, 2, [[0, "s50e2.m3u8", "L8"]]]] };
   const p0 = rel.put("base-1-part-00.json.gz.enc", { ...partDoc(1, 0, 1, 10, ids(51, 60)), titles: [big, ...ids(51, 60).map(title)] }, { titles: 11 });
   const index = { schema: 1, cipher: "aes-256-gcm", head: 10, base: { id: 1, seq: 10, parts: [p0] }, chunks: [], oldest: 1 };
   rel.setIndex(index);
   const c = rel.put("chunk-1-11-12.json.gz.enc", {
     v: 1, type: "chunk", n: 1, from: 11, to: 12, pre: PRE, img: IMG,
-    titles: [{ i: "50", k: "s", t: "Serie 50", y: 2050, g: "Drama" }, ...ids(51, 60).map(meta), { i: "61", k: "s", t: "Serie 61", y: 2061, g: "Drama" }],
+    titles: [{ i: "50", k: "s", t: "Serie 50", y: 2050, g: [15] }, ...ids(51, 60).map(meta), { i: "61", k: "s", t: "Serie 61", y: 2061, g: [15] }],
     servers: [
       ...Array.from({ length: 10 }, (_, n) => ["50", 1, 1, 0, `new-${n}.m3u8`, "E8", 1]),
       ...ids(51, 60).filter((i) => i % 2).map((i) => [String(i), null, null, 0, `m${i}c.m3u8`, "L4", 1]),
@@ -586,8 +586,8 @@ function shrink(extraServers = []) {
   const rel = release();
   const eps = [[1, 1, Array.from({ length: 75 }, (_, n) => [0, longUrl(n), "L8"])]];
   for (let e = 2; e <= 400; e++) eps.push([1, e, [[0, `s50e${e}-${"q".repeat(30)}.m3u8`, "L8"]]]);
-  const big = { i: "50", k: "s", t: "Serie 50", y: 2050, g: "Drama", e: eps };
-  const mov = { i: "51", k: "m", t: "Peli 51", y: 2051, g: "Drama", s: Array.from({ length: 60 }, (_, n) => [0, longUrl(1000 + n), "L8"]) };
+  const big = { i: "50", k: "s", t: "Serie 50", y: 2050, g: [15], e: eps };
+  const mov = { i: "51", k: "m", t: "Peli 51", y: 2051, g: [15], s: Array.from({ length: 60 }, (_, n) => [0, longUrl(1000 + n), "L8"]) };
   const p0 = rel.put("base-1-part-00.json.gz.enc", { ...partDoc(1, 0, 1, 10, []), titles: [big, mov, ...ids(52, 56).map(title)] }, { titles: 7 });
   const index = { schema: 1, cipher: "aes-256-gcm", head: 10, base: { id: 1, seq: 10, parts: [p0] }, chunks: [], oldest: 1 };
   rel.setIndex(index);

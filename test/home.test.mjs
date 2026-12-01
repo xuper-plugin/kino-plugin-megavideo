@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { step } from "../src/catalog/sync.js";
-import { key, release } from "./helpers.mjs";
+import { key, release, gc } from "./helpers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
@@ -19,8 +19,8 @@ const main = { name: "main", params: {} };
 const PRE = [["https://voe.test/e/", "voe.test", null]];
 const IMG = ["https://img.test/p/", "https://img.test/b/"];
 
-const mv = (i, g, o = {}) => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2000, g, ...(o.ok ? { ok: 1 } : {}), p: [0, `${i}.jpg`], ...(o.nob ? {} : { b: [1, `${i}.jpg`] }), s: [[0, `m${i}a`, "L8"], [0, `m${i}b`, "E4"]] });
-const sr = (i, g, o = {}) => ({ i: String(i), k: "s", t: `Serie ${i}`, y: 2010, g, ...(o.ok ? { ok: 1 } : {}), p: [0, `${i}.jpg`], ...(o.nob ? {} : { b: [1, `${i}.jpg`] }), e: [[1, 1, [[0, `s${i}`, "L8"]]]] });
+const mv = (i, g, o = {}) => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2000, g: gc(g), ...(o.ok ? { ok: 1 } : {}), p: [0, `${i}.jpg`], ...(o.nob ? {} : { b: [1, `${i}.jpg`] }), s: [[0, `m${i}a`, "L8"], [0, `m${i}b`, "E4"]] });
+const sr = (i, g, o = {}) => ({ i: String(i), k: "s", t: `Serie ${i}`, y: 2010, g: gc(g), ...(o.ok ? { ok: 1 } : {}), p: [0, `${i}.jpg`], ...(o.nob ? {} : { b: [1, `${i}.jpg`] }), e: [[1, 1, [[0, `s${i}`, "L8"]]]] });
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, n) => a + n);
 
 let dir, seq = 0;
@@ -74,14 +74,14 @@ test("tabs: Películas, Series, then a tab per category that has titles; a tab w
   const tabs = tabsOf(await draw(plugin, state));
   assert.deepEqual(tabs.map((t) => t.value), ["movies", "series", "anime", "doramas"]);
   assert.deepEqual(tabs.map((t) => t.label), ["Películas", "Series", "Anime", "Doramas"]);
-  assert.deepEqual(tabs.map((t) => t.labelEn), ["Movies", "Series", "Anime", "Doramas"]);
+  assert.deepEqual(tabs.map((t) => t.labelEn), ["Movies", "Series", "Anime", "K-dramas"]);
 });
 
 test("tabs: all six when everything is there; only movies leaves just Películas", async () => {
   const all = await setup([mv(1, "Drama"), sr(2, "Drama"), sr(3, "Anime, Acción"), sr(4, "Dorama"), mv(5, "Documental, Historia"), sr(6, "Animados, Comedia"), sr(7, "Donghua")]);
   const tabs = tabsOf(await draw(all.plugin, await load(all.plugin, null)));
   assert.deepEqual(tabs.map((t) => t.value), ["movies", "series", "anime", "doramas", "documentales", "animados"]);
-  assert.deepEqual(tabs.map((t) => t.labelEn), ["Movies", "Series", "Anime", "Doramas", "Documentaries", "Cartoons"]);
+  assert.deepEqual(tabs.map((t) => t.labelEn), ["Movies", "Series", "Anime", "K-dramas", "Documentaries", "Cartoons"]);
   const one = await setup([mv(1, "Drama"), mv(2, "Drama")]);
   const tree = await draw(one.plugin, await load(one.plugin, null));
   assert.equal(tabsOf(tree).length, 0, "a single tab is no tab bar");
@@ -95,11 +95,11 @@ test("movies tab: the ok ones first and only them when there are 6 or more; rows
   const recent = rs.find((r) => r.key === "rail-recent");
   assert.deepEqual(refsOf(recent), range(203, 214).reverse().map((i) => "m:" + i));
   assert.equal(recent.ref, "browse:recent");
-  const drama = rs.find((r) => r.key === keyOf("genre:Drama"));
-  assert.equal(drama.ref, "browse:genre:m:Drama");
+  const drama = rs.find((r) => r.key === keyOf("genre:15"));
+  assert.equal(drama.ref, "browse:g:m:15");
   assert.equal(drama.items.length, 12);
   assert.ok(drama.items.every((i) => Number(i.ref.slice(2)) > 200));
-  const comedia = rs.find((r) => r.key === keyOf("genre:Comedia"));
+  const comedia = rs.find((r) => r.key === keyOf("genre:13"));
   assert.deepEqual(refsOf(comedia), range(9, 20).reverse().map((i) => "m:" + i), "no ok title in it: the newest");
 });
 
@@ -125,8 +125,8 @@ test("series tab: its own recent row and genre rows that keep the tab (browse:ge
   const recent = rs.find((r) => r.key === "rail-recentTv");
   assert.equal(recent.ref, "browse:recentTv");
   assert.deepEqual(refsOf(recent), range(11, 16).reverse().map((i) => "s:" + i));
-  assert.equal(rs.find((r) => r.key === keyOf("genre:Drama")).ref, "browse:genre:s:Drama");
-  assert.ok(rs.find((r) => r.key === keyOf("genre:Misterio")));
+  assert.equal(rs.find((r) => r.key === keyOf("genre:15")).ref, "browse:g:s:15");
+  assert.ok(rs.find((r) => r.key === keyOf("genre:21")));
   assert.ok(rs.every((r) => r.items.every((i) => i.ref.startsWith("s:"))));
 });
 
@@ -135,19 +135,19 @@ const ANIME = [mv(21, "Anime, Acción, Aventura"), sr(22, "Anime, Acción", { ok
 test("a category tab: Películas / Series of the category, Donghua inside Anime, then its genres", async () => {
   const { plugin } = await setup(ANIME);
   const rs = rails(await draw(plugin, await load(plugin, "anime")));
-  assert.deepEqual(rs.map((r) => r.key), ["rail-cat_m", "rail-cat_s", "rail-donghua", keyOf("genre:Acción")]);
+  assert.deepEqual(rs.map((r) => r.key), ["rail-cat_m", "rail-cat_s", "rail-donghua", keyOf("genre:10")]);
   const [movies, series, donghua, accion] = rs;
   assert.equal(movies.title, "Películas");
-  assert.equal(movies.ref, "browse:genre:m:Anime");
+  assert.equal(movies.ref, "browse:g:m:1");
   assert.deepEqual(refsOf(movies), ["m:21"]);
   assert.equal(series.title, "Series");
-  assert.equal(series.ref, "browse:genre:s:Anime");
+  assert.equal(series.ref, "browse:g:s:1");
   assert.deepEqual(refsOf(series), ["s:22", "s:24", "s:23"], "ok first, then the newest");
   assert.equal(donghua.title, "Donghua");
-  assert.equal(donghua.ref, "browse:genre:Donghua");
+  assert.equal(donghua.ref, "browse:g:a:5");
   assert.deepEqual(refsOf(donghua), ["s:26", "s:25"]);
   assert.equal(accion.title, "Acción");
-  assert.equal(accion.ref, "browse:genre:c:Anime:" + encodeURIComponent("Acción"));
+  assert.equal(accion.ref, "browse:g:c1:10");
   assert.deepEqual(refsOf(accion), ["s:22", "s:24", "s:23", "m:21"]);
   assert.ok(rs.every((r) => !r.items.some((i) => ["m:27", "s:28"].includes(i.ref))), "nothing outside the category");
 });
@@ -168,7 +168,13 @@ test("browse keeps the old refs and respects the tab: genre of a kind, of a cate
   assert.deepEqual(await refs("browse:genre:c:Anime:" + encodeURIComponent("Aventura")), ["s:24", "m:21"]);
   assert.deepEqual(await refs("browse:genre:s:" + encodeURIComponent("Acción")), ["s:22", "s:25", "s:24", "s:23"]);
   assert.deepEqual(await refs("browse:recentTv"), ["s:22", "s:28", "s:26", "s:25", "s:24", "s:23"]);
-  await assert.rejects(plugin.browse("browse:genre:c:Anime", null), (e) => e.code === "not_found");
+  // the same by code (browse:g:<kind|c<category>>:<code>), and the old refs by name keep answering
+  assert.deepEqual(await refs("browse:g:a:1"), ["s:22", "s:24", "s:23", "m:21"]);
+  assert.deepEqual(await refs("browse:g:m:1"), ["m:21"]);
+  assert.deepEqual(await refs("browse:g:s:10"), ["s:22", "s:25", "s:24", "s:23"]);
+  assert.deepEqual(await refs("browse:g:c1:11"), ["s:24", "m:21"]);
+  assert.deepEqual(await refs("browse:genre:Dorama"), ["s:28"], "the first refs' names");
+  for (const bad of ["browse:genre:c:Anime", "browse:g:a:99", "browse:g:x:1", "browse:g:a:1:2", "browse:genre:Nada", "browse:genre:c:Drama:Acci%C3%B3n"]) await assert.rejects(plugin.browse(bad, null), (e) => e.code === "not_found", bad);
 });
 
 test("home(): recent rows, a row per category present, then genres, all ok first", async () => {
@@ -177,12 +183,12 @@ test("home(): recent rows, a row per category present, then genres, all ok first
   const by = (id) => rows.find((r) => r.id === id);
   assert.deepEqual(rows.slice(0, 2).map((r) => r.id), ["recent", "recentTv"]);
   assert.ok(rows.every((r) => r.items.length > 0 && r.items.length <= 12));
-  assert.deepEqual(by("cat:Anime").items.map((i) => i.ref), ["s:22", "s:24", "s:23", "m:21"]);
-  assert.equal(by("cat:Anime").ref, "browse:genre:Anime");
-  assert.equal(by("cat:Anime").title, "Anime");
-  assert.deepEqual(by("cat:Donghua").items.map((i) => i.ref), ["s:26", "s:25"]);
-  assert.deepEqual(by("genre:Acción").items.map((i) => i.ref), ["s:22", "m:27", "s:25", "s:24", "s:23", "m:21"]);
-  assert.equal(by("genre:Acción").ref, "browse:genre:" + encodeURIComponent("Acción"));
+  assert.deepEqual(by("cat:1").items.map((i) => i.ref), ["s:22", "s:24", "s:23", "m:21"]);
+  assert.equal(by("cat:1").ref, "browse:g:a:1");
+  assert.equal(by("cat:1").title, "Anime");
+  assert.deepEqual(by("cat:5").items.map((i) => i.ref), ["s:26", "s:25"]);
+  assert.deepEqual(by("genre:10").items.map((i) => i.ref), ["s:22", "m:27", "s:25", "s:24", "s:23", "m:21"]);
+  assert.equal(by("genre:10").ref, "browse:g:a:10");
   const sec = await plugin.section();
   assert.deepEqual(sec.rows.map((r) => r.id), rows.map((r) => r.id));
 });

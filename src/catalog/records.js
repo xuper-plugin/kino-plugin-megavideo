@@ -15,6 +15,8 @@
 // it never aborts its part or chunk. kino.catalog holds only titles with at least one server: a title left with none
 // gets no records.
 
+import { codesOf } from "../genres.js";
+
 const LIMIT = 3900;
 const KEY_LEN = 3000;
 const MAX_TITLE = 300; // kino.catalog's title limit (characters)
@@ -66,6 +68,7 @@ function metaOf(doc, t) {
   const m = { i: String(t.i), k: t.k === "s" ? "s" : "m", t: t.t == null ? "" : t.t };
   for (const f of META) if (has(t[f])) m[f] = t[f];
   if (m.ok) m.ok = 1; else delete m.ok; // 1 or absent, whatever the file says
+  if (m.g !== undefined) { const g = codesOf(m.g); if (g.length) m.g = g; else delete m.g; } // an array of codes (genres.js); a text is ignored
   if (m.l !== undefined) { const l = langs(m.l); if (l) m.l = l; else delete m.l; }
   const p = picture(doc.img || [], t.p);
   const b = picture(doc.img || [], t.b);
@@ -139,6 +142,7 @@ export function titleRecord(meta, { vb = 0, eb = 0, keys = [], pages = 0 } = {})
   const data = { k: series ? "s" : "m", t: cut(meta.t == null ? "" : meta.t, MAX_TITLE) };
   for (const f of [...META, "p", "b"]) if (has(meta[f])) data[f] = meta[f];
   if (data.ok) data.ok = 1; else delete data.ok;
+  if (data.g !== undefined) { const g = codesOf(data.g); if (g.length) data.g = g; else delete data.g; }
   if (data.l !== undefined) { const l = langs(data.l); if (l) data.l = l; else delete data.l; }
   // a year is a number or a short text (a bad one would get the whole upsert call refused)
   if (!((typeof data.y === "number" && Number.isFinite(data.y)) || (typeof data.y === "string" && data.y.length <= 10))) delete data.y;

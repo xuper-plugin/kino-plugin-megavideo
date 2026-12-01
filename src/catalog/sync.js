@@ -15,7 +15,7 @@
 //                             downloads only checks and keeps it; the next steps open it (sha256, decrypt, gunzip, parse)
 //                             from storage. Never the decrypted text (<= ~3 MB, several times the sealed body). If even
 //                             the sealed body does not fit, it is opened right away and downloaded again by the next step.
-//   recentM, recentS          title ids, newest (highest id) first; genres: { name: [ids, newest first] } (each cut to
+//   recentM, recentS          title ids, newest (highest id) first; genres: { code: [ids, newest first] } (each cut to
 //                             GENRE_CAP: 2 MB is the most one value holds); titles: count
 //   buckets, cats             what the tabs and rows are drawn from (lists.js): { key: [okIds, restIds] }, each part newest
 //                             first and cut to CAP; cats: { m, s: how many movies and series, Anime: n, ... } so the tabs
@@ -37,7 +37,7 @@
 
 import { fetchIndex, fetchFile, checkFile, openFile, FILE_TIMEOUT_MS } from "./release.js";
 import { titleRecords, titleRecord, chunkChanges, applyServers } from "./records.js";
-import { CATS, CAP, CAP_F, genresOf, bucketKeys, facetKeys, newest } from "./lists.js";
+import { isCat, CAP, CAP_F, genresOf, bucketKeys, facetKeys, newest } from "./lists.js";
 
 export const K = {
   schema: "schema", baseId: "baseId", seq: "seq", index: "index", indexAt: "indexAt",
@@ -122,7 +122,8 @@ function loadLists() {
 /** `ok`: the title has a server verified lately (its ids go in the ok part of each bucket). */
 function listAdd(L, id, kind, g, ok, y, l) {
   (kind === "s" ? L.S : L.M).add(id);
-  for (const name of genresOf(g)) {
+  for (const code of genresOf(g)) {
+    const name = String(code); // `genres` is keyed by the genre's code
     let s = L.G.get(name);
     if (!s) L.G.set(name, (s = new Set()));
     s.add(id);
@@ -162,7 +163,7 @@ function saveLists(L) {
     v.o = new Set(b[key][0]);
     v.r = new Set(b[key][1]);
     const c = /^([^:/]+):[ms]$/.exec(key);
-    if (c && CATS.includes(c[1])) cats[c[1]] = (cats[c[1]] || 0) + b[key][0].length + b[key][1].length;
+    if (c && isCat(Number(c[1]))) cats[c[1]] = (cats[c[1]] || 0) + b[key][0].length + b[key][1].length;
   }
   sSet(K.buckets, JSON.stringify(b));
   const f = {};
@@ -173,7 +174,7 @@ function saveLists(L) {
     v.r = new Set(f[key][1]);
   }
   sSet(K.facets, JSON.stringify(f));
-  sSet(K.gnames, JSON.stringify([...L.G].filter(([n]) => !CATS.includes(n)).sort((a, c) => c[1].size - a[1].size || (a[0] < c[0] ? -1 : 1)).slice(0, 40).map(([n]) => n)));
+  sSet(K.gnames, JSON.stringify([...L.G].filter(([n]) => !isCat(Number(n))).sort((a, c) => c[1].size - a[1].size || Number(a[0]) - Number(c[0])).slice(0, 40).map(([n]) => Number(n))));
   sSet(K.cats, JSON.stringify(cats));
   sSet(K.titles, L.M.size + L.S.size);
 }

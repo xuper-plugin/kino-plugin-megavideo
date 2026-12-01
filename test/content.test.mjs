@@ -22,15 +22,15 @@ const PRE = [
 ];
 const IMG = ["https://img.test/p/", "https://img.test/b/"];
 const MATRIX = {
-  i: "1", k: "m", t: "Matrix", o: "The Matrix", y: 1999, tm: 603, im: "tt0133093", g: "Acción", p: [0, "1.jpg"], b: [1, "1.jpg"],
+  i: "1", k: "m", t: "Matrix", o: "The Matrix", y: 1999, tm: 603, im: "tt0133093", g: [10], p: [0, "1.jpg"], b: [1, "1.jpg"],
   s: [[0, "aaa", "E8"], [1, "bbb", "L4", 500], [2, "ccc", "L8", 900], [0, "ddd", "S8"]],
 };
 const DARK = {
-  i: "2", k: "s", t: "Dark", y: 2017, g: "Drama", p: [0, "2.jpg"],
+  i: "2", k: "s", t: "Dark", y: 2017, g: [15], p: [0, "2.jpg"],
   e: [[2, 1, [[0, "d21", "L8"]]], [1, 2, [[0, "d12a", "L8"], [1, "d12b", "E8"]]], [1, 1, [[0, "d11", "L8"]]]],
 };
-const OTRA = { i: "28", k: "s", t: "Otra serie", y: 2020, g: "Acción", p: [0, "28.jpg"], e: [[1, 1, [[0, "o11", "L8"]]]] };
-const fill = (n) => ({ i: String(n), k: "m", t: `Relleno ${n}`, y: 2000, g: "Drama", p: [0, `${n}.jpg`], s: [[0, `f${n}`, "L8"]] });
+const OTRA = { i: "28", k: "s", t: "Otra serie", y: 2020, g: [10], p: [0, "28.jpg"], e: [[1, 1, [[0, "o11", "L8"]]]] };
+const fill = (n) => ({ i: String(n), k: "m", t: `Relleno ${n}`, y: 2000, g: [15], p: [0, `${n}.jpg`], s: [[0, `f${n}`, "L8"]] });
 const TITLES = [MATRIX, DARK, ...Array.from({ length: 25 }, (_, n) => fill(n + 3)), OTRA];
 
 let dir;
@@ -70,10 +70,10 @@ test("home: recent movies and series with posters, then rows by genre", async ()
   assert.equal(first.kind, "movie");
   assert.equal(first.poster, "https://img.test/p/27.jpg");
   assert.equal(first.title, "Relleno 27");
-  const drama = rows.find((r) => r.id === "genre:Drama");
+  const drama = rows.find((r) => r.id === "genre:15");
   assert.ok(drama, "a Drama row");
   assert.equal(drama.title, "Drama");
-  assert.equal(drama.ref, "browse:genre:Drama");
+  assert.equal(drama.ref, "browse:g:a:15");
   assert.ok(drama.items.every((i) => i.poster));
   assert.ok(rows.every((r) => r.items.length > 0));
 });
@@ -259,7 +259,7 @@ test("resolve: an episode or title with no server says noStreams and reads the i
 
 test("labels: an unknown language, no quality, and a host under a second-level domain", async () => {
   const pre = [...PRE, ["https://www.streamz.co.uk/e/", "www.streamz.co.uk", null], ["https://up.fast.com.br/", "up.fast.com.br", null]];
-  const titles = [{ i: "90", k: "m", t: "Sin idioma", y: 2001, g: "Drama", s: [[3, "x1", "?8"], [4, "x2", "L0"], [0, "x3", "L2"]] }];
+  const titles = [{ i: "90", k: "m", t: "Sin idioma", y: 2001, g: [15], s: [[3, "x1", "?8"], [4, "x2", "L0"], [0, "x3", "L2"]] }];
   await setup({ pre, titles });
   const r = await resolve("m:90");
   assert.equal(r.url, "https://cdn.test/x3.m3u8");
@@ -284,9 +284,9 @@ test("browse a genre per tab: browse:genre:m:<name> only movies, browse:genre:s:
 });
 
 test("a movie with more than 500 server blocks and a series with more than 500 episodes (key pages) play", async () => {
-  const many = { i: "95", k: "m", t: "Muchas copias", y: 2001, g: "Drama", s: Array.from({ length: 2100 }, (_, n) => [0, "z".repeat(1000) + n, "L8"]) };
+  const many = { i: "95", k: "m", t: "Muchas copias", y: 2001, g: [15], s: Array.from({ length: 2100 }, (_, n) => [0, "z".repeat(1000) + n, "L8"]) };
   const eps = Array.from({ length: 1200 }, (_, n) => [1 + Math.floor(n / 100), 1 + (n % 100), [[0, `ep${n}`, "L8"]]]);
-  const long = { i: "96", k: "s", t: "Serie larga", y: 2001, g: "Drama", e: eps };
+  const long = { i: "96", k: "s", t: "Serie larga", y: 2001, g: [15], e: eps };
   await setup({ titles: [many, long] });
   const t95 = (await globalThis.kino.catalog.get(["t:95"]))[0].data;
   assert.ok(t95.vb > 500, "blocks: " + t95.vb);

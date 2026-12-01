@@ -12,6 +12,7 @@
 
 import { ensureFresh, step, status, markRefreshDue } from "./catalog/sync.js";
 import { CATS, kindKey, merge, pick } from "./catalog/lists.js";
+import { isCat, isCode, nameOf, codesOf, codeOfName } from "./genres.js";
 import { exOf, sigOf, isOpen, matches, sorted, exploreTree, DEFAULT as EX_DEFAULT } from "./explore.js";
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
@@ -31,7 +32,6 @@ const T = {
     tabSeries: "Series",
     catMovies: "Películas",
     catSeries: "Series",
-    cats: { Anime: "Anime", Dorama: "Doramas", Documental: "Documentales", Animados: "Animados", Donghua: "Donghua" },
     gateIntro: "Películas y series de muchas fuentes en un solo catálogo.",
     preparing: (pct) => `Preparando el catálogo… ${pct} %`,
     preparingStart: "Preparando el catálogo…",
@@ -55,7 +55,6 @@ const T = {
     tabSeries: "Series",
     catMovies: "Movies",
     catSeries: "Series",
-    cats: { Anime: "Anime", Dorama: "Doramas", Documental: "Documentaries", Animados: "Cartoons", Donghua: "Donghua" },
     gateIntro: "Movies and series from many sources in a single catalog.",
     preparing: (pct) => `Preparing the catalog… ${pct} %`,
     preparingStart: "Preparing the catalog…",
@@ -160,7 +159,8 @@ const idsOf = (m) => {
   if (/^tt\d{5,10}$/.test(String(m.im || ""))) ids.imdb = m.im;
   return ids;
 };
-const genresOf = (m) => (typeof m.g === "string" ? m.g.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 5) : []);
+/** A title's genre names in the language (its `g` is codes: genres.js). */
+const genresOf = (m) => codesOf(m.g).map((c) => nameOf(c, isEs()));
 
 /** A card from a title record. */
 function card(m) {
@@ -181,20 +181,19 @@ const cards = async (ids) => (await titles(ids)).map(card);
 
 // ---- rows: what the tabs and Kino's home draw ----
 
-const enc = encodeURIComponent;
-const catTitle = (c) => (isEs() ? T.es : T.en).cats[c] || c;
 
 /** A row's ids, of a bucket: the ok ones first, completed with the newest when there are few; never a title that failed here. */
 const rowIds = (bucket, hidden) => pick(bucket, hidden, HOME_ROW, MIN_OK);
 
-/** The genres (names after `prefix`) of the buckets, the most populated first, with at least MIN_GENRE titles. */
+/** The genre codes (after `prefix`) of the buckets, the most populated first, with at least `min` titles. */
 function genreNames(B, prefix, min = MIN_GENRE) {
-  const size = (name) => { const [o, r] = bucketOf(B, prefix + name); return o.length + r.length; };
-  const names = [];
-  for (const k of Object.keys(B)) if (k.startsWith(prefix)) names.push(k.slice(prefix.length));
-  return [...new Set(names)].map((name) => ({ name, n: size(name) })).filter((x) => x.n >= min)
-    .sort((x, y) => y.n - x.n || (x.name < y.name ? -1 : 1)).map((x) => x.name);
+  const size = (code) => { const [o, r] = bucketOf(B, prefix + code); return o.length + r.length; };
+  const codes = [];
+  for (const k of Object.keys(B)) if (k.startsWith(prefix) && isCode(Number(k.slice(prefix.length)))) codes.push(Number(k.slice(prefix.length)));
+  return [...new Set(codes)].map((code) => ({ code, n: size(code) })).filter((x) => x.n >= min)
+    .sort((x, y) => y.n - x.n || x.code - y.code).map((x) => x.code);
 }
+const genreSpec = (code, ref, ids) => ({ id: "genre:" + code, title: nameOf(code, true), titleEn: nameOf(code, false), ref, ids });
 
 /**
  * Rows from specs { id, title, titleEn, ref, ids } and the slides from candidate ids (ok first, then the newest): every title
@@ -227,13 +226,13 @@ export async function home() {
   ];
   for (const c of CATS) {
     const mix = merge(bucketOf(B, c + ":m"), bucketOf(B, c + ":s"));
-    specs.push({ id: "cat:" + c, title: catTitle(c), ref: "browse:genre:" + enc(c), ids: rowIds(mix, hidden) });
+    specs.push({ id: "cat:" + c, title: nameOf(c, isEs()), ref: "browse:g:a:" + c, ids: rowIds(mix, hidden) });
   }
   const names = new Set([...genreNames(B, "m/"), ...genreNames(B, "s/")]);
-  const mixed = (name) => merge(bucketOf(B, "m/" + name), bucketOf(B, "s/" + name));
-  const ranked = [...names].map((name) => ({ name, n: mixed(name).flat().length })).filter((x) => x.n >= MIN_GENRE)
-    .sort((x, y) => y.n - x.n || (x.name < y.name ? -1 : 1)).slice(0, HOME_GENRES);
-  for (const { name } of ranked) specs.push({ id: "genre:" + name, title: name, ref: "browse:genre:" + enc(name), ids: rowIds(mixed(name), hidden) });
+  const mixed = (code) => merge(bucketOf(B, "m/" + code), bucketOf(B, "s/" + code));
+  const ranked = [...names].map((code) => ({ code, n: mixed(code).flat().length })).filter((x) => x.n >= MIN_GENRE)
+    .sort((x, y) => y.n - x.n || x.code - y.code).slice(0, HOME_GENRES);
+  for (const { code } of ranked) specs.push({ ...genreSpec(code, "browse:g:a:" + code, rowIds(mixed(code), hidden)), title: nameOf(code, isEs()) });
   const { rows } = await dress(specs);
   return rows.map(({ titleEn, ...r }) => (isEs() ? r : { ...r, title: titleEn || r.title }));
 }
@@ -260,24 +259,42 @@ async function kindPage(list, from, kind) {
   return { items, next: at < list.length ? String(at) : undefined };
 }
 
+/** Where a browse ref points: { tok: "m" | "s" | "a" (both) | "c<category>", code }, or null. Refs: browse:g:<tok>:<code>; the
+ *  first refs, with names (browse:genre:<name>, browse:genre:m|s:<name>, browse:genre:c:<Category>:<name>) still answer. */
+function browseTarget(parts) {
+  const decode = (raw) => { try { return decodeURIComponent(raw); } catch { return raw; } };
+  if (parts[1] === "g") {
+    const code = Number(parts[3]);
+    return /^(m|s|a|c[1-5])$/.test(String(parts[2])) && parts.length === 4 && isCode(code) ? { tok: parts[2], code } : null;
+  }
+  if (parts[1] !== "genre") return null;
+  let tok = "a", from = 2;
+  if (parts[2] === "c") {
+    const cat = codeOfName(parts[3]);
+    if (parts.length < 5 || !isCat(cat)) return null;
+    tok = "c" + cat; from = 4;
+  } else if ((parts[2] === "m" || parts[2] === "s") && parts.length >= 4) { tok = parts[2]; from = 3; }
+  const code = codeOfName(decode(parts.slice(from).join(":")));
+  return code ? { tok, code } : null;
+}
+
 export async function browse(ref, cursor) {
   const parts = String(ref).split(":");
   const B = stored("buckets", {});
-  const decode = (raw) => { try { return decodeURIComponent(raw); } catch { return raw; } };
   let list, kind = "";
+  const target = browseTarget(parts);
   if (parts[1] === "recent") list = unique([...recentBucket(B, "m")[0], ...stored("recentM", [])]);
   else if (parts[1] === "recentTv") list = unique([...recentBucket(B, "s")[0], ...stored("recentS", [])]);
-  else if (parts[1] === "genre" && parts[2] === "c" && parts.length >= 5) {
-    // browse:genre:c:<Category>:<name>: a genre inside a category tab (the newest of the bucket, ok first)
-    const [o, r] = bucketOf(B, `${parts[3]}/${decode(parts.slice(4).join(":"))}`);
+  else if (target && target.tok[0] === "c") {
+    // a genre inside a category tab: the newest of its bucket, ok first
+    const [o, r] = bucketOf(B, `${target.tok.slice(1)}/${target.code}`);
     list = [...o, ...r];
-  } else if (parts[1] === "genre" && parts.length >= 3 && parts[2] !== "c") {
-    // browse:genre:<name> (Kino's home: both kinds) or browse:genre:m|s:<name> (a tab's row: that kind only)
-    if (parts.length >= 4 && (parts[2] === "m" || parts[2] === "s")) kind = parts[2];
-    const name = decode(parts.slice(kind ? 3 : 2).join(":"));
+  } else if (target) {
+    // both kinds (Kino's home) or one (a tab's row): the ok ones of its buckets, then the genre's list
+    if (target.tok === "m" || target.tok === "s") kind = target.tok;
     const g = stored("genres", {});
-    const all = Object.prototype.hasOwnProperty.call(g, name) && Array.isArray(g[name]) ? g[name] : [];
-    const ok = kind ? bucketOf(B, kindKey(kind, name))[0] : merge(bucketOf(B, kindKey("m", name)), bucketOf(B, kindKey("s", name)))[0];
+    const all = Array.isArray(g[target.code]) ? g[target.code] : [];
+    const ok = kind ? bucketOf(B, kindKey(kind, target.code))[0] : merge(bucketOf(B, kindKey("m", target.code)), bucketOf(B, kindKey("s", target.code)))[0];
     list = unique([...ok, ...all]);
   } else throw kino.error("not_found", "unknown browse ref: " + ref, { userMessage: t("notFound") });
   const hidden = hiddenSet();
@@ -524,8 +541,8 @@ const CATCHUP_BUDGET_MS = 3000; // a catch-up step's own budget: the person's ta
 const TABS = [
   { id: "movies", kind: "m", label: T.es.tabMovies, labelEn: T.en.tabMovies },
   { id: "series", kind: "s", label: T.es.tabSeries, labelEn: T.en.tabSeries },
-  ...[["anime", "Anime"], ["doramas", "Dorama"], ["documentales", "Documental"], ["animados", "Animados"]]
-    .map(([id, cat]) => ({ id, cat, label: T.es.cats[cat], labelEn: T.en.cats[cat] })),
+  ...[["anime", 1], ["doramas", 2], ["documentales", 3], ["animados", 4]]
+    .map(([id, cat]) => ({ id, cat, label: nameOf(cat, true), labelEn: nameOf(cat, false) })),
 ];
 const tabIds = new Set(TABS.map((x) => x.id));
 
@@ -540,18 +557,18 @@ function visibleTabs() {
 function kindSpecs(B, kind, hidden) {
   const tv = kind === "s";
   const specs = [{ id: tv ? "recentTv" : "recent", title: tv ? T.es.recentTv : T.es.recent, titleEn: tv ? T.en.recentTv : T.en.recent, ref: tv ? "browse:recentTv" : "browse:recent", ids: rowIds(recentBucket(B, kind), hidden) }];
-  for (const name of genreNames(B, kind + "/", MIN_KIND_GENRE).slice(0, HOME_GENRES)) specs.push({ id: "genre:" + name, title: name, titleEn: name, ref: `browse:genre:${kind}:${enc(name)}`, ids: rowIds(bucketOf(B, `${kind}/${name}`), hidden) });
+  for (const code of genreNames(B, kind + "/", MIN_KIND_GENRE).slice(0, HOME_GENRES)) specs.push(genreSpec(code, `browse:g:${kind}:${code}`, rowIds(bucketOf(B, `${kind}/${code}`), hidden)));
   return specs;
 }
 
 /** A category tab's row specs: its Películas and Series, Donghua inside Anime, then its genres. */
 function catSpecs(B, cat, hidden) {
   const specs = [
-    { id: "cat:m", title: T.es.catMovies, titleEn: T.en.catMovies, ref: `browse:genre:m:${enc(cat)}`, ids: rowIds(bucketOf(B, cat + ":m"), hidden) },
-    { id: "cat:s", title: T.es.catSeries, titleEn: T.en.catSeries, ref: `browse:genre:s:${enc(cat)}`, ids: rowIds(bucketOf(B, cat + ":s"), hidden) },
+    { id: "cat:m", title: T.es.catMovies, titleEn: T.en.catMovies, ref: `browse:g:m:${cat}`, ids: rowIds(bucketOf(B, cat + ":m"), hidden) },
+    { id: "cat:s", title: T.es.catSeries, titleEn: T.en.catSeries, ref: `browse:g:s:${cat}`, ids: rowIds(bucketOf(B, cat + ":s"), hidden) },
   ];
-  if (cat === "Anime") specs.push({ id: "donghua", title: T.es.cats.Donghua, titleEn: T.en.cats.Donghua, ref: "browse:genre:Donghua", ids: rowIds(merge(bucketOf(B, "Donghua:m"), bucketOf(B, "Donghua:s")), hidden) });
-  for (const name of genreNames(B, cat + "/").slice(0, HOME_GENRES)) specs.push({ id: "genre:" + name, title: name, titleEn: name, ref: `browse:genre:c:${cat}:${enc(name)}`, ids: rowIds(bucketOf(B, `${cat}/${name}`), hidden) });
+  if (cat === 1) specs.push({ id: "donghua", title: nameOf(5, true), titleEn: nameOf(5, false), ref: "browse:g:a:5", ids: rowIds(merge(bucketOf(B, "5:m"), bucketOf(B, "5:s")), hidden) });
+  for (const code of genreNames(B, cat + "/").slice(0, HOME_GENRES)) specs.push(genreSpec(code, `browse:g:c${cat}:${code}`, rowIds(bucketOf(B, `${cat}/${code}`), hidden)));
   return specs;
 }
 
@@ -663,7 +680,7 @@ const EX_CANDIDATES = 3000; // titles read at most to answer one set of filters
 const EX_UNFILTERED = 1500; // newest of each kind when nothing narrows the list
 let exMemo = null; // { sig, cards, total }: the results of the filters on show
 
-const exGenres = () => { const g = stored("gnames", []); return Array.isArray(g) ? g.filter((x) => typeof x === "string") : []; };
+const exGenres = () => { const g = stored("gnames", []); return Array.isArray(g) ? g.filter((x) => isCode(x) && !isCat(x)) : []; };
 const exState = (state) => exOf(state && state.ex, exGenres());
 
 /** The ids that may pass `ex`: the lists the filters name, intersected (each list is cut to its newest, so this is the newest that pass). */
@@ -674,7 +691,7 @@ function exCandidates(ex) {
   const fromFacets = (make, onlyOk) => kinds.flatMap((k) => { const b = F[make(k)]; return Array.isArray(b) && b.length === 2 ? (onlyOk ? b[0] : [...b[0], ...b[1]]) : []; });
   if (ex.y) lists.push(fromFacets((k) => `y:${k}:${ex.y}`));
   if (ex.l) lists.push(fromFacets((k) => `l:${k}:${ex.l}`));
-  if (ex.c || ex.g) { const G = stored("genres", {}); for (const name of [ex.c, ex.g]) if (name) lists.push(Array.isArray(G[name]) ? G[name] : []); }
+  if (ex.c || ex.g) { const G = stored("genres", {}); for (const code of [ex.c, ex.g]) if (code) lists.push(Array.isArray(G[code]) ? G[code] : []); }
   if (!lists.length && ex.v) lists.push(fromFacets((k) => `k:${k}`, true));
   if (!lists.length) lists.push(kinds.flatMap((k) => stored(k === "s" ? "recentS" : "recentM", []).slice(0, EX_UNFILTERED)));
   lists.sort((a, b) => a.length - b.length);
@@ -711,7 +728,7 @@ async function exView(c) {
 
 /** The filter events: each sets one filter and starts the list over. */
 const EX_EVENTS = {
-  exKind: (ex, v) => ({ ...ex, k: v }), exCat: (ex, v) => ({ ...ex, c: v === "all" ? "" : v }), exGenre: (ex, v) => ({ ...ex, g: v === "all" ? "" : v }),
+  exKind: (ex, v) => ({ ...ex, k: v }), exCat: (ex, v) => ({ ...ex, c: v === "all" ? 0 : Number(v) }), exGenre: (ex, v) => ({ ...ex, g: v === "all" ? 0 : Number(v) }),
   exYear: (ex, v) => ({ ...ex, y: v === "all" ? "" : v }), exLang: (ex, v) => ({ ...ex, l: v === "all" ? "" : v }), exOk: (ex, v) => ({ ...ex, v: v ? 1 : 0 }),
   exOrder: (ex, v) => ({ ...ex, o: v }), exClear: (ex) => ({ ...EX_DEFAULT, o: ex.o }),
 };

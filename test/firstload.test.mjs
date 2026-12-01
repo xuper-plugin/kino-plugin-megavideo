@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { step, status } from "../src/catalog/sync.js";
-import { key, release } from "./helpers.mjs";
+import { key, release, gc } from "./helpers.mjs";
 import { screen, screenEvent, setupStatus, setupRun, search } from "../src/plugin.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -18,7 +18,7 @@ const installed = { [RESOLVER]: true };
 const main = { name: "main", params: {} };
 const PRE = [["https://voe.test/e/", "voe.test", null]];
 const IMG = ["https://img.test/p/"];
-const mv = (i, g = "Drama") => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2000, g, p: [0, `${i}.jpg`], s: [[0, `m${i}`, "L8"]] });
+const mv = (i, g = "Drama") => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2000, g: gc(g), p: [0, `${i}.jpg`], s: [[0, `m${i}`, "L8"]] });
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, n) => a + n);
 
 let dir;

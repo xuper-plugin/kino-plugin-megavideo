@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { checkScreenTree } from "../sdk/screen.mjs";
 import { step } from "../src/catalog/sync.js";
-import { key, release } from "./helpers.mjs";
+import { key, release, gc } from "./helpers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
@@ -21,8 +21,8 @@ const PRE = [["https://voe.test/e/", "voe.test", null]];
 const IMG = ["https://img.test/p/"];
 const Y = new Date().getFullYear();
 
-const mv = (i, g, o = {}) => ({ i: String(i), k: "m", t: `Peli ${i}`, y: o.y, g, ...(o.ok ? { ok: 1 } : {}), ...(o.l ? { l: o.l } : {}), p: [0, `${i}.jpg`], s: [[0, `m${i}`, "L8"]] });
-const sr = (i, g, o = {}) => ({ i: String(i), k: "s", t: `Serie ${i}`, y: o.y, g, ...(o.ok ? { ok: 1 } : {}), ...(o.l ? { l: o.l } : {}), p: [0, `${i}.jpg`], e: [[1, 1, [[0, `s${i}`, "L8"]]]] });
+const mv = (i, g, o = {}) => ({ i: String(i), k: "m", t: `Peli ${i}`, y: o.y, g: gc(g), ...(o.ok ? { ok: 1 } : {}), ...(o.l ? { l: o.l } : {}), p: [0, `${i}.jpg`], s: [[0, `m${i}`, "L8"]] });
+const sr = (i, g, o = {}) => ({ i: String(i), k: "s", t: `Serie ${i}`, y: o.y, g: gc(g), ...(o.ok ? { ok: 1 } : {}), ...(o.l ? { l: o.l } : {}), p: [0, `${i}.jpg`], e: [[1, 1, [[0, `s${i}`, "L8"]]]] });
 const TITLES = [
   ...Array.from({ length: 70 }, (_, n) => mv(n + 1, "Drama", { y: 1995 })),
   mv(71, "Drama, Comedia", { y: Y, l: "L", ok: 1 }), mv(72, "Comedia", { y: Y - 1, l: "SL" }), mv(73, "Anime, Acción", { y: 2012, l: "S" }),
@@ -101,13 +101,13 @@ test("Tipo, Categoría, Género", async () => {
   assert.deepEqual(refs(r.tree), ["s:80", "s:82", "s:81"]);
   assert.equal(count(r.tree), "3 títulos");
   r = await pick(plugin, r.state, "exKind", "all");
-  r = await pick(plugin, r.state, "exCat", "Dorama");
+  r = await pick(plugin, r.state, "exCat", "2");
   assert.deepEqual(refs(r.tree), ["s:81"]);
   assert.equal(count(r.tree), "1 título");
-  r = await pick(plugin, r.state, "exCat", "Anime");
+  r = await pick(plugin, r.state, "exCat", "1");
   assert.deepEqual(refs(r.tree), ["m:73"]);
   r = await pick(plugin, r.state, "exCat", "all");
-  r = await pick(plugin, r.state, "exGenre", "Comedia");
+  r = await pick(plugin, r.state, "exGenre", "13");
   assert.deepEqual(refs(r.tree), ["m:71", "m:72"]);
 });
 
@@ -175,8 +175,8 @@ test("the tree passes the screen checker, its events have valid names, and every
   for (const k of ["exKind", "exCat", "exGenre", "exYear", "exLang", "exOk", "exOrder", "exClear", "exCount", "exGrid"]) assert.ok(keys.includes(k), k);
   const opts = (k) => nodes(tree).find((n) => n.key === k).options.map((o) => o.value);
   assert.deepEqual(opts("exKind"), ["all", "m", "s"]);
-  assert.deepEqual(opts("exCat"), ["all", "Anime", "Dorama", "Documental", "Animados", "Donghua"]);
-  assert.deepEqual(opts("exGenre").slice(0, 3), ["all", "Drama", "Comedia"]);
+  assert.deepEqual(opts("exCat"), ["all", "1", "2", "3", "4", "5"]);
+  assert.deepEqual(opts("exGenre").slice(0, 3), ["all", "15", "13"]);
   assert.deepEqual(opts("exYear"), ["all", ...Array.from({ length: 8 }, (_, i) => String(Y - i)), "2020s", "2010s", "2000s", "1990s", "older"]);
   assert.deepEqual(opts("exLang"), ["all", "L", "E", "S"]);
   assert.deepEqual(opts("exOrder"), ["new", "year", "az"]);

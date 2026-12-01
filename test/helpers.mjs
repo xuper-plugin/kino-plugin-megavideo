@@ -38,3 +38,7 @@ export function release() {
     reset() { fetches = {}; },
   };
 }
+
+/** Genre codes (src/genres.js) from the names the tests read better with: gc("Anime, Acción") = [1, 10]. */
+export const CODE = { Anime: 1, Dorama: 2, Doramas: 2, Documental: 3, Animados: 4, Donghua: 5, "Acción": 10, Aventura: 11, "Animación": 12, Comedia: 13, Crimen: 14, Drama: 15, Familia: 16, "Fantasía": 17, Historia: 18, Terror: 19, "Música": 20, Misterio: 21, Romance: 22 };
+export const gc = (s) => String(s).split(",").map((x) => CODE[x.trim()]);

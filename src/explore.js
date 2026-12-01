@@ -4,9 +4,10 @@
 // Filter state (in the screen's state, `ex`): { k: "all" | "m" | "s", c: category, g: genre, y: year or decade, l: L | E | S,
 // v: 1 = only verified, o: "new" | "year" | "az", n: how many results are shown }. "" is "any".
 import { CATS, DECADES, recentYears, decadeOf, yearNum, genresOf } from "./catalog/lists.js";
+import { nameOf, isCode, isCat } from "./genres.js";
 
 export const PAGE_N = 60; // results per page ("Más" adds this many)
-export const DEFAULT = { k: "all", c: "", g: "", y: "", l: "", v: 0, o: "new", n: PAGE_N };
+export const DEFAULT = { k: "all", c: 0, g: 0, y: "", l: "", v: 0, o: "new", n: PAGE_N };
 
 const KINDS = ["all", "m", "s"];
 const ORDERS = ["new", "year", "az"];
@@ -17,8 +18,8 @@ export function exOf(raw, genres = [], now = Date.now()) {
   const years = [...recentYears(now).map(String), ...DECADES];
   return {
     k: KINDS.includes(r.k) ? r.k : "all",
-    c: CATS.includes(r.c) ? r.c : "",
-    g: typeof r.g === "string" && (genres.length === 0 || genres.includes(r.g)) ? r.g : "",
+    c: isCat(Number(r.c)) ? Number(r.c) : 0,
+    g: isCode(Number(r.g)) && !isCat(Number(r.g)) && (genres.length === 0 || genres.includes(Number(r.g))) ? Number(r.g) : 0,
     y: years.includes(String(r.y)) ? String(r.y) : "",
     l: ["L", "E", "S"].includes(r.l) ? r.l : "",
     v: r.v ? 1 : 0,
@@ -72,6 +73,7 @@ const TX = {
 const T = (k) => ({ text: TX[k][0], textEn: TX[k][1] });
 const L = (k, n = "labelText") => ({ [n]: TX[k][0], [n + "En"]: TX[k][1] });
 const opt = (value, k, label) => ({ value, label: label || TX[k][0], labelEn: label || TX[k][1] });
+const named = (code) => ({ value: String(code), label: nameOf(code, true), labelEn: nameOf(code, false) });
 export const countText = (n, es) => (es ? `${n} ${n === 1 ? "título" : "títulos"}` : `${n} ${n === 1 ? "title" : "titles"}`);
 
 /**
@@ -85,8 +87,8 @@ export function exploreTree({ ex, genres, items, total, now = Date.now() }) {
     type: "Column", key: "exFilters", padding: { compact: 8, expanded: 16 }, gap: 8, children: [
       { type: "Chips", key: "exKind", options: [opt("all", "all"), opt("m", "movies"), opt("s", "series")], value: ex.k, onChanged: "exKind" },
       { type: "Row", key: "exRow1", gap: 8, children: [
-        dd("exCat", "cat", "", CATS.map((c) => opt(c, "", c)), ex.c),
-        dd("exGenre", "genre", "", genres.map((g) => opt(g, "", g)), ex.g),
+        dd("exCat", "cat", "", CATS.map(named), ex.c ? String(ex.c) : ""),
+        dd("exGenre", "genre", "", genres.map(named), ex.g ? String(ex.g) : ""),
       ] },
       { type: "Row", key: "exRow2", gap: 8, children: [
         dd("exYear", "year", "", years, ex.y),

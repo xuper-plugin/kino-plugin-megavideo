@@ -14,7 +14,7 @@ const bytes = (o) => Buffer.byteLength(JSON.stringify(o), "utf8");
 
 const PRE = [["https://cdn.a.test/", "cdn.a.test", null], ["https://cdn.b.test/v/", "cdn.b.test", "https://ref.test/"]];
 const IMG = ["https://img.test/p/", "https://img.test/b/"];
-const movie = { i: "100", k: "m", t: "Película Uno", o: "Movie One", y: 2020, tm: 11, im: "tt1", g: "Acción", p: [0, "a.jpg"], b: [1, "b.jpg"],
+const movie = { i: "100", k: "m", t: "Película Uno", o: "Movie One", y: 2020, tm: 11, im: "tt1", g: [10], p: [0, "a.jpg"], b: [1, "b.jpg"],
   s: [[0, "x1.m3u8", "L8"], [1, "x2.mp4", "E4", 3200], [0, "x3.m3u8", "S2"]] };
 const series = { i: "200", k: "s", t: "Serie Dos", y: 2019,
   e: [[1, 2, [[0, "s1e2.m3u8", "L8"]]], [1, 1, [[0, "s1e1.m3u8", "L8"], [1, "s1e1b.mp4", "E4", 1000]]]] };
@@ -156,7 +156,7 @@ test("no record passes 4096 bytes: a server too big alone is dropped and counted
   assert.equal(r.counts["600"], 1);
   const long = "ñ".repeat(1000);
   const keys = Array.from({ length: 300 }, (_, n) => `1.${n + 1}`);
-  const t = titleRecord({ i: "700", k: "s", t: long, o: long, p: "https://img.test/" + long, b: "https://img.test/" + long, g: "Drama", y: 2001 }, { eb: 3, keys });
+  const t = titleRecord({ i: "700", k: "s", t: long, o: long, p: "https://img.test/" + long, b: "https://img.test/" + long, g: [15], y: 2001 }, { eb: 3, keys });
   for (const x of t.records) assert.ok(bytes(x.data) <= 4096, x.id);
   const d = t.records[0].data;
   assert.equal(d.e, undefined);
@@ -278,16 +278,18 @@ test("the index is read with an 8 s timeout and a file with 15 s at most (a step
 // ---- home rico: `ok` (verified) and the richer `g` ----
 
 test("titleRecords: `ok` is kept as 1 (absent when not verified) and `g` whole", () => {
-  const a = titleRecords(base, { ...movie, ok: 1, g: "Anime, Acción, Aventura" });
+  const a = titleRecords(base, { ...movie, ok: 1, g: [1, 10, 11] });
   assert.equal(a[0].data.ok, 1);
-  assert.equal(a[0].data.g, "Anime, Acción, Aventura");
+  assert.deepEqual(a[0].data.g, [1, 10, 11]);
+  assert.equal("g" in titleRecords(base, { ...movie, g: "Acción, Drama" })[0].data, false, "a text g (older data) is ignored");
+  assert.deepEqual(titleRecords(base, { ...movie, g: [10, 10, 99, 15, 1, 2, 3] })[0].data.g, [10, 15, 1, 2, 3]);
   assert.equal("ok" in titleRecords(base, movie)[0].data, false);
   assert.equal("ok" in titleRecords(base, { ...movie, ok: 0 })[0].data, false);
   assert.equal(titleRecords(base, { ...movie, ok: true })[0].data.ok, 1);
 });
 
 test("titleRecord / chunkChanges carry `ok` too (a stored record's data is a valid meta)", () => {
-  const { records } = titleRecord({ i: "5", k: "m", t: "X", ok: 1, g: "Drama" }, { vb: 1 });
+  const { records } = titleRecord({ i: "5", k: "m", t: "X", ok: 1, g: [15] }, { vb: 1 });
   assert.equal(records[0].data.ok, 1);
   const again = titleRecord({ ...records[0].data, i: "5" }, { vb: 1 });
   assert.equal(again.records[0].data.ok, 1);

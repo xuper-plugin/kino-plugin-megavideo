@@ -10,14 +10,14 @@ import { createKino } from "../sdk/kino-shim.mjs";
 import { step } from "../src/catalog/sync.js";
 import { titleRecords } from "../src/catalog/records.js";
 import { bucketKeys, merge, pick, CAP } from "../src/catalog/lists.js";
-import { key, release } from "./helpers.mjs";
+import { key, release, gc } from "./helpers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
 const PRE = [["https://cdn.a.test/", "cdn.a.test", null]];
 const IMG = ["https://img.test/p/"];
-const mv = (i, g, ok) => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2000, g, ...(ok ? { ok: 1 } : {}), p: [0, `${i}.jpg`], s: [[0, `m${i}`, "L8"]] });
-const sr = (i, g, ok) => ({ i: String(i), k: "s", t: `Serie ${i}`, y: 2000, g, ...(ok ? { ok: 1 } : {}), p: [0, `${i}.jpg`], e: [[1, 1, [[0, `s${i}`, "L8"]]]] });
+const mv = (i, g, ok) => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2000, g: gc(g), ...(ok ? { ok: 1 } : {}), p: [0, `${i}.jpg`], s: [[0, `m${i}`, "L8"]] });
+const sr = (i, g, ok) => ({ i: String(i), k: "s", t: `Serie ${i}`, y: 2000, g: gc(g), ...(ok ? { ok: 1 } : {}), p: [0, `${i}.jpg`], e: [[1, 1, [[0, `s${i}`, "L8"]]]] });
 const TITLES = [mv(1, "Drama", 1), mv(2, "Drama, Comedia"), sr(3, "Anime, Acción", 1), sr(4, "Anime, Acción"), sr(5, "Donghua, Acción"), mv(6, "Documental, Historia", 1)];
 
 let dir;
@@ -37,10 +37,10 @@ async function run(opts = { key }) { for (let n = 0; n < 2000; n++) if ((await s
 const json = (k, name) => JSON.parse(k.storage.get(name));
 
 test("bucketKeys: kind, genre of a kind, category of a kind, genre inside a category", () => {
-  assert.deepEqual(bucketKeys("m", "Drama, Comedia"), ["m", "m/Drama", "m/Comedia"]);
-  assert.deepEqual(bucketKeys("s", "Anime, Acción, Aventura"), ["s", "s/Acción", "s/Aventura", "Anime:s", "Anime/Acción", "Anime/Aventura"]);
-  assert.deepEqual(bucketKeys("s", "Dorama"), ["s", "Dorama:s"]);
-  assert.deepEqual(bucketKeys("m", "Drama, Drama"), ["m", "m/Drama"]);
+  assert.deepEqual(bucketKeys("m", [15, 13]), ["m", "m/15", "m/13"]);
+  assert.deepEqual(bucketKeys("s", [1, 10, 11]), ["s", "s/10", "s/11", "1:s", "1/10", "1/11"]);
+  assert.deepEqual(bucketKeys("s", [2]), ["s", "2:s"]);
+  assert.deepEqual(bucketKeys("m", [15, 15]), ["m", "m/15"]);
   assert.deepEqual(bucketKeys("m", undefined), ["m"]);
 });
 
@@ -60,16 +60,16 @@ test("a base fills the buckets: ok apart from the rest, newest first, per kind, 
   const b = json(kino, "buckets");
   assert.deepEqual(b.m, [["6", "1"], ["2"]]);
   assert.deepEqual(b.s, [["3"], ["5", "4"]]);
-  assert.deepEqual(b["m/Drama"], [["1"], ["2"]]);
-  assert.deepEqual(b["m/Comedia"], [[], ["2"]]);
-  assert.deepEqual(b["s/Acción"], [["3"], ["5", "4"]]);
-  assert.deepEqual(b["Anime:s"], [["3"], ["4"]]);
-  assert.deepEqual(b["Anime/Acción"], [["3"], ["4"]]);
-  assert.deepEqual(b["Donghua:s"], [[], ["5"]]);
-  assert.deepEqual(b["Documental:m"], [["6"], []]);
-  assert.deepEqual(b["Documental/Historia"], [["6"], []]);
-  assert.equal(b["Anime:m"], undefined);
-  assert.deepEqual(json(kino, "cats"), { m: 3, s: 3, Anime: 2, Donghua: 1, Documental: 1 });
+  assert.deepEqual(b["m/15"], [["1"], ["2"]]);
+  assert.deepEqual(b["m/13"], [[], ["2"]]);
+  assert.deepEqual(b["s/10"], [["3"], ["5", "4"]]);
+  assert.deepEqual(b["1:s"], [["3"], ["4"]]);
+  assert.deepEqual(b["1/10"], [["3"], ["4"]]);
+  assert.deepEqual(b["5:s"], [[], ["5"]]);
+  assert.deepEqual(b["3:m"], [["6"], []]);
+  assert.deepEqual(b["3/18"], [["6"], []]);
+  assert.equal(b["1:m"], undefined);
+  assert.deepEqual(json(kino, "cats"), { m: 3, s: 3, 1: 2, 5: 1, 3: 1 });
   assert.equal((await kino.catalog.get(["t:1"]))[0].data.ok, 1);
   assert.equal((await kino.catalog.get(["t:2"]))[0].data.ok, undefined);
 });
@@ -92,23 +92,23 @@ test("a bucket keeps at most CAP ok and CAP rest ids, the newest", async () => {
   assert.equal(b.m[1].length, CAP);
   assert.equal(b.m[0][0], String(1000 + CAP * 2 + 18)); // the newest ok
   assert.ok(b.m[0].every((id) => Number(id) % 2 === 0) && b.m[1].every((id) => Number(id) % 2 === 1));
-  assert.equal(b["m/Drama"][0].length, CAP);
+  assert.equal(b["m/15"][0].length, CAP);
   assert.equal(json(kino, "recentM").length, many.length, "the full recent list is still whole");
 });
 
 test("a chunk that changes ok and g moves the title between buckets; one that drops its last server removes it", async () => {
   const chunk = {
-    titles: [{ i: "2", k: "m", t: "Peli 2", y: 2000, g: "Anime, Acción", ok: 1, p: [0, "2.jpg"] }, { i: "4", k: "s", t: "Serie 4", y: 2000, g: "Anime, Acción", p: [0, "4.jpg"] }],
+    titles: [{ i: "2", k: "m", t: "Peli 2", y: 2000, g: [1, 10], ok: 1, p: [0, "2.jpg"] }, { i: "4", k: "s", t: "Serie 4", y: 2000, g: [1, 10], p: [0, "4.jpg"] }],
     servers: [["4", 1, 1, 0, "s4", "L8", 0]],
   };
   const { kino } = install(TITLES, { chunk });
   await run();
   const b = json(kino, "buckets");
   assert.deepEqual(b.m, [["6", "2", "1"], []]);
-  assert.equal(b["m/Comedia"], undefined, "no longer a Comedia");
-  assert.deepEqual(b["m/Drama"], [["1"], []]);
-  assert.deepEqual(b["Anime:m"], [["2"], []]);
-  assert.deepEqual(b["Anime:s"], [["3"], []], "title 4 left with its last server");
+  assert.equal(b["m/13"], undefined, "no longer a Comedia");
+  assert.deepEqual(b["m/15"], [["1"], []]);
+  assert.deepEqual(b["1:m"], [["2"], []]);
+  assert.deepEqual(b["1:s"], [["3"], []], "title 4 left with its last server");
   assert.deepEqual(b.s, [["3"], ["5"]]);
   assert.deepEqual(json(kino, "recentS"), ["5", "3"]);
 });
@@ -117,7 +117,7 @@ test("a chunk that only changes a title's servers keeps its ok and g in the buck
   const chunk = { titles: [], servers: [["1", null, null, 0, "m1b", "E4", 1]] };
   const { kino } = install(TITLES, { chunk });
   await run();
-  assert.deepEqual(json(kino, "buckets")["m/Drama"], [["1"], ["2"]]);
+  assert.deepEqual(json(kino, "buckets")["m/15"], [["1"], ["2"]]);
   assert.equal((await kino.catalog.get(["t:1"]))[0].data.ok, 1);
 });
 
@@ -144,7 +144,7 @@ test("records keep `l` in the fixed order and drop it when it names no language"
 test("facets and gnames are kept on import and change with a chunk; a removed title leaves them", async () => {
   const withL = (m, y, l) => ({ ...m, y, l });
   const titles = [withL(mv(1, "Drama", 1), Y, "LS"), withL(mv(2, "Comedia"), 2005, "E"), withL(sr(3, "Drama, Acción", 1), Y - 1, "L"), withL(mv(4, "Drama"), 1980)];
-  const chunk = { titles: [{ i: "2", k: "m", t: "Peli 2", y: Y, l: "LE", ok: 1, g: "Comedia", p: [0, "2.jpg"] }], servers: [["4", null, null, 0, "m4", "L8", 0]] };
+  const chunk = { titles: [{ i: "2", k: "m", t: "Peli 2", y: Y, l: "LE", ok: 1, g: [13], p: [0, "2.jpg"] }], servers: [["4", null, null, 0, "m4", "L8", 0]] };
   const a = install(titles);
   await run();
   let f = json(a.kino, "facets");
@@ -154,7 +154,7 @@ test("facets and gnames are kept on import and change with a chunk; a removed ti
   assert.deepEqual(f["l:m:L"], [["1"], []]);
   assert.deepEqual(f["l:m:E"], [[], ["2"]]);
   assert.deepEqual(f["l:s:L"], [["3"], []]);
-  assert.deepEqual(json(a.kino, "gnames"), ["Drama", "Acción", "Comedia"]);
+  assert.deepEqual(json(a.kino, "gnames"), [15, 10, 13]);
   const b = install(titles, { chunk });
   await run();
   f = json(b.kino, "facets");

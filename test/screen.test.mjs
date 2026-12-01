@@ -18,8 +18,8 @@ const RESOLVER = "xuper-plugin/kino-plugin-kino-resolver";
 const installed = { [RESOLVER]: true };
 const PRE = [["https://voe.test/e/", "voe.test", null]];
 const IMG = ["https://img.test/p/"];
-const movie = (n) => ({ i: String(n), k: "m", t: `Peli ${n}`, y: 2000, g: "Drama", p: [0, `${n}.jpg`], s: [[0, `m${n}`, "L8"]] });
-const serie = (n) => ({ i: String(n), k: "s", t: `Serie ${n}`, y: 2010, g: "Drama", p: [0, `${n}.jpg`], e: [[1, 1, [[0, `s${n}`, "L8"]]]] });
+const movie = (n) => ({ i: String(n), k: "m", t: `Peli ${n}`, y: 2000, g: [15], p: [0, `${n}.jpg`], s: [[0, `m${n}`, "L8"]] });
+const serie = (n) => ({ i: String(n), k: "s", t: `Serie ${n}`, y: 2010, g: [15], p: [0, `${n}.jpg`], e: [[1, 1, [[0, `s${n}`, "L8"]]]] });
 const TITLES = [...Array.from({ length: 9 }, (_, n) => movie(n + 1)), serie(10), serie(11)];
 
 let dir;
@@ -40,7 +40,7 @@ function fresh({ lang, broken = false, chunk = false, catalogFreeBytes } = {}) {
 
 /** The index with a chunk (seq 6..7: a second copy for title 1) after the base. */
 function pendingChunk(rel, part) {
-  const c = rel.put("chunk-1-6-7.json.gz.enc", { v: 1, type: "chunk", n: 1, from: 6, to: 7, pre: PRE, img: IMG, titles: [{ i: "99", k: "m", t: "Peli 99", y: 2001, g: "Drama", p: [0, "99.jpg"] }], servers: [["1", null, null, 0, "m1b", "E4", 1], ["99", null, null, 0, "m99", "L8", 1]] }, { n: 1, from: 6, to: 7, sealed: false });
+  const c = rel.put("chunk-1-6-7.json.gz.enc", { v: 1, type: "chunk", n: 1, from: 6, to: 7, pre: PRE, img: IMG, titles: [{ i: "99", k: "m", t: "Peli 99", y: 2001, g: [15], p: [0, "99.jpg"] }], servers: [["1", null, null, 0, "m1b", "E4", 1], ["99", null, null, 0, "m99", "L8", 1]] }, { n: 1, from: 6, to: 7, sealed: false });
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 7, at: "2026-12-02T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [c], oldest: 6 });
 }
 
@@ -305,12 +305,12 @@ test("a tab's genre row opens that genre in that kind (browse:genre:m:<name> / b
   fresh();
   const { state } = await tickUntilReady((await open()).state);
   const movies = JSON.stringify(await screen({ state: { ...state, tab: "movies" }, device: "phone", installed, route: main }));
-  assert.ok(movies.includes('"browse:genre:m:Drama"'), "movies tab ref");
-  assert.ok(!movies.includes('"browse:genre:Drama"'));
+  assert.ok(movies.includes('"browse:g:m:15"'), "movies tab ref");
+  assert.ok(!movies.includes('"browse:g:a:15"'));
   let st = { ...state, ...(await screenEvent({ name: "tab", value: "series", state, route: main, device: "phone" }) || {}).state };
   for (let n = 0; n < 5 && Array.isArray(st.pending) && st.pending.length; n++) st = { ...st, ...((await screenEvent({ name: "tick", state: st, route: main, device: "phone" })) || {}).state };
   const series = JSON.stringify(await screen({ state: { ...st, tab: "series" }, device: "phone", installed, route: main }));
-  assert.ok(series.includes('"browse:genre:s:Drama"'), "series tab ref");
+  assert.ok(series.includes('"browse:g:s:15"'), "series tab ref");
 });
 
 test("the catch-up step is short (3 s): a big chunk takes several ticks and the screen stays free", async () => {
@@ -318,7 +318,7 @@ test("the catch-up step is short (3 s): a big chunk takes several ticks and the 
   const state = (await tickUntilReady((await open()).state)).state;
   const many = Array.from({ length: 1200 }, (_, n) => 200 + n);
   const c = rel.put("chunk-1-6-7.json.gz.enc", { v: 1, type: "chunk", n: 1, from: 6, to: 7, pre: PRE, img: IMG,
-    titles: many.map((i) => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2001, g: "Drama", p: [0, `${i}.jpg`] })),
+    titles: many.map((i) => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2001, g: [15], p: [0, `${i}.jpg`] })),
     servers: many.map((i) => [String(i), null, null, 0, `m${i}`, "L8", 1]) }, { n: 1, from: 6, to: 7, sealed: false });
   rel.setIndex({ ...rel.index, head: 7, chunks: [c], oldest: 6 });
   kino.storage.remove("indexAt");
