@@ -1,0 +1,140 @@
+// The curated Home rows (plan part H): index.home -> kino.storage -> the first rows of home() and the movies / series tabs.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { randomBytes } from "node:crypto";
+import { createKino } from "../sdk/kino-shim.mjs";
+import { step, ensureFresh } from "../src/catalog/sync.js";
+import { cleanHome } from "../src/catalog/lists.js";
+import { key, release } from "./helpers.mjs";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
+const RESOLVER = "xuper-plugin/kino-plugin-kino-resolver";
+const installed = { [RESOLVER]: true };
+const main = { name: "main", params: {} };
+const PRE = [["https://voe.test/e/", "voe.test", null]];
+const IMG = ["https://img.test/p/"];
+const mv = (i) => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2000, g: [15], p: [0, `${i}.jpg`], s: [[0, `m${i}a`, "L8"], [0, `m${i}b`, "E4"]] });
+const sr = (i) => ({ i: String(i), k: "s", t: `Serie ${i}`, y: 2010, g: [15], p: [0, `${i}.jpg`], e: [[1, 1, [[0, `s${i}`, "L8"]]]] });
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, n) => a + n);
+const TITLES = [...range(1, 12).map(mv), ...range(21, 30).map(sr)];
+
+let dir, seq = 0;
+test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-homefile-")); });
+test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
+
+/** A catalog with TITLES, an index naming a curated-rows file (`home`: its doc, or null for none), and a plugin over it. */
+async function setup(home) {
+  const rel = release();
+  const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: PRE, img: IMG, titles: TITLES }, { titles: TITLES.length });
+  const publish = (doc, extra = {}) => { const f = doc ? rel.put("home.json.gz.enc", doc, { at: "2026-12-01T00:00:00Z", ...extra }) : null; rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5, ...(f ? { home: f } : {}) }); };
+  publish(home);
+  const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`) });
+  globalThis.kino = { ...kino, secret: () => key };
+  for (let n = 0; n < 100; n++) if ((await step({ key })).done) break;
+  const plugin = await import(`../src/plugin.js?h=${++seq}`);
+  return { rel, kino: globalThis.kino, plugin, publish };
+}
+const stored = (kino) => JSON.parse(kino.storage.get("home") || "null");
+const doc = (rows, at = 1) => ({ v: 1, at, rows });
+const nodes = (t, out = []) => { if (Array.isArray(t)) { for (const x of t) nodes(x, out); return out; } if (!t || typeof t !== "object") return out; if (typeof t.type === "string") out.push(t); for (const v of Object.values(t)) if (v && typeof v === "object") nodes(v, out); return out; };
+const ev = (name, state) => ({ name, state, route: main, device: "phone" });
+async function tab(plugin, id) {
+  let state = (await plugin.screenEvent(ev("open", {}))).state;
+  state = { ...state, ...((await plugin.screenEvent({ ...ev("tab", state), value: id })) || {}).state };
+  for (let n = 0; n < 10 && state.pending && state.pending.length; n++) state = { ...state, ...((await plugin.screenEvent(ev("tick", state))) || {}).state };
+  return nodes(await plugin.screen({ state, device: "phone", installed, route: main })).filter((n) => n.type === "titleRail");
+}
+const refs = (r) => r.items.map((i) => i.ref);
+
+test("the index's home file is read with the index and kept (sha, rows); read again only when it changes", async () => {
+  const { kino, rel, publish } = await setup(doc([{ r: 2, ids: ["1", "2", "3", "4"] }, { r: 1, ids: ["21", "5"] }]));
+  assert.deepEqual(stored(kino).rows, [{ r: 2, ids: ["1", "2", "3", "4"] }, { r: 1, ids: ["21", "5"] }]);
+  assert.ok(stored(kino).sha);
+  rel.reset();
+  await ensureFresh({ force: true, key });
+  assert.equal(rel.fetches["home.json.gz.enc"], undefined, "same sha: not downloaded again");
+  publish(doc([{ r: 3, ids: ["21"] }], 2));
+  await ensureFresh({ force: true, key });
+  assert.equal(rel.fetches["home.json.gz.enc"], 1);
+  assert.deepEqual(stored(kino).rows, [{ r: 3, ids: ["21"] }]);
+});
+
+test("no home in the index, a failed download, or a file that is not one: the last rows stay", async () => {
+  const { kino, rel, publish } = await setup(doc([{ r: 2, ids: ["1", "2", "3", "4"] }]));
+  const before = kino.storage.get("home");
+  publish(null);
+  assert.equal(await ensureFresh({ force: true, key }), true, "an older index (no home) reads fine");
+  assert.equal(kino.storage.get("home"), before);
+  publish(doc([{ r: 3, ids: ["21"] }], 3));
+  rel.tamper.add("home.json.gz.enc");
+  await ensureFresh({ force: true, key });
+  assert.equal(kino.storage.get("home"), before, "a file that does not match its sha");
+  rel.tamper.delete("home.json.gz.enc");
+  publish(doc([{ r: 99, ids: ["1"] }, { r: 2, ids: [] }, "x"], 4));
+  await ensureFresh({ force: true, key });
+  assert.equal(kino.storage.get("home"), before, "a file with no usable row never wipes the rows");
+  const none = await setup(null);
+  assert.equal(none.kino.storage.get("home"), null);
+});
+
+test("cleanHome: rows 1-8 once each, at most 40 ids, no repeats, at most 50 KB", () => {
+  assert.equal(cleanHome({ v: 2, rows: [] }), null);
+  const rows = cleanHome({ v: 1, rows: [{ r: 1, ids: range(1, 60) }, { r: 1, ids: ["9"] }, { r: 9, ids: ["1"] }, { r: 2, ids: ["5", 5, "6"] }] });
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].ids.length, 40);
+  assert.deepEqual(rows[1], { r: 2, ids: ["5", "6"] });
+  const big = cleanHome({ v: 1, rows: Array.from({ length: 8 }, (_, i) => ({ r: i + 1, ids: Array.from({ length: 40 }, (_, n) => "9".repeat(95) + n) })) });
+  assert.ok(JSON.stringify(big).length <= 50000);
+});
+
+test("home() shows the curated rows first: only titles that are imported, not hidden, and rows with 4 or more", async () => {
+  const { plugin, kino } = await setup(doc([
+    { r: 1, ids: ["21", "1", "22", "2", "999", "3"] }, // 999 is not in the catalog
+    { r: 5, ids: ["1", "2", "3"] }, // 3 titles: not shown
+    { r: 7, ids: ["4", "5", "6", "7", "8"] },
+  ]));
+  kino.storage.set("noCopy", JSON.stringify([["2", Date.now()]]));
+  const rows = await plugin.home();
+  assert.deepEqual(rows.slice(0, 2).map((r) => r.id), ["home:1", "home:7"]);
+  assert.equal(rows[0].title, "Tendencias");
+  assert.deepEqual(rows[0].items.map((i) => i.ref), ["s:21", "m:1", "s:22", "m:3"]);
+  assert.equal(rows[0].ref, "browse:h:a:1");
+  assert.equal(rows[1].title, "Las más vistas: películas");
+  assert.ok(rows.some((r) => r.id === "recent"), "then what was there");
+  assert.ok(!rows.some((r) => r.id === "home:5"));
+});
+
+test("the Películas / Series tabs show them first, each with its kind (a mixed row keeps the tab's kind)", async () => {
+  const { plugin } = await setup(doc([
+    { r: 1, ids: ["21", "1", "22", "2", "23", "3", "24", "4", "25", "5"] },
+    { r: 3, ids: ["21", "22", "23", "24", "25"] },
+    { r: 2, ids: ["6", "7", "8", "9", "10"] },
+  ]));
+  const movies = await tab(plugin, "movies");
+  assert.deepEqual(movies.slice(0, 2).map((r) => r.key), ["rail-home_1", "rail-home_2"], "the series row is not a movies row");
+  assert.deepEqual(refs(movies[0]), ["m:1", "m:2", "m:3", "m:4", "m:5"]);
+  assert.equal(movies[0].ref, "browse:h:m:1");
+  const series = await tab(plugin, "series");
+  assert.deepEqual(series.slice(0, 2).map((r) => r.key), ["rail-home_1", "rail-home_3"]);
+  assert.deepEqual(refs(series[0]), ["s:21", "s:22", "s:23", "s:24", "s:25"]);
+  assert.ok(series.some((r) => r.key === "rail-recentTv"));
+});
+
+test("a curated row's Ver todo pages its titles (browse:h:<kind>:<row>)", async () => {
+  const { plugin } = await setup(doc([{ r: 1, ids: ["21", "1", "22", "2", "999", "3"] }]));
+  const all = await plugin.browse("browse:h:a:1", null);
+  assert.deepEqual(all.items.map((i) => i.ref), ["s:21", "m:1", "s:22", "m:2", "m:3"]);
+  assert.deepEqual((await plugin.browse("browse:h:m:1", null)).items.map((i) => i.ref), ["m:1", "m:2", "m:3"]);
+  assert.deepEqual((await plugin.browse("browse:h:a:4", null)).items, [], "a row the file does not have is empty");
+  for (const bad of ["browse:h:x:1", "browse:h:a:99", "browse:h:a"]) await assert.rejects(plugin.browse(bad, null), (e) => e.code === "not_found", bad);
+});
+
+test("without a home file nothing changes: no curated row", async () => {
+  const { plugin } = await setup(null);
+  assert.ok(!(await plugin.home()).some((r) => r.id.startsWith("home:")));
+});

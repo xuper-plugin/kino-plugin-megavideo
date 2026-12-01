@@ -434,6 +434,21 @@ function pick(bucket, hidden, n, minOk) {
   if (ok.length >= minOk) return ok.slice(0, n);
   return [...ok, ...hidden ? r.filter((i) => !hidden.has(i)) : r].slice(0, n);
 }
+var HOME_ROWS = 8;
+var HOME_IDS = 40;
+var HOME_MAX_BYTES = 5e4;
+function cleanHome(doc) {
+  if (!doc || doc.v !== 1 || !Array.isArray(doc.rows)) return null;
+  const rows = [];
+  for (const row of doc.rows) {
+    const r = Number(row && row.r);
+    if (!Number.isInteger(r) || r < 1 || r > HOME_ROWS || !Array.isArray(row.ids) || rows.some((x) => x.r === r)) continue;
+    const ids = [...new Set(row.ids.map(String).filter((i) => /^[^:\s]{1,100}$/.test(i)))].slice(0, HOME_IDS);
+    if (ids.length) rows.push({ r, ids });
+  }
+  while (rows.length && JSON.stringify(rows).length > HOME_MAX_BYTES) rows[rows.length - 1].ids.length > 1 ? rows[rows.length - 1].ids.pop() : rows.pop();
+  return rows;
+}
 var CAP_F = 600;
 var YEARS_BACK = 8;
 var LANGS = "LES";
@@ -486,7 +501,8 @@ var K = {
   cats: "cats",
   facets: "facets",
   gnames: "gnames",
-  listsV: "listsV"
+  listsV: "listsV",
+  home: "home"
 };
 var BATCH = 500;
 var BATCHES = 40;
@@ -499,6 +515,7 @@ var SLICE = 100;
 var SAVE_MS = 2e3;
 var REFRESH_MS = 6 * 3600 * 1e3;
 var GENRE_CAP = 2e3;
+var HOME_TIMEOUT_MS = 4e3;
 var PIECE = 15e5;
 var sGet = (k) => kino.storage.get(k);
 var sSet = (k, v) => kino.storage.set(k, String(v));
@@ -521,18 +538,31 @@ function storedIndex() {
   const ix = parse(sGet(K.index), null);
   return ix && ix.base && Array.isArray(ix.base.parts) ? ix : null;
 }
-async function readIndex(timeoutMs) {
+async function readIndex(timeoutMs, key) {
   const ix = await fetchIndex(timeoutMs ? { timeoutMs } : void 0);
   if (!ix || !Array.isArray(ix.base.parts)) return null;
   sSet(K.index, JSON.stringify(ix));
   sSet(K.indexAt, Date.now());
   if (sGet(K.refreshDue) != null) sDel(K.refreshDue);
+  await readHome(ix, key);
   return ix;
 }
-async function ensureFresh({ force = false, timeoutMs = 0 } = {}) {
+async function readHome(ix, key) {
+  const h = ix.home;
+  if (!h || typeof h !== "object" || typeof h.url !== "string" || typeof h.sha256 !== "string") return;
+  try {
+    const have = parse(sGet(K.home), null);
+    if (have && have.sha === h.sha256) return;
+    const doc = openFile(h, { body: await fetchFile(h, { timeoutMs: HOME_TIMEOUT_MS }) }, { key });
+    const rows = cleanHome(doc);
+    if (rows && rows.length) sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows }));
+  } catch {
+  }
+}
+async function ensureFresh({ force = false, timeoutMs = 0, key } = {}) {
   const at = int(sGet(K.indexAt));
   if (!force && sGet(K.refreshDue) == null && at && Date.now() - at < REFRESH_MS) return true;
-  return await readIndex(timeoutMs) != null;
+  return await readIndex(timeoutMs, key) != null;
 }
 function markRefreshDue() {
   sSet(K.refreshDue, 1);
@@ -953,8 +983,8 @@ async function step(opts = {}) {
   o.deadline = int(opts.deadline) || o.t0 + STEP_LIMIT_MS;
   o.end = Math.min(o.t0 + o.budget, o.deadline - SAFETY_MS);
   try {
-    if (!opts.indexTried && sGet(K.refreshDue) != null) await readIndex();
-    const ix = storedIndex() || (opts.indexTried ? null : await readIndex());
+    if (!opts.indexTried && sGet(K.refreshDue) != null) await readIndex(0, o.key);
+    const ix = storedIndex() || (opts.indexTried ? null : await readIndex(0, o.key));
     if (!ix) throw fail2("unavailable", "catalog index unavailable");
     const importing = sGet(K.importBase);
     let r;
@@ -2087,6 +2117,31 @@ function card(m) {
   };
 }
 var cards = async (ids) => (await titles(ids)).map(card);
+var HOME_ROW_NAMES = {
+  1: ["Tendencias", "Trending"],
+  2: ["Pel\xEDculas en tendencia", "Trending movies"],
+  3: ["Series en tendencia", "Trending series"],
+  4: ["Nuevos cap\xEDtulos este mes", "New episodes this month"],
+  5: ["Estrenos", "New releases"],
+  6: ["Series estrenadas este mes", "Series premiering this month"],
+  7: ["Las m\xE1s vistas: pel\xEDculas", "Most watched: movies"],
+  8: ["Las m\xE1s vistas: series", "Most watched: series"]
+};
+var HOME_ROW_KIND = { 2: "m", 5: "m", 7: "m", 3: "s", 4: "s", 6: "s", 8: "s" };
+var MIN_CURATED = 4;
+var curatedRows = () => {
+  const h = stored("home", null);
+  return h && Array.isArray(h.rows) ? h.rows.filter((x) => x && HOME_ROW_NAMES[x.r] && Array.isArray(x.ids)) : [];
+};
+function curatedSpecs(hidden, kind) {
+  const specs = [];
+  for (const { r, ids } of curatedRows()) {
+    if (kind && HOME_ROW_KIND[r] && HOME_ROW_KIND[r] !== kind) continue;
+    const [es, en] = HOME_ROW_NAMES[r];
+    specs.push({ id: "home:" + r, title: es, titleEn: en, ref: `browse:h:${kind || "a"}:${r}`, ids: ids.map(String).filter((i) => !hidden.has(i)), only: kind || "", min: MIN_CURATED });
+  }
+  return specs;
+}
 var rowIds = (bucket, hidden) => pick(bucket, hidden, HOME_ROW, MIN_OK);
 function genreNames(B, prefix, min = MIN_GENRE) {
   const size = (code) => {
@@ -2102,7 +2157,7 @@ async function dress(specs, candidates = []) {
   const all = unique([...specs.flatMap((r) => r.ids), ...candidates]);
   const byId = new Map((await titles(all)).map((m) => [m.i, m]));
   const cardsOf = (ids) => ids.map((i) => byId.get(i)).filter(Boolean).map(card);
-  const rows = specs.map(({ ids, ...r }) => ({ ...r, items: cardsOf(ids) })).filter((r) => r.items.length);
+  const rows = specs.map(({ ids, only, min, ...r }) => ({ ...r, items: cardsOf(only ? ids.filter((i) => byId.get(i) && byId.get(i).k === only) : ids).slice(0, HOME_ROW), need: min || 1 })).filter((r) => r.items.length >= r.need).map(({ need, ...r }) => r);
   const slides = candidates.map((i) => byId.get(i)).filter((m) => m && m.b).slice(0, SLIDES).map(card);
   return { rows, slides };
 }
@@ -2117,6 +2172,7 @@ async function home() {
   if (!M[0].length && !M[1].length && !S[0].length && !S[1].length) return [];
   const hidden = hiddenSet();
   const specs = [
+    ...curatedSpecs(hidden, null),
     { id: "recent", title: T2.es.recent, titleEn: T2.en.recent, ref: "browse:recent", ids: rowIds(M, hidden), genre: (
       /** @type {"peliculas"} */
       "peliculas"
@@ -2187,7 +2243,12 @@ async function browse(ref, cursor) {
   const B = stored("buckets", {});
   let list, kind = "";
   const target = browseTarget(parts);
-  if (parts[1] === "recent") list = unique([...recentBucket(B, "m")[0], ...stored("recentM", [])]);
+  if (parts[1] === "h") {
+    const row = curatedRows().find((x) => String(x.r) === String(parts[3]));
+    if (parts.length !== 4 || !/^[msa]$/.test(String(parts[2])) || !HOME_ROW_NAMES[parts[3]]) throw kino.error("not_found", "unknown browse ref: " + ref, { userMessage: t("notFound") });
+    list = row ? row.ids.map(String) : [];
+    if (parts[2] !== "a") kind = parts[2];
+  } else if (parts[1] === "recent") list = unique([...recentBucket(B, "m")[0], ...stored("recentM", [])]);
   else if (parts[1] === "recentTv") list = unique([...recentBucket(B, "s")[0], ...stored("recentS", [])]);
   else if (target && target.tok[0] === "c") {
     const [o, r] = bucketOf(B, `${target.tok.slice(1)}/${target.code}`);
@@ -2445,7 +2506,7 @@ async function loadTab(tab) {
   const def = TABS.find((x) => x.id === tab) || TABS[0];
   const B = stored("buckets", {});
   const hidden = hiddenSet();
-  const specs = def.cat ? catSpecs(B, def.cat, hidden) : kindSpecs(B, def.kind, hidden);
+  const specs = def.cat ? catSpecs(B, def.cat, hidden) : [...curatedSpecs(hidden, def.kind), ...kindSpecs(B, def.kind, hidden)];
   const catMix = (c) => merge(bucketOf(B, c + ":m"), bucketOf(B, c + ":s"));
   const mainBucket = def.cat === 1 ? merge(catMix(1), catMix(5)) : def.cat ? catMix(def.cat) : recentBucket(B, def.kind);
   const { rows, slides } = await dress(specs, slideIds(mainBucket, hidden));

@@ -183,6 +183,33 @@ const cards = async (ids) => (await titles(ids)).map(card);
 // ---- rows: what the tabs and Kino's home draw ----
 
 
+// ---- the curated rows (index.home, kept by sync): Tendencias, Nuevos capítulos, Estrenos, Las más vistas ----
+
+const HOME_ROW_NAMES = {
+  1: ["Tendencias", "Trending"], 2: ["Películas en tendencia", "Trending movies"], 3: ["Series en tendencia", "Trending series"],
+  4: ["Nuevos capítulos este mes", "New episodes this month"], 5: ["Estrenos", "New releases"], 6: ["Series estrenadas este mes", "Series premiering this month"],
+  7: ["Las más vistas: películas", "Most watched: movies"], 8: ["Las más vistas: series", "Most watched: series"],
+};
+const HOME_ROW_KIND = { 2: "m", 5: "m", 7: "m", 3: "s", 4: "s", 6: "s", 8: "s" }; // row 1 mixes both
+const MIN_CURATED = 4; // a curated row needs this many titles that can be shown
+
+const curatedRows = () => { const h = stored("home", null); return h && Array.isArray(h.rows) ? h.rows.filter((x) => x && HOME_ROW_NAMES[x.r] && Array.isArray(x.ids)) : []; };
+
+/**
+ * The curated rows as specs, first on Home and on the movies / series tabs. `kind` ("m" | "s"): a tab's, which keeps the
+ * rows of that kind and the kind's titles of the mixed one; none: Kino's home, everything. A row shows only titles that are
+ * imported and not hidden, and only when there are MIN_CURATED of them (dress checks that once it has read the titles).
+ */
+function curatedSpecs(hidden, kind) {
+  const specs = [];
+  for (const { r, ids } of curatedRows()) {
+    if (kind && HOME_ROW_KIND[r] && HOME_ROW_KIND[r] !== kind) continue;
+    const [es, en] = HOME_ROW_NAMES[r];
+    specs.push({ id: "home:" + r, title: es, titleEn: en, ref: `browse:h:${kind || "a"}:${r}`, ids: ids.map(String).filter((i) => !hidden.has(i)), only: kind || "", min: MIN_CURATED });
+  }
+  return specs;
+}
+
 /** A row's ids, of a bucket: the ok ones first, completed with the newest when there are few; never a title that failed here. */
 const rowIds = (bucket, hidden) => pick(bucket, hidden, HOME_ROW, MIN_OK);
 
@@ -204,7 +231,8 @@ async function dress(specs, candidates = []) {
   const all = unique([...specs.flatMap((r) => r.ids), ...candidates]);
   const byId = new Map((await titles(all)).map((m) => [m.i, m]));
   const cardsOf = (ids) => ids.map((i) => byId.get(i)).filter(Boolean).map(card);
-  const rows = specs.map(({ ids, ...r }) => ({ ...r, items: cardsOf(ids) })).filter((r) => r.items.length);
+  const rows = specs.map(({ ids, only, min, ...r }) => ({ ...r, items: cardsOf(only ? ids.filter((i) => byId.get(i) && byId.get(i).k === only) : ids).slice(0, HOME_ROW), need: min || 1 }))
+    .filter((r) => r.items.length >= r.need).map(({ need, ...r }) => r);
   const slides = candidates.map((i) => byId.get(i)).filter((m) => m && m.b).slice(0, SLIDES).map(card);
   return { rows, slides };
 }
@@ -222,6 +250,7 @@ export async function home() {
   if (!M[0].length && !M[1].length && !S[0].length && !S[1].length) return [];
   const hidden = hiddenSet();
   const specs = [
+    ...curatedSpecs(hidden, null),
     { id: "recent", title: T.es.recent, titleEn: T.en.recent, ref: "browse:recent", ids: rowIds(M, hidden), genre: /** @type {"peliculas"} */ ("peliculas") },
     { id: "recentTv", title: T.es.recentTv, titleEn: T.en.recentTv, ref: "browse:recentTv", ids: rowIds(S, hidden), genre: /** @type {"series"} */ ("series") },
   ];
@@ -284,7 +313,13 @@ export async function browse(ref, cursor) {
   const B = stored("buckets", {});
   let list, kind = "";
   const target = browseTarget(parts);
-  if (parts[1] === "recent") list = unique([...recentBucket(B, "m")[0], ...stored("recentM", [])]);
+  if (parts[1] === "h") {
+    // browse:h:<m|s|a>:<row>: a curated row, whole (the titles that are imported)
+    const row = curatedRows().find((x) => String(x.r) === String(parts[3]));
+    if (parts.length !== 4 || !/^[msa]$/.test(String(parts[2])) || !HOME_ROW_NAMES[parts[3]]) throw kino.error("not_found", "unknown browse ref: " + ref, { userMessage: t("notFound") });
+    list = row ? row.ids.map(String) : [];
+    if (parts[2] !== "a") kind = parts[2];
+  } else if (parts[1] === "recent") list = unique([...recentBucket(B, "m")[0], ...stored("recentM", [])]);
   else if (parts[1] === "recentTv") list = unique([...recentBucket(B, "s")[0], ...stored("recentS", [])]);
   else if (target && target.tok[0] === "c") {
     // a genre inside a category tab: the newest of its bucket, ok first
@@ -583,7 +618,7 @@ async function loadTab(tab) {
   const def = TABS.find((x) => x.id === tab) || TABS[0];
   const B = stored("buckets", {});
   const hidden = hiddenSet();
-  const specs = def.cat ? catSpecs(B, def.cat, hidden) : kindSpecs(B, def.kind, hidden);
+  const specs = def.cat ? catSpecs(B, def.cat, hidden) : [...curatedSpecs(hidden, def.kind), ...kindSpecs(B, def.kind, hidden)];
   const catMix = (c) => merge(bucketOf(B, c + ":m"), bucketOf(B, c + ":s"));
   const mainBucket = def.cat === 1 ? merge(catMix(1), catMix(5)) : def.cat ? catMix(def.cat) : recentBucket(B, def.kind);
   const { rows, slides } = await dress(specs, slideIds(mainBucket, hidden));

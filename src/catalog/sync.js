@@ -6,6 +6,8 @@
 //   index, indexAt            the last index read and when (read at most every 6 h by ensureFresh, or when there is none)
 //   refreshDue                a read of the index owed (resolve had no time for it): the next ensureFresh or step reads it
 //   noSpace                   the last step was refused for low free space (catalogLarge needs 500 MiB free)
+//   home                      the curated Home rows (index.home, a small sealed file): { sha, at, rows: [{ r, ids }] }, <= 50 KB;
+//                             read with the index, the last one stays when the file is missing or fails
 //   listsV                    the lists' format the catalog was made with (LISTS_V)
 //   importBase, importPart,   the base import in flight: its id and its parts' hashes, the part and the title (cursor) it is at, and how many
 //   importCursor, importTotal titles the whole base has (for the progress)
@@ -38,14 +40,14 @@
 
 import { fetchIndex, fetchFile, checkFile, openFile, FILE_TIMEOUT_MS } from "./release.js";
 import { titleRecords, titleRecord, chunkChanges, applyServers } from "./records.js";
-import { isCat, CAP, CAP_F, genresOf, bucketKeys, facetKeys, newest } from "./lists.js";
+import { isCat, cleanHome, CAP, CAP_F, genresOf, bucketKeys, facetKeys, newest } from "./lists.js";
 
 export const K = {
   schema: "schema", baseId: "baseId", seq: "seq", index: "index", indexAt: "indexAt",
   importBase: "importBase", importPart: "importPart", importCursor: "importCursor", importTotal: "importTotal",
   chunkSha: "chunkSha", chunkCursor: "chunkCursor", chunkRemove: "chunkRemove",
   stash: "stash", recentM: "recentM", recentS: "recentS", genres: "genres", titles: "titles",
-  dropped: "dropped", skipped: "skipped", refreshDue: "refreshDue", noSpace: "noSpace", buckets: "buckets", cats: "cats", facets: "facets", gnames: "gnames", listsV: "listsV",
+  dropped: "dropped", skipped: "skipped", refreshDue: "refreshDue", noSpace: "noSpace", buckets: "buckets", cats: "cats", facets: "facets", gnames: "gnames", listsV: "listsV", home: "home",
 };
 
 const BATCH = 500; // kino.catalog's most per upsert / get / remove
@@ -60,6 +62,7 @@ const SLICE = 100; // chunk titles read from kino.catalog at a time
 const SAVE_MS = 2000; // the lists and the cursor are written after the first group, then at most this often (and at the step's end)
 const REFRESH_MS = 6 * 3600 * 1000;
 const GENRE_CAP = 2000; // ids per genre in `genres` (a value is at most 2 MB, and a title now has up to 5 genres)
+const HOME_TIMEOUT_MS = 4000; // the curated rows' own, small download
 const PIECE = 1500000; // characters per stash value (base64: bytes), under the 2 MB per value
 
 const sGet = (k) => kino.storage.get(k);
@@ -81,25 +84,40 @@ function storedIndex() {
   return ix && ix.base && Array.isArray(ix.base.parts) ? ix : null;
 }
 
-async function readIndex(timeoutMs) {
+async function readIndex(timeoutMs, key) {
   const ix = await fetchIndex(timeoutMs ? { timeoutMs } : undefined);
   if (!ix || !Array.isArray(ix.base.parts)) return null;
   sSet(K.index, JSON.stringify(ix));
   sSet(K.indexAt, Date.now());
   if (sGet(K.refreshDue) != null) sDel(K.refreshDue);
+  await readHome(ix, key);
   return ix;
+}
+
+/** The curated Home rows named by the index (`home`): downloaded when they changed; an index without them, a failed download
+ *  or a file that is not what it says leaves the last ones. Never throws. */
+async function readHome(ix, key) {
+  const h = ix.home;
+  if (!h || typeof h !== "object" || typeof h.url !== "string" || typeof h.sha256 !== "string") return;
+  try {
+    const have = parse(sGet(K.home), null);
+    if (have && have.sha === h.sha256) return;
+    const doc = openFile(h, { body: await fetchFile(h, { timeoutMs: HOME_TIMEOUT_MS }) }, { key });
+    const rows = cleanHome(doc);
+    if (rows && rows.length) sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows }));
+  } catch { /* the last ones stay */ }
 }
 
 /**
  * Reads the index at most every 6 h (now if `force`, or when a read is due) and keeps it: `step` applies what it says
  * is missing. Never throws for the network: false when the read failed (the stored index stays).
- * @param {{force?:boolean, timeoutMs?:number}} [opts] timeoutMs: the index read's own limit (at most 8 s).
+ * @param {{force?:boolean, timeoutMs?:number, key?:string}} [opts] key: hex AES key (tests). timeoutMs: the index read's own limit (at most 8 s).
  * @returns {Promise<boolean>}
  */
-export async function ensureFresh({ force = false, timeoutMs = 0 } = {}) {
+export async function ensureFresh({ force = false, timeoutMs = 0, key } = {}) {
   const at = int(sGet(K.indexAt));
   if (!force && sGet(K.refreshDue) == null && at && Date.now() - at < REFRESH_MS) return true;
-  return (await readIndex(timeoutMs)) != null;
+  return (await readIndex(timeoutMs, key)) != null;
 }
 
 /** The index is owed a read (resolve had no time left for it): the next ensureFresh or step reads it. */
@@ -554,8 +572,8 @@ export async function step(opts = {}) {
   o.deadline = int(opts.deadline) || o.t0 + STEP_LIMIT_MS;
   o.end = Math.min(o.t0 + o.budget, o.deadline - SAFETY_MS);
   try {
-    if (!opts.indexTried && sGet(K.refreshDue) != null) await readIndex(); // owed by resolve; offline, the stored index goes on
-    const ix = storedIndex() || (opts.indexTried ? null : await readIndex());
+    if (!opts.indexTried && sGet(K.refreshDue) != null) await readIndex(0, o.key); // owed by resolve; offline, the stored index goes on
+    const ix = storedIndex() || (opts.indexTried ? null : await readIndex(0, o.key));
     if (!ix) throw fail("unavailable", "catalog index unavailable");
     const importing = sGet(K.importBase);
     let r;

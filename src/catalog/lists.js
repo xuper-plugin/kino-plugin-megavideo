@@ -54,6 +54,26 @@ export function pick(bucket, hidden, n, minOk) {
   return [...ok, ...(hidden ? r.filter((i) => !hidden.has(i)) : r)].slice(0, n);
 }
 
+// ---- the curated Home rows (index.home) ----
+
+export const HOME_ROWS = 8; // row codes 1-8 (names in plugin.js)
+export const HOME_IDS = 40;
+export const HOME_MAX_BYTES = 50000;
+
+/** The rows of a curated-rows file, checked: [{ r: 1..8, ids: [<= 40 title ids] }], at most 50 KB; null when it is not one. */
+export function cleanHome(doc) {
+  if (!doc || doc.v !== 1 || !Array.isArray(doc.rows)) return null;
+  const rows = [];
+  for (const row of doc.rows) {
+    const r = Number(row && row.r);
+    if (!Number.isInteger(r) || r < 1 || r > HOME_ROWS || !Array.isArray(row.ids) || rows.some((x) => x.r === r)) continue;
+    const ids = [...new Set(row.ids.map(String).filter((i) => /^[^:\s]{1,100}$/.test(i)))].slice(0, HOME_IDS);
+    if (ids.length) rows.push({ r, ids });
+  }
+  while (rows.length && JSON.stringify(rows).length > HOME_MAX_BYTES) rows[rows.length - 1].ids.length > 1 ? rows[rows.length - 1].ids.pop() : rows.pop();
+  return rows;
+}
+
 // ---- facets (the Explorar screen): kind x year and kind x language, with the ok titles apart, as buckets of CAP_F ----
 //
 //   k:<kind>               every title of a kind (to filter by "only verified" alone)
