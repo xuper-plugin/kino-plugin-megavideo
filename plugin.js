@@ -573,9 +573,10 @@ async function readHome(ix, key, deadline = 0) {
   } catch {
   }
 }
+var reinstallDue = () => sGet(K.seq) != null && sGet(K.importBase) == null && sGet(K.listsV) !== String(LISTS_V);
 async function ensureFresh({ force = false, timeoutMs = 0, key, home: home2 = true, deadline = 0 } = {}) {
   const at = int(sGet(K.indexAt));
-  if (!force && sGet(K.refreshDue) == null && at && Date.now() - at < REFRESH_MS) {
+  if (!force && sGet(K.refreshDue) == null && !reinstallDue() && at && Date.now() - at < REFRESH_MS) {
     if (home2) {
       const ix = storedIndex();
       if (ix) await readHome(ix, key, deadline);
@@ -1005,7 +1006,7 @@ async function step(opts = {}) {
   o.deadline = int(opts.deadline) || o.t0 + STEP_LIMIT_MS;
   o.end = Math.min(o.t0 + o.budget, o.deadline - SAFETY_MS);
   try {
-    if (!opts.indexTried && sGet(K.refreshDue) != null) await readIndex(0, o.key);
+    if (!opts.indexTried && (sGet(K.refreshDue) != null || reinstallDue())) await readIndex(0, o.key);
     const ix = storedIndex() || (opts.indexTried ? null : await readIndex(0, o.key));
     if (!ix) throw fail2("unavailable", "catalog index unavailable");
     const importing = sGet(K.importBase);
@@ -3297,8 +3298,9 @@ async function catalogView(c, settings) {
 async function navigate(ev, section2) {
   const state = ev && ev.state || {};
   const route = ev && ev.route && (ev.route.name === "explore" || ev.route.name === "settings") ? ev.route.name : null;
-  if (section2 === "explore") return route === "explore" ? { state: {} } : { route: { push: "explore" }, state: { ex: exState(state) } };
-  const from = route === "explore" ? "explore" : fromOf(state.section === "menu" ? state : { from: state.section });
+  const under = state.section === "menu" ? fromOf(state) : fromOf({ from: state.section });
+  if (section2 === "explore") return route === "explore" ? { state: {} } : { route: { push: "explore" }, state: { ex: exState(state), section: under } };
+  const from = under;
   const out = { state: { section: section2, homeLoad: homeStale(), homeFailed: false, ...section2 === "menu" ? { from } : {} } };
   return route ? { ...out, route: { pop: true } } : out;
 }

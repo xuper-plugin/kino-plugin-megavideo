@@ -122,6 +122,9 @@ async function readHome(ix, key, deadline = 0) {
   } catch { /* the last ones stay; the next ensureFresh or step tries again */ }
 }
 
+/** An install made by an older plugin (its lists are stale) that the next step would install again: the stored index may name an old base. */
+const reinstallDue = () => sGet(K.seq) != null && sGet(K.importBase) == null && sGet(K.listsV) !== String(LISTS_V);
+
 /**
  * Reads the index at most every 6 h (now if `force`, or when a read is due) and keeps it: `step` applies what it says
  * is missing. Never throws for the network: false when the read failed (the stored index stays).
@@ -130,7 +133,7 @@ async function readHome(ix, key, deadline = 0) {
  */
 export async function ensureFresh({ force = false, timeoutMs = 0, key, home = true, deadline = 0 } = {}) {
   const at = int(sGet(K.indexAt));
-  if (!force && sGet(K.refreshDue) == null && at && Date.now() - at < REFRESH_MS) {
+  if (!force && sGet(K.refreshDue) == null && !reinstallDue() && at && Date.now() - at < REFRESH_MS) {
     // the index is fresh, but the curated rows it names may still be owed (a failed download, or resolve skipped it)
     if (home) { const ix = storedIndex(); if (ix) await readHome(ix, key, deadline); }
     return true;
@@ -592,7 +595,8 @@ export async function step(opts = {}) {
   o.deadline = int(opts.deadline) || o.t0 + STEP_LIMIT_MS;
   o.end = Math.min(o.t0 + o.budget, o.deadline - SAFETY_MS);
   try {
-    if (!opts.indexTried && sGet(K.refreshDue) != null) await readIndex(0, o.key); // owed by resolve; offline, the stored index goes on
+    // a reinstall (stale lists) reads the live index first: the stored one may name a base that is gone (it would install twice)
+    if (!opts.indexTried && (sGet(K.refreshDue) != null || reinstallDue())) await readIndex(0, o.key); // owed by resolve; offline, the stored index goes on
     const ix = storedIndex() || (opts.indexTried ? null : await readIndex(0, o.key));
     if (!ix) throw fail("unavailable", "catalog index unavailable");
     const importing = sGet(K.importBase);
