@@ -45,7 +45,7 @@ export function tvHomeView(ctx, data, { section = "home", kind } = {}) {
   const fl = fd && c.focusLogo;
   let firstLogo = "";
   const focus = (card) => { const f = focusDataOf(data, card, fl); if (!first) first = { card, f }; if (!firstBackdrop && f.backdrop) firstBackdrop = f.backdrop; if (!firstLogo && f.logo) firstLogo = f.logo; return f; };
-  const rows = homeRows(data, kind, { topH: POSTER_H, moodsRow: true, ...(fd ? { focus } : {}) });
+  const rows = homeRows(data, kind, { topH: POSTER_H, moodsRow: true, keepSeen: true, ...(fd ? { focus } : {}) });
 
   // what the slots hold at first (Kino reads the first focusData itself; the same here keeps the screen right until it does)
   const lead = fd && first ? { title: first.f.title, sub: first.f.subtitle, subEn: first.f.subtitleEn, backdrop: first.f.backdrop, slide: first.card }

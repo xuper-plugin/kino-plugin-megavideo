@@ -483,7 +483,7 @@ test("a play (history) or a hidden title changes what the sections read: the scr
   assert.equal(timers(t).length, 1, "the history moved: the data is read again");
   state = { ...state, ...(await plugin.screenEvent(ev("homeTick", state))).state };
   assert.equal(timers(await draw(plugin, state)).length, 0);
-  assert.ok(nodes(await draw(plugin, state)).some((n) => n.key === "rail-seen"), "and Seguir viendo shows it");
+  assert.ok(nodes(await draw(plugin, state)).some((n) => n.key === "slide-m1"), "and the hero shows it");
   globalThis.kino.storage.set("noCopy", JSON.stringify([["2", Date.now()]]));
   assert.equal(timers(await draw(plugin, state)).length, 1, "a hidden title too");
 });

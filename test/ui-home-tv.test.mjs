@@ -112,7 +112,7 @@ test("focusDetails on: the slots start on the first card (what Kino reads itself
 });
 
 test("focusDetails off: no focusSlot or focusData at all, the backdrop and text of the first Tendencias title, fixed", () => {
-  const tree = tvHomeView(ctx(["immersive"]), full());
+  const tree = tvHomeView(ctx(["immersive"]), { ...full(), rows: full().rows.filter((r) => r.id !== "seen") });
   const text = JSON.stringify(tree);
   assert.ok(!text.includes("focusSlot") && !text.includes("focusData"));
   const all = nodes(tree);

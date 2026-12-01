@@ -43,10 +43,31 @@ export function trendingOf(data, kind) {
 }
 
 /**
- * Up to MAX_HERO slides: the first titles of the curated Tendencias row with a backdrop; the newest titles with a backdrop when
- * that gives none. `{ id, ref, kind, title, sub, subEn, backdrop, tag, tagEn }`.
+ * The history's titles with a backdrop (at most MAX_HERO, newest first) when the hero shows them: it does where there is history (of
+ * the section's kind), and never in a category. They replace the trending slides.
+ */
+export function historySlides(data, kind) {
+  if (!data || data.noMoods || !Array.isArray(data.rows)) return [];
+  const seen = data.rows.find((r) => r.id === "seen");
+  const want = kind === "m" ? "movie" : kind === "s" ? "series" : null;
+  return seen ? seen.items.filter((c) => c && c.backdrop && (!want || c.kind === want)).slice(0, MAX_HERO) : [];
+}
+
+/**
+ * Up to MAX_HERO slides: the person's history when there is some (tag "SIGUE VIENDO", a series with the episode it goes on from);
+ * else the first titles of the curated Tendencias row with a backdrop; the newest titles with a backdrop when that gives none.
+ * `{ id, ref, kind, title, sub, subEn, backdrop, logo?, tag, tagEn }`.
  */
 export function heroSlides(data, kind) {
+  const hist = historySlides(data, kind);
+  if (hist.length) {
+    return hist.map((c) => {
+      const l = lineOf(data, c);
+      const ep = c.badges && c.badges[0] ? c.badges[0] : "";
+      return { id: c.id, ref: c.ref, kind: c.kind, title: c.title, backdrop: c.backdrop, logo: data.logo ? data.logo[c.id] : undefined, ...l,
+        sub: [l.sub, ep].filter(Boolean).join(" · "), subEn: [l.subEn, ep].filter(Boolean).join(" · "), tag: "SIGUE VIENDO", tagEn: "CONTINUE" };
+    });
+  }
   const want = kind === "m" ? "movie" : kind === "s" ? "series" : null;
   const withPic = (l) => l.filter((c) => c && c.backdrop);
   let list = withPic(trendingOf(data, kind));

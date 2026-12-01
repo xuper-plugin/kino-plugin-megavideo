@@ -1,7 +1,7 @@
 // The rows under the Cine hero: Seguir viendo, Top 10 (giant numbers), Nuevos capítulos, ¿Qué te provoca? (mood tiles), Estrenos
 // and the categories. Cards are Kino's own titleRail items (a tap opens the title page).
 import { nameOf } from "../genres.js";
-import { trendingOf } from "./hero.js";
+import { trendingOf, historySlides } from "./hero.js";
 import { numberArt } from "./brand.js";
 import { snap } from "./shell.js";
 
@@ -96,12 +96,13 @@ export function moodsNode({ row = false } = {}) {
  * The rows of the home, in order: Seguir viendo (if any) · Top 10 · Nuevos capítulos · ¿Qué te provoca? · Estrenos · the rest
  * (recent, categories). `data.noMoods` (a category section) leaves the mood tiles out; rows named `sec.*` belong to the sections. `data.rows` are the rows the catalog gave; a missing one is just left out.
  */
-export function homeRows(data, kind, { focus, topH, moodsRow = false } = {}) {
+export function homeRows(data, kind, { focus, topH, moodsRow = false, keepSeen = false } = {}) {
   const rows = data && Array.isArray(data.rows) ? data.rows : [];
   const by = (id) => rows.find((r) => r.id === id);
   const out = [];
   const seen = by("seen");
-  if (seen && seen.items.length) out.push(railNode(seen, { wide: true, focus }));
+  // the hero already shows the history: its row would repeat it
+  if (seen && seen.items.length && (keepSeen || !historySlides(data, kind).length)) out.push(railNode(seen, { wide: true, focus }));
   const top = top10(data, kind);
   if (top.length) out.push(top10Node(top, { ...(topH ? { h: topH } : {}), focus }));
   const news = by("home.4");

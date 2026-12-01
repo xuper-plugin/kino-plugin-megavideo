@@ -34,8 +34,11 @@ const full = () => ({
 });
 const check = (tree) => checkScreenTree(tree, "es", undefined, { apiVersion: 35 });
 
+/** The data with no history: the hero is then the trending row. */
+const noSeen = (d) => ({ ...d, rows: d.rows.filter((r) => r.id !== "seen") });
+
 test("heroSlides: at most 5, only titles with a backdrop, from the first curated row", () => {
-  const s = heroSlides(full());
+  const s = heroSlides(noSeen(full()));
   assert.equal(s.length, 5);
   assert.ok(s.every((x) => x.backdrop));
   assert.deepEqual(s.map((x) => x.ref), ["m:1", "m:3", "m:4", "m:5", "m:6"], "m:2 has no backdrop");
@@ -57,7 +60,7 @@ test("heroSlides: no curated rows (fresh install, file not downloaded, partial i
 test("heroSlides: a kind keeps the titles of that kind", () => {
   const d = full();
   d.rows[1].items = [...range(1, 6).map((i) => card(i)), ...range(7, 12).map((i) => card(i, { kind: "series" }))];
-  assert.deepEqual(heroSlides(d, "s").map((x) => x.ref), ["s:7", "s:8", "s:9", "s:10", "s:11"]);
+  assert.deepEqual(heroSlides(noSeen(d), "s").map((x) => x.ref), ["s:7", "s:8", "s:9", "s:10", "s:11"]);
 });
 
 test("top10: the first 10 of the curated row, and nothing when there are fewer", () => {
@@ -88,17 +91,25 @@ for (const on of [true, false]) {
 test("homeView: rows in order, wide history, Top 10 with numbers, new-episode badges, moods before Estrenos", () => {
   const tree = homeView(ctx(true), full());
   const col = nodes(tree).find((n) => n.key === "homeRows");
-  assert.deepEqual(col.children.map((n) => n.key), ["rail-seen", "top10", "rail-home_4", "moods", "rail-home_5", "rail-recent", "rail-cat_1"]);
-  const seen = col.children[0];
+  assert.ok(!col.children.some((n) => n.key === "rail-seen"), "the hero shows the history: its row is not repeated");
+  const kept = nodes(homeView({ ...ctx(true), device: "tv" }, full())).some((n) => n.key === "rail-seen");
+  void kept;
+  const noHist = nodes(homeView(ctx(true), noSeen(full()))).find((n) => n.key === "homeRows");
+  assert.deepEqual(noHist.children.map((n) => n.key), ["top10", "rail-home_4", "moods", "rail-home_5", "rail-recent", "rail-cat_1"]);
+  // the history row itself (wide cards, the episode as a badge) where the hero does not show it: a history with no backdrop
+  const bare = { ...full(), rows: full().rows.map((r) => (r.id === "seen" ? { ...r, items: r.items.map(({ backdrop, ...c }) => c) } : r)) };
+  const col2 = nodes(homeView(ctx(true), bare)).find((n) => n.key === "homeRows");
+  assert.deepEqual(col2.children.map((n) => n.key), ["rail-seen", "top10", "rail-home_4", "moods", "rail-home_5", "rail-recent", "rail-cat_1"]);
+  const seen = col2.children[0];
   assert.deepEqual(seen.items[0].badges, ["T1 · E2"]);
-  const news = col.children[2];
+  const news = col2.children[2];
   assert.ok(news.items.every((i) => i.badges && i.badges[0] === "T2 · E5"));
   assert.ok(news.items.every((i) => !i.backdrop), "a rail of posters");
-  const top = nodes(col.children[1]);
+  const top = nodes(col2.children[1]);
   const numbers = top.filter((n) => n.key && n.key.startsWith("topN-"));
   assert.deepEqual(numbers.map((n) => n.alt), range(1, 10).map(String), "the numbers 1 to 10, drawn as outlined pictures");
   assert.ok(numbers.every((n) => n.type === "Image" && n.url.startsWith("data:image/png;base64,")));
-  const mood = nodes(col.children[3]).filter((n) => n.key && n.key.startsWith("mood-") && n.onTap);
+  const mood = nodes(col2.children[3]).filter((n) => n.key && n.key.startsWith("mood-") && n.onTap);
   assert.deepEqual(mood.map((n) => n.onTap.go.browse.ref), ["13", "10", "19", "22", "17", "23"].map((c) => "browse:g:a:" + c));
 });
 
@@ -111,7 +122,7 @@ test("homeView: no history and no Top 10 leave those rows out; moods stay", () =
 });
 
 test("homeView: the hero's buttons play and open the title; a tap on the slide opens it", () => {
-  const tree = homeView(ctx(true), full());
+  const tree = homeView(ctx(true), noSeen(full()));
   const all = nodes(tree);
   const watch = all.find((n) => n.key === "watch-m1");
   assert.deepEqual(watch.onPressed.go.play, { ref: "m:1", kind: "movie", id: "m1", title: "Titulo 1" });
@@ -121,7 +132,7 @@ test("homeView: the hero's buttons play and open the title; a tap on the slide o
 });
 
 test("homeView: nothing is hidden under the floating controls or the system bars", () => {
-  const tree = homeView(ctx(true), full());
+  const tree = homeView(ctx(true), noSeen(full()));
   const all = nodes(tree);
   const pill = all.find((n) => n.key === "menuPill");
   assert.ok(pos(pill).top >= INSETS.top + 8);
@@ -244,7 +255,6 @@ test("phone home: a failing load shows the retry; retry asks again; without caps
 test("home data: the languages of a title, its first genre and its languages reach the hero", async () => {
   const titles = [{ ...mv(1), l: "SL" }, { ...mv(2), l: "E" }, mv(3), { ...sr(4), l: "LES" }, mv(5), mv(6)];
   const { plugin } = await setup(titles, [{ r: 1, ids: ["4", "1", "2", "3", "5", "6"] }]);
-  globalThis.kino.storage.set("seen1", JSON.stringify([{ id: "4", kind: "s", s: 1, e: 1, at: Date.now() }]));
   let state = (await plugin.screenEvent(ev("open", {}))).state;
   state = { ...state, ...(await plugin.screenEvent(ev("homeTick", state))).state };
   const all = nodes(await draw(plugin, state));
@@ -356,7 +366,7 @@ test("Top 10: each number overlaps its poster (a stack: the poster first, the ou
 
 test("hero: a title with a logo shows the logo picture (contain, left, 96 dp) instead of the title text; one without keeps the text", () => {
   const LOGO_URL = "https://image.tmdb.org/t/p/w500/l.png";
-  const d = { ...full(), logo: { m1: LOGO_URL } };
+  const d = { ...noSeen(full()), logo: { m1: LOGO_URL } };
   const all = nodes(homeView(ctx(true), d));
   const logo = all.find((n) => n.key === "slideLogo-m1");
   assert.ok(logo && logo.type === "Image" && logo.url === LOGO_URL && logo.fit === "contain" && logo.h === 96);
@@ -380,4 +390,25 @@ test("immersive phone hero: the scroll starts at the screen's top, the hero is i
   const scrim = nodes(hero).find((n) => n.key && n.key.startsWith("scrim-"));
   assert.equal(scrim.h, 240);
   assert.equal(scrim.positioned.bottom, 0);
+});
+
+test("hero with history: the history's titles replace the trending slides (newest first, with a backdrop, at most 5, a series with its episode); the history row is not repeated; none of that kind: as before", () => {
+  const d = full();
+  d.rows[0].items = [card(30, { kind: "series", badge: "T1 · E2" }), card(31, { nob: true }), card(32), card(33), card(34), card(35), card(36), card(1)];
+  const s = heroSlides(d);
+  assert.deepEqual(s.map((x) => x.ref), ["s:30", "m:32", "m:33", "m:34", "m:35"], "five of the history with a backdrop, newest first");
+  assert.ok(s.every((x) => x.tag === "SIGUE VIENDO" && x.tagEn === "CONTINUE"));
+  assert.match(s[0].sub, /^Serie · 2020 · T1 · E2$/);
+  assert.match(s[0].subEn, /T1 · E2$/);
+  assert.equal(s[1].sub, "Película · 2020", "a movie has no episode");
+  const all = nodes(homeView(ctx(true), d));
+  assert.ok(all.some((n) => n.key === "watch-s30" && n.onPressed.go.play.ref === "s:30"), "Ver ahora as before");
+  assert.ok(!all.some((n) => n.key === "rail-seen") && !all.some((n) => n.key === "slide-m2"), "no history row, no trending slide");
+  // a kind section: the history of that kind; none of that kind: the trending row of the kind
+  const m = heroSlides({ ...d, rows: d.rows.map((r) => (r.id === "seen" ? { ...r, items: r.items.filter((c) => c.kind === "movie") } : r)) }, "m");
+  assert.ok(m.length && m.every((x) => x.tag === "SIGUE VIENDO" && x.kind === "movie"));
+  const none = heroSlides({ ...d, rows: d.rows.map((r) => (r.id === "seen" ? { ...r, items: r.items.filter((c) => c.kind === "series") } : r)) }, "m");
+  assert.ok(none.length && none.every((x) => /^TENDENCIA/.test(x.tag)), "no history of that kind: as today");
+  // a category never shows the history in its hero
+  assert.ok(heroSlides({ ...d, rows: d.rows.filter((r) => r.id === "seen"), noMoods: true, fresh: [card(40)] }).every((x) => x.tag === "NUEVO"));
 });

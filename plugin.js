@@ -1283,7 +1283,33 @@ function trendingOf(data, kind) {
   }
   return [];
 }
+function historySlides(data, kind) {
+  if (!data || data.noMoods || !Array.isArray(data.rows)) return [];
+  const seen = data.rows.find((r) => r.id === "seen");
+  const want = kind === "m" ? "movie" : kind === "s" ? "series" : null;
+  return seen ? seen.items.filter((c) => c && c.backdrop && (!want || c.kind === want)).slice(0, MAX_HERO) : [];
+}
 function heroSlides(data, kind) {
+  const hist = historySlides(data, kind);
+  if (hist.length) {
+    return hist.map((c) => {
+      const l = lineOf(data, c);
+      const ep = c.badges && c.badges[0] ? c.badges[0] : "";
+      return {
+        id: c.id,
+        ref: c.ref,
+        kind: c.kind,
+        title: c.title,
+        backdrop: c.backdrop,
+        logo: data.logo ? data.logo[c.id] : void 0,
+        ...l,
+        sub: [l.sub, ep].filter(Boolean).join(" \xB7 "),
+        subEn: [l.subEn, ep].filter(Boolean).join(" \xB7 "),
+        tag: "SIGUE VIENDO",
+        tagEn: "CONTINUE"
+      };
+    });
+  }
   const want = kind === "m" ? "movie" : kind === "s" ? "series" : null;
   const withPic = (l) => l.filter((c) => c && c.backdrop);
   let list = withPic(trendingOf(data, kind));
@@ -1412,12 +1438,12 @@ function moodsNode({ row = false } = {}) {
     row ? { type: "SingleChildScrollView", key: "moodsRow", direction: "horizontal", gap: 8, children: moodTiles().map(tile) } : { type: "GridView", key: "moodsGrid", columns: 2, gap: 8, children: moodTiles().map(tile) }
   ] };
 }
-function homeRows(data, kind, { focus, topH, moodsRow = false } = {}) {
+function homeRows(data, kind, { focus, topH, moodsRow = false, keepSeen = false } = {}) {
   const rows = data && Array.isArray(data.rows) ? data.rows : [];
   const by = (id) => rows.find((r) => r.id === id);
   const out = [];
   const seen = by("seen");
-  if (seen && seen.items.length) out.push(railNode(seen, { wide: true, focus }));
+  if (seen && seen.items.length && (keepSeen || !historySlides(data, kind).length)) out.push(railNode(seen, { wide: true, focus }));
   const top = top10(data, kind);
   if (top.length) out.push(top10Node(top, { ...topH ? { h: topH } : {}, focus }));
   const news = by("home.4");
@@ -2443,7 +2469,7 @@ function tvHomeView(ctx, data, { section: section2 = "home", kind } = {}) {
     if (!firstLogo && f.logo) firstLogo = f.logo;
     return f;
   };
-  const rows = homeRows(data, kind, { topH: POSTER_H, moodsRow: true, ...fd ? { focus } : {} });
+  const rows = homeRows(data, kind, { topH: POSTER_H, moodsRow: true, keepSeen: true, ...fd ? { focus } : {} });
   const lead = fd && first ? { title: first.f.title, sub: first.f.subtitle, subEn: first.f.subtitleEn, backdrop: first.f.backdrop, slide: first.card } : slides[0] ? { title: slides[0].title, sub: [slides[0].sub, slides[0].langs].filter(Boolean).join(" \xB7 "), subEn: [slides[0].subEn, slides[0].langsEn].filter(Boolean).join(" \xB7 "), backdrop: slides[0].backdrop, slide: slides[0] } : null;
   const slot = (name) => fd ? { focusSlot: name } : {};
   const backdrop = lead && (lead.backdrop || (fd ? firstBackdrop || (slides.find((s) => s.backdrop) || {}).backdrop : "")) || "";
