@@ -123,8 +123,15 @@ test("the gate ends once part 1 is in; the rest imports behind the rows with a d
   assert.equal(label.textEn, `Importing catalog… ${state.importPct} %`);
   assert.ok(JSON.stringify(tree).includes('"event":"catchUp"'));
   assert.equal((await search("Peli 301")).length, 1, "search finds a title of part 1");
-  // the catch-up ticks finish the import; the label goes
+  // the catch-up ticks finish the import; the label goes, and the home data (read from the partial catalog) is read again
+  state = { ...state, ...(await screenEvent(ev("homeTick", state))).state };
+  assert.equal(state.homeLoad, false, "the home data is in (from the partial catalog)");
   for (let n = 0; n < 50 && state.catchUp; n++) state = { ...state, ...(await screenEvent(ev("catchUp", state))).state };
+  // a tick that finds the import over with nothing new to apply (the branch with no changes) asks for the home data again too
+  const last = await screenEvent(ev("catchUp", { ...state, catchUp: true, importing: true, importPct: 90 }));
+  assert.equal(last.state.importing, false);
+  assert.equal(last.state.homeLoad, true, "the home data was read from a partial catalog: it is read again when the import ends");
+  assert.ok(!(await screenEvent(ev("catchUp", { ...state, catchUp: true, importing: false }))).state.homeLoad, "no flip, no reload");
   assert.equal(status().ready, true);
   assert.equal(state.catchUp, false);
   assert.equal(state.importing, false);
