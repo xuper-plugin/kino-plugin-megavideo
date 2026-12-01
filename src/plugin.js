@@ -561,7 +561,7 @@ const copyRef = (p, sv) => (p.kind === "m" ? `c:m:${p.id}:${hash(sv[0])}` : `c:e
 async function noCopy(s, t0, tried) {
   let read = false;
   if (Date.now() - t0 < REFRESH_BEFORE_MS) {
-    try { read = await ensureFresh({ force: true, timeoutMs: REFRESH_INDEX_MS }); } catch { /* offline: marked due below */ }
+    try { read = await ensureFresh({ force: true, timeoutMs: REFRESH_INDEX_MS, home: false }); } catch { /* offline: marked due below */ }
   }
   if (!read) { try { markRefreshDue(); } catch { /* storage refused: the 6 h refresh still comes */ } }
   // `tried`: the copies that were tried and how they ended, for Kino to report (an app that does not read it ignores it:
@@ -846,7 +846,7 @@ export async function screenEvent(ev) {
         const deadline = Date.now() + EVENT_MS;
         try {
           let tried = false; // one index read per tick at most: ensureFresh reads it when stale or owed, then step does not
-          try { await ensureFresh(); tried = true; } catch (e) { try { kino.log("refresh failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ } }
+          try { await ensureFresh({ deadline }); tried = true; } catch (e) { try { kino.log("refresh failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ } }
           const seq = kino.storage.get("seq");
           // once the rows are on show a step is short (3 s) and alone: the person's taps wait behind it
           const r = await step({ budgetMs: CATCHUP_BUDGET_MS, indexTried: tried, deadline });

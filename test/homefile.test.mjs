@@ -73,11 +73,13 @@ test("no home in the index, a failed download, or a file that is not one: the la
   publish(doc([{ r: 3, ids: ["21"] }], 3));
   rel.tamper.add("home.json.gz.enc");
   await ensureFresh({ force: true, key });
+  assert.ok(kino.storage.get("homeTry"), "the failed try is noted");
   assert.equal(kino.storage.get("home"), before, "a file that does not match its sha");
   rel.tamper.delete("home.json.gz.enc");
+  kino.storage.remove("homeTry"); // a failed try waits a minute
   publish(doc([{ r: 99, ids: ["1"] }, { r: 2, ids: [] }, "x"], 4));
   await ensureFresh({ force: true, key });
-  assert.equal(kino.storage.get("home"), before, "a file with no usable row never wipes the rows");
+  assert.equal(JSON.parse(kino.storage.get("home")).rows.length, 0, "a valid file with no usable row is stored: it says none today");
   const none = await setup(null);
   assert.equal(none.kino.storage.get("home"), null);
 });
@@ -150,4 +152,35 @@ test("Kino's own checker keeps every row of home() and section(): valid ids, at 
   const sec = checkOutput("section", await plugin.section(), manifest);
   assert.deepEqual(sec.drops, []);
   assert.ok(kino);
+});
+
+test("resolve's forced index read never downloads the curated rows; a later ensureFresh does (and after a failure, once the minute is up)", async () => {
+  const { kino, rel, publish } = await setup(doc([{ r: 2, ids: ["1", "2", "3", "4"] }]));
+  publish(doc([{ r: 3, ids: ["21"] }], 5));
+  rel.reset();
+  await ensureFresh({ force: true, key, home: false });
+  assert.equal(rel.fetches["home.json.gz.enc"], undefined);
+  assert.equal(stored(kino).rows[0].r, 2);
+  await ensureFresh({ key }); // the index is fresh: the owed rows are read
+  assert.equal(rel.fetches["home.json.gz.enc"], 1);
+  assert.equal(stored(kino).rows[0].r, 3);
+  publish(doc([{ r: 4, ids: ["21"] }], 6));
+  await ensureFresh({ force: true, key, home: false });
+  rel.tamper.add("home.json.gz.enc");
+  await ensureFresh({ key });
+  rel.tamper.delete("home.json.gz.enc");
+  rel.reset();
+  await ensureFresh({ key });
+  assert.equal(rel.fetches["home.json.gz.enc"], undefined, "inside the minute: not again");
+  kino.storage.set("homeTry", String(Date.now() - 61000));
+  await ensureFresh({ key });
+  assert.equal(stored(kino).rows[0].r, 4);
+});
+
+test("the curated download is bounded by the event's deadline", async () => {
+  const { kino, rel, publish } = await setup(doc([{ r: 2, ids: ["1", "2", "3", "4"] }]));
+  publish(doc([{ r: 3, ids: ["21"] }], 5));
+  await ensureFresh({ force: true, key, deadline: Date.now() + 1000 });
+  assert.equal(stored(kino).rows[0].r, 2, "no room left: skipped");
+  assert.ok(rel);
 });

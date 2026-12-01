@@ -47,7 +47,7 @@ export const K = {
   importBase: "importBase", importPart: "importPart", importCursor: "importCursor", importTotal: "importTotal",
   chunkSha: "chunkSha", chunkCursor: "chunkCursor", chunkRemove: "chunkRemove",
   stash: "stash", recentM: "recentM", recentS: "recentS", genres: "genres", titles: "titles",
-  dropped: "dropped", skipped: "skipped", refreshDue: "refreshDue", noSpace: "noSpace", buckets: "buckets", cats: "cats", facets: "facets", gnames: "gnames", listsV: "listsV", home: "home",
+  dropped: "dropped", skipped: "skipped", refreshDue: "refreshDue", noSpace: "noSpace", buckets: "buckets", cats: "cats", facets: "facets", gnames: "gnames", listsV: "listsV", home: "home", homeTry: "homeTry",
 };
 
 const BATCH = 500; // kino.catalog's most per upsert / get / remove
@@ -62,6 +62,7 @@ const SLICE = 100; // chunk titles read from kino.catalog at a time
 const SAVE_MS = 2000; // the lists and the cursor are written after the first group, then at most this often (and at the step's end)
 const REFRESH_MS = 6 * 3600 * 1000;
 const GENRE_CAP = 2000; // ids per genre in `genres` (a value is at most 2 MB, and a title now has up to 5 genres)
+const HOME_RETRY_MS = 60000;
 const HOME_TIMEOUT_MS = 4000; // the curated rows' own, small download
 const PIECE = 1500000; // characters per stash value (base64: bytes), under the 2 MB per value
 
@@ -84,40 +85,50 @@ function storedIndex() {
   return ix && ix.base && Array.isArray(ix.base.parts) ? ix : null;
 }
 
-async function readIndex(timeoutMs, key) {
+async function readIndex(timeoutMs, key, { home = true, deadline = 0 } = {}) {
   const ix = await fetchIndex(timeoutMs ? { timeoutMs } : undefined);
   if (!ix || !Array.isArray(ix.base.parts)) return null;
   sSet(K.index, JSON.stringify(ix));
   sSet(K.indexAt, Date.now());
   if (sGet(K.refreshDue) != null) sDel(K.refreshDue);
-  await readHome(ix, key);
+  if (home) await readHome(ix, key, deadline);
   return ix;
 }
 
 /** The curated Home rows named by the index (`home`): downloaded when they changed; an index without them, a failed download
  *  or a file that is not what it says leaves the last ones. Never throws. */
-async function readHome(ix, key) {
+async function readHome(ix, key, deadline = 0) {
   const h = ix.home;
   if (!h || typeof h !== "object" || typeof h.url !== "string" || typeof h.sha256 !== "string") return;
   try {
     const have = parse(sGet(K.home), null);
     if (have && have.sha === h.sha256) return;
-    const doc = openFile(h, { body: await fetchFile(h, { timeoutMs: HOME_TIMEOUT_MS }) }, { key });
+    // a failed try waits a minute before the next; the event's deadline (when given) bounds the download
+    if (Date.now() - int(sGet(K.homeTry)) < HOME_RETRY_MS) return;
+    const room = deadline ? deadline - SAFETY_MS - Date.now() : HOME_TIMEOUT_MS;
+    if (room < 1500) return;
+    sSet(K.homeTry, Date.now());
+    const doc = openFile(h, { body: await fetchFile(h, { timeoutMs: Math.min(HOME_TIMEOUT_MS, room) }) }, { key });
     const rows = cleanHome(doc);
-    if (rows && rows.length) sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows }));
-  } catch { /* the last ones stay */ }
+    // a valid file with no usable row is stored too (it says "none today"); a file that is not one leaves the last rows
+    if (rows) { sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows })); sDel(K.homeTry); }
+  } catch { /* the last ones stay; the next ensureFresh or step tries again */ }
 }
 
 /**
  * Reads the index at most every 6 h (now if `force`, or when a read is due) and keeps it: `step` applies what it says
  * is missing. Never throws for the network: false when the read failed (the stored index stays).
- * @param {{force?:boolean, timeoutMs?:number, key?:string}} [opts] key: hex AES key (tests). timeoutMs: the index read's own limit (at most 8 s).
+ * @param {{force?:boolean, timeoutMs?:number, key?:string, home?:boolean, deadline?:number}} [opts] home: false skips the curated rows' download (resolve); deadline: the event's end. key: hex AES key (tests). timeoutMs: the index read's own limit (at most 8 s).
  * @returns {Promise<boolean>}
  */
-export async function ensureFresh({ force = false, timeoutMs = 0, key } = {}) {
+export async function ensureFresh({ force = false, timeoutMs = 0, key, home = true, deadline = 0 } = {}) {
   const at = int(sGet(K.indexAt));
-  if (!force && sGet(K.refreshDue) == null && at && Date.now() - at < REFRESH_MS) return true;
-  return (await readIndex(timeoutMs, key)) != null;
+  if (!force && sGet(K.refreshDue) == null && at && Date.now() - at < REFRESH_MS) {
+    // the index is fresh, but the curated rows it names may still be owed (a failed download, or resolve skipped it)
+    if (home) { const ix = storedIndex(); if (ix) await readHome(ix, key, deadline); }
+    return true;
+  }
+  return (await readIndex(timeoutMs, key, { home, deadline })) != null;
 }
 
 /** The index is owed a read (resolve had no time left for it): the next ensureFresh or step reads it. */
