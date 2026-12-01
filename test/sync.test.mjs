@@ -87,7 +87,7 @@ test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force:
 test("a new install reaches done in steps: every title and server, seq = head, lists and genres", async () => {
   const { rel, p0, p1, c1, c2 } = published();
   const k = kinoFor(rel);
-  assert.deepEqual(status(), { ready: false, importing: false, cursor: 0, total: 0, titles: 0, noSpace: false });
+  assert.deepEqual(status(), { ready: false, importing: false, cursor: 0, total: 0, titles: 0, noSpace: false, usable: false });
   const first = await step(SMALL);
   assert.equal(first.done, false);
   const s1 = status();
@@ -103,7 +103,7 @@ test("a new install reaches done in steps: every title and server, seq = head, l
   assert.equal(k.storage.get("baseId"), "1");
   assert.equal(k.storage.get("schema"), "1");
   assert.deepEqual(rel.fetches, { "index.json": 1, [p0.name]: 1, [p1.name]: 1, [c1.name]: 1, [c2.name]: 1 });
-  assert.deepEqual(status(), { ready: true, importing: false, cursor: 0, total: 0, titles: 12, noSpace: false });
+  assert.deepEqual(status(), { ready: true, importing: false, cursor: 0, total: 0, titles: 12, noSpace: false, usable: true });
 
   const all = await dump(k);
   const titles = all.filter((x) => /^t:[^:]+$/.test(x.id)).map((x) => x.id.slice(2)).sort((a, b) => a - b);

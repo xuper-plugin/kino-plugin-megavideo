@@ -34,6 +34,7 @@ const T = {
     gateIntro: "Películas y series de muchas fuentes en un solo catálogo.",
     preparing: (pct) => `Preparando el catálogo… ${pct} %`,
     preparingStart: "Preparando el catálogo…",
+    importing: (pct) => `Importando catálogo… ${pct} %`,
     retryLabel: "Reintentar",
     prepareFailed: "No se pudo preparar el catálogo; reintenta",
     setupMissing: "Catálogo sin preparar",
@@ -57,6 +58,7 @@ const T = {
     gateIntro: "Movies and series from many sources in a single catalog.",
     preparing: (pct) => `Preparing the catalog… ${pct} %`,
     preparingStart: "Preparing the catalog…",
+    importing: (pct) => `Importing catalog… ${pct} %`,
     retryLabel: "Retry",
     prepareFailed: "The catalog could not be prepared; try again",
     setupMissing: "Catalog not prepared",
@@ -513,6 +515,8 @@ export async function resolve(ref) {
 // ---- screen: the resolver gate (std), the catalog gate and the tabs ----
 
 const CATCHUP_MS = 2500; // the screen's timer while the catalog catches up with the changes
+const IMPORT_BUDGET_MS = 5000; // a catch-up step while the base is still importing (the rows are on show meanwhile)
+const CHAIN_MS = 1500; // a step this quick (a download) is followed by another in the same event
 const CATCHUP_BUDGET_MS = 3000; // a catch-up step's own budget: the person's taps wait behind it on the screen's worker
 
 /** The tabs: Películas, Series, then one per category (a tab with no titles is not shown). */
@@ -573,6 +577,8 @@ function standard() {
     kino, name: "MegaVideo", logo: LOGO, logoAspect: LOGO_ASPECT, needsResolver: true, hasSettings: true,
     tabs: tabs.map(({ id, label, labelEn }) => ({ id, label, labelEn })),
     loadTab: async (tab) => loadTab(tab),
+    extras: { top: (ctx) => (ctx && ctx.state && ctx.state.importing
+      ? [{ type: "Text", key: "importing", color: "muted", text: T.es.importing(int(ctx.state.importPct)), textEn: T.en.importing(int(ctx.state.importPct)) }] : []) },
   }));
 }
 
@@ -638,6 +644,16 @@ export async function screen(arg) {
   return tree;
 }
 
+const pctNow = () => Math.min(99, Math.floor(progressNow() * 100));
+/** The state's import flags: the label on the tabs while the base is still coming in. */
+const importFlags = () => { const s = status(); return s.importing ? { importing: true, importPct: pctNow() } : { importing: false, importPct: 100 }; };
+/** A step, and another at once when it was quick (a download only): the timer between steps is not waited for. */
+async function stepChain(opts) {
+  const t = Date.now();
+  let r = await step(opts);
+  if (!r.done && Date.now() - t < CHAIN_MS && status().importing) r = await step(opts);
+  return r;
+}
 const progressNow = () => { const s = status(); return s.total ? Math.min(1, s.cursor / s.total) : 0; };
 
 /** The catalog is ready: std's own `open` (the tab to load) merged with this plugin's flags. */
@@ -653,25 +669,27 @@ export async function screenEvent(ev) {
     switch (name) {
       case "open": {
         // No catalog (or an import in flight): the gate prepares it, with no tap needed.
-        if (!status().ready) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
-        // A catalog the person can already use: its rows at once, all local; the catchUp timer reads the index and takes in changes.
-        return ready(ev, { syncing: false, catchUp: true });
+        if (!status().usable) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
+        // A catalog the person can already use (even with the base still coming in): its rows at once, all local; the catchUp
+        // timer reads the index, takes in changes and finishes the import.
+        return ready(ev, { syncing: false, catchUp: true, ...importFlags() });
       }
       case "catchUp": {
         // Only a catalog that went away (a new base cleared it) sends the person back to the gate.
         const gate = (label) => ({ state: { syncing: true, syncFailed: false, catchUp: false, progress: progressNow(), ...(label ? { label } : {}) } });
-        if (!status().ready) return gate();
+        if (!status().usable) return gate();
         try {
           let tried = false; // one index read per tick at most: ensureFresh reads it when stale or owed, then step does not
           try { await ensureFresh(); tried = true; } catch (e) { try { kino.log("refresh failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ } }
           const seq = kino.storage.get("seq");
-          const r = await step({ budgetMs: CATCHUP_BUDGET_MS, indexTried: tried });
-          if (!status().ready) return gate(r.label); // the step started a new base: the gate's ticks finish it
-          if (!r.done) return { state: { catchUp: true } };
-          if (kino.storage.get("seq") === seq) return { state: { catchUp: false } };
+          const importing = status().importing; // a new base starting here goes to the gate; one already coming in goes on
+          const r = await (importing ? stepChain : step)({ budgetMs: importing ? IMPORT_BUDGET_MS : CATCHUP_BUDGET_MS, indexTried: tried });
+          if (!status().usable) return gate(r.label); // the step started a new base: the gate's ticks finish it
+          if (!r.done) return { state: { catchUp: true, ...importFlags() } };
+          if (kino.storage.get("seq") === seq) return { state: { catchUp: false, ...importFlags() } };
           // changes were applied: the loaded rows are read again, so the new titles show without reopening
           const o = await standard().screenEvent({ ...ev, name: "retry" });
-          return { state: { catchUp: false, ...((o && o.state) || {}) } };
+          return { state: { catchUp: false, ...importFlags(), ...((o && o.state) || {}) } };
         } catch (e) {
           try { kino.log("catchUp failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
           return { state: { catchUp: false } };
@@ -681,15 +699,15 @@ export async function screenEvent(ev) {
         return { state: { syncing: true, syncFailed: false, noSpace: false, syncGen: int(ev && ev.state && ev.state.syncGen) + 1 } };
       case "syncTick": {
         let r;
-        try { r = await step(); } catch (e) {
+        try { r = await stepChain(); } catch (e) {
           try { kino.log("syncTick failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
           const noSpace = !!(e && e.code === "no_space");
           const toast = noSpace ? { text: T.es.noSpace, textEn: T.en.noSpace, role: "error" } : { text: T.es.prepareFailed, textEn: T.en.prepareFailed, role: "error" };
           return { state: { syncing: false, syncFailed: true, noSpace }, toast };
         }
         // The gate ends once the base is in (the catalog is usable); the changes still pending go on behind the rows.
-        if (!r.done && !status().ready) return { state: { syncing: true, progress: r.progress, label: r.label } };
-        return ready(ev, { syncing: false, syncFailed: false, progress: 1, catchUp: !r.done });
+        if (!r.done && !status().usable) return { state: { syncing: true, progress: r.progress, label: r.label } };
+        return ready(ev, { syncing: false, syncFailed: false, progress: status().ready ? 1 : progressNow(), catchUp: !r.done, ...importFlags() });
       }
       case "close_screen":
         return { close: true };

@@ -58,8 +58,12 @@ upstream kit still says 5 MB.
 - `img`: `[prefix, …]`. A **picture** is `[imgIndex, rest]`.
 - `flags`: the language letter (`L` latino, `E` castellano, `S` subtitulado, `O` original, `?`) and the quality mask in
   base 36 (1 = 360, 2 = 480, 4 = 720, 8 = 1080, 16 = 2160; 0 unknown). `"L8"` = latino 1080p.
-- **Title**: `{ i: id, k: "m"|"s", t: name, o?: original name, y?: year, tm?: TMDB id, im?: IMDb id, g?: genre,
+- **Title**: `{ i: id, k: "m"|"s", t: name, o?: original name, y?: year, tm?: TMDB id, im?: IMDb id, g?: genres, ok?: 1,
   p?: poster, b?: backdrop, s?: [server] (movie), e?: [[season, episode, [server]]] (series) }`. `s` and `e` only in a base.
+- `g`: display-ready text, comma separated, the category of origin first (`Anime`, `Dorama`, `Documental`, `Animados`,
+  `Donghua`), then TMDB's genres in Spanish ("Anime, Acción, Aventura"). `ok`: 1 when the title has a server verified in
+  the last 30 days, absent otherwise; a change of `ok` or `g` is a change of the title (it comes in a chunk). A base is
+  ordered `ok` first, then newest (highest id) first, so part 1 holds what is verified and the newest.
 - **Base**: `{ v: 1, type: "base", base, part, parts, seq, pre, img, titles }`.
 - **Chunk**: `{ v: 1, type: "chunk", n, from, to, pre, img, titles, servers }`; `titles` has the metadata of every title the
   chunk touches, and `servers` is `[[titleId, season|null, episode|null, preIndex, rest, flags, alive, kbps?]]`. A server
@@ -82,6 +86,26 @@ It keeps `baseId` and `seq` (the last change applied) and reads `index.json` at 
 Every file is checked against its `sha256` before it is applied. A new base comes out every ~90 days (or when the chunks
 since the last one weigh more than half of it); installs that already have a catalog keep using chunks. The last two bases
 and ~120 days of chunks stay in the release.
+
+### What the screen shows
+
+- **Tabs**: Películas, Series, Anime, Doramas, Documentales, Animados (a tab with no titles is not shown; Donghua is a row
+  inside Anime). Each has a slider (titles with a backdrop, `ok` first; std shows at most its `MAX_SLIDES`) and rows of at
+  most 12: the newest, then a genre per row, the most populated first. A category tab has Películas and Series of that
+  category, then its genres. Refs: `browse:genre:m|s:<name>` (one kind), `browse:genre:c:<Category>:<name>` (inside a
+  category), `browse:genre:<name>` (Kino's home, both kinds).
+- **Only what plays**: a row shows the `ok` titles first, and only them when there are 6 or more; with fewer it is
+  completed with the newest unverified. A movie whose copies ALL failed on this phone (not for lack of time) is hidden for
+  7 days (`noCopy` in `kino.storage`, at most 500, cleared when it plays). That error carries
+  `tried: [{ url, referer, state: "dead" | "failed" | "timeout" }]` (at most 12) for Kino to report.
+- **Lists** (`src/catalog/lists.js`): besides `recentM`, `recentS` and `genres`, sync keeps `buckets` (`{ key: [okIds,
+  restIds] }`, each part newest first and cut to 150) and `cats` (counts, to know the tabs). "Ver todo" of a genre of a
+  kind or category goes through its bucket first, then the (2000-id) genre list.
+- **First load**: the gate ends as soon as part 1 of the base is imported (`status().usable`). The rest imports behind the
+  rows through the catch-up timer (5 s steps) with the label "Importando catálogo… N %"; search and rows work on what is in.
+  A part is opened once: the parsed file is kept in memory between steps (Kino keeps a plugin's runtime between calls, 5
+  minutes idle) and re-opened from the stored copy when the runtime was discarded. Steps log `[mv] open …` and `[mv] step …`
+  timing lines (download, open, build, upsert, lists) through `kino.log` when they take 300 ms or more.
 
 ## Develop
 

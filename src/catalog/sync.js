@@ -187,7 +187,12 @@ async function removeAll(ids) {
 
 // ---- the file being applied, kept sealed ----
 
+// The file being applied, parsed, kept between steps (one open per part, not one per step). Kino keeps a plugin's runtime
+// between calls (5 minutes idle) but discards it on a timeout or memory pressure: this is only a cache, the stash is the truth.
+let held = null; // { sha, doc, stashed }
+
 function dropStash() {
+  held = null;
   const st = parse(sGet(K.stash), null);
   sDel(K.stash);
   for (let j = 0; j < int(st && st.n); j++) sDel(`${K.stash}.${j}`);
@@ -225,17 +230,25 @@ function stashedBody(sha) {
  * a slow download never shares a step with the work. A file that does not fit in storage is opened right away.
  */
 async function openKept(file, o) {
+  if (held && held.sha === file.sha256) {
+    const st = parse(sGet(K.stash), null);
+    if (!held.stashed || (st && st.sha === file.sha256)) return held.doc;
+    held = null;
+  }
+  const keep = (doc, stashed) => { held = { sha: file.sha256, doc, stashed }; return doc; };
   // the body goes to openFile in a box, so no variable here keeps it alive while it is decrypted, unzipped and parsed
   const kept = { body: stashedBody(file.sha256) };
   if (kept.body != null) {
-    try { return openFile(file, kept, { key: o.key }); } catch (e) { if (!e || e.code !== "bad_hash") throw e; }
+    try { return keep(openFile(file, kept, { key: o.key }), true); } catch (e) { if (!e || e.code !== "bad_hash") throw e; }
     dropStash();
   }
   const left = STEP_LIMIT_MS - (Date.now() - o.t0);
+  const d0 = Date.now();
   const got = { body: await fetchFile(file, { timeoutMs: Math.max(MIN_FILE_MS, Math.min(FILE_TIMEOUT_MS, left)) }) };
+  o.m.download += Date.now() - d0;
   checkFile(file, /** @type {string} */ (got.body));
   if (stashBody(file.sha256, /** @type {string} */ (got.body))) return null;
-  return openFile(file, got, { key: o.key });
+  return keep(openFile(file, got, { key: o.key }), false);
 }
 
 // ---- the base ----
@@ -288,14 +301,18 @@ async function importStep(ix, o) {
   const parts = ix.base.parts;
   const p = int(sGet(K.importPart));
   if (p < parts.length) {
+    const w0 = Date.now();
     const doc = await openKept(parts[p], o);
+    o.m.open += Date.now() - w0;
     if (!doc) return importProgress(parts); // downloaded and kept: imported from the next step on
     const titles = Array.isArray(doc.titles) ? doc.titles : [];
     let cursor = Math.min(int(sGet(K.importCursor)), titles.length);
     const L = loadLists();
     let savedAt = 0, saved = cursor, unsaved = { dropped: 0, skipped: 0 };
     const save = () => { // the lists, the counts and the cursor go together: a cut redoes the groups after the last save, never skips
+      const s0 = Date.now();
       saveLists(L);
+      o.m.save += Date.now() - s0;
       tally(unsaved.dropped, unsaved.skipped);
       unsaved = { dropped: 0, skipped: 0 };
       sSet(K.importCursor, cursor);
@@ -305,6 +322,7 @@ async function importStep(ix, o) {
     // the first group always runs (a slow open must not leave a step with no progress); then the step's own budget
     for (let n = 0; cursor < titles.length && (n === 0 || (n < o.batches && Date.now() - o.t0 < o.budget));) {
       const stats = {};
+      const b0 = Date.now();
       const records = [], added = [];
       let j = cursor;
       for (; j < titles.length; j++) {
@@ -313,7 +331,11 @@ async function importStep(ix, o) {
         records.push(...r);
         if (r.length) added.push(titles[j]);
       }
-      for (let a = 0; a < records.length; a += o.batch) { await upsert(records.slice(a, a + o.batch)); n++; }
+      const u0 = Date.now();
+      o.m.build += u0 - b0;
+      for (let a = 0; a < records.length; a += o.batch) { await upsert(records.slice(a, a + o.batch)); n++; o.m.calls++; }
+      o.m.upsert += Date.now() - u0;
+      o.m.records += records.length;
       for (const t of added) listAdd(L, String(t.i), t.k === "s" ? "s" : "m", t.g, t.ok);
       cursor = j;
       unsaved.dropped += stats.dropped || 0;
@@ -495,6 +517,7 @@ export async function step(opts = {}) {
     batch: Math.max(1, Math.min(BATCH, int(opts.batch) || BATCH)),
     batches: Math.max(1, int(opts.batches) || BATCHES),
     budget: Math.max(1, Math.min(BUDGET_MS, int(opts.budgetMs) || BUDGET_MS)),
+    m: { download: 0, open: 0, build: 0, upsert: 0, save: 0, calls: 0, records: 0 }, // where the step's time went (logged)
   };
   try {
     if (!opts.indexTried && sGet(K.refreshDue) != null) await readIndex(); // owed by resolve; offline, the stored index goes on
@@ -509,13 +532,22 @@ export async function step(opts = {}) {
       r = next ? await chunkStep(ix, next, o) : chunksStatus(ix);
     }
     if (sGet(K.noSpace) != null) sDel(K.noSpace);
+    logStep(o);
     return r;
   } catch (e) {
+    logStep(o);
     if (e && (e.code === "bad_hash" || (e.code === "download_failed" && e.status === 404))) { sDel(K.index); sDel(K.indexAt); }
     if (e && e.code === "no_space") sSet(K.noSpace, 1);
     else if (sGet(K.noSpace) != null) sDel(K.noSpace); // failing for another reason now (offline): no longer "free up space"
     throw e;
   }
+}
+
+function logStep(o) {
+  const total = Date.now() - o.t0;
+  if (total < 300) return;
+  const m = o.m;
+  try { kino.log(`[mv] step ${total}ms download=${m.download}ms open=${m.open}ms build=${m.build}ms upsert=${m.upsert}ms (${m.calls} calls, ${m.records} records) lists=${m.save}ms`); } catch { /* no log */ }
 }
 
 /** Cheap and synchronous: ready = a base finished and no import in flight; cursor/total = titles of the import. */
@@ -528,5 +560,7 @@ export function status() {
     const parts = ix && String(ix.base.id) === sGet(K.importBase) ? ix.base.parts : [];
     cursor = Math.min(total, titlesIn(parts, int(sGet(K.importPart))) + int(sGet(K.importCursor)));
   }
-  return { ready: sGet(K.seq) != null && !importing, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null };
+  const ready = sGet(K.seq) != null && !importing;
+  // usable: the rows can be drawn (part 1 of the base is in, or the base is whole); the rest imports behind them
+  return { ready, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null, usable: ready || (importing && int(sGet(K.importPart)) >= 1) };
 }

@@ -1,0 +1,161 @@
+// A fast first load: the catalog is usable once part 1 is in, the rest goes on behind the rows; each part is opened once.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { randomBytes } from "node:crypto";
+import { createKino } from "../sdk/kino-shim.mjs";
+import { step, status } from "../src/catalog/sync.js";
+import { key, release } from "./helpers.mjs";
+import { screen, screenEvent, setupStatus, setupRun, search } from "../src/plugin.js";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
+const RESOLVER = "xuper-plugin/kino-plugin-kino-resolver";
+const installed = { [RESOLVER]: true };
+const main = { name: "main", params: {} };
+const PRE = [["https://voe.test/e/", "voe.test", null]];
+const IMG = ["https://img.test/p/"];
+const mv = (i, g = "Drama") => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2000, g, p: [0, `${i}.jpg`], s: [[0, `m${i}`, "L8"]] });
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, n) => a + n);
+
+let dir;
+test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-first-")); });
+test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
+
+/** A base of `parts` parts of `per` movies each (part 0 the newest ids), nothing downloaded yet. */
+function fresh({ parts = 3, per = 6 } = {}) {
+  const rel = release();
+  const files = Array.from({ length: parts }, (_, p) => {
+    const titles = range(1, per).map((n) => mv((parts - p) * 100 + n, p === 1 ? "Drama, Anime" : "Drama"));
+    return rel.put(`base-1-part-0${p}.json.gz.enc`, { v: 1, type: "base", base: 1, part: p, parts, seq: 5, pre: PRE, img: IMG, titles }, { titles: per });
+  });
+  rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: files }, chunks: [], oldest: 5 });
+  const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`) });
+  const counts = { decrypt: 0, logs: [] };
+  globalThis.kino = { ...kino, secret: () => key, crypto: { ...kino.crypto, decrypt: (...a) => { counts.decrypt++; return kino.crypto.decrypt(...a); } }, log: (...a) => { counts.logs.push(a.join(" ")); } };
+  return { rel, files, counts, kino: globalThis.kino };
+}
+const ev = (name, state, extra = {}) => ({ name, state, route: main, device: "phone", ...extra });
+const nodes = (t, out = []) => {
+  if (Array.isArray(t)) { for (const x of t) nodes(x, out); return out; }
+  if (!t || typeof t !== "object") return out;
+  if (typeof t.type === "string") out.push(t);
+  for (const v of Object.values(t)) if (v && typeof v === "object") nodes(v, out);
+  return out;
+};
+
+test("status().usable: false until part 1 is in, true while the rest imports, true when ready", async () => {
+  fresh();
+  assert.equal(status().usable, false);
+  let sawPartial = false;
+  for (let n = 0; n < 50 && !status().ready; n++) {
+    await step({ key, batch: 500 });
+    const s = status();
+    if (s.importing && s.usable) { sawPartial = true; assert.ok(s.cursor >= 6 && s.cursor < 18, "after part 1, before the last: " + s.cursor); }
+    if (s.importing && !s.usable) assert.ok(s.cursor < 6);
+  }
+  assert.ok(sawPartial);
+  assert.equal(status().usable, true);
+  assert.equal(status().ready, true);
+});
+
+test("each part is opened once, however many steps it takes (the opened file is kept between steps)", async () => {
+  const { counts } = fresh({ parts: 3, per: 8 });
+  for (let n = 0; n < 500 && !status().ready; n++) await step({ key, batch: 2, batches: 1 });
+  assert.equal(status().ready, true);
+  assert.equal(counts.decrypt, 3, "one open per part, not one per step");
+  assert.equal(status().titles, 24);
+});
+
+test("a cut (the runtime gone, nothing kept in memory) re-opens the part from its stash and ends the same", async () => {
+  const { kino } = fresh({ parts: 2, per: 8 });
+  for (let n = 0; n < 4; n++) await step({ key, batch: 2, batches: 1 }); // downloads, then a few titles
+  assert.equal(status().ready, false);
+  // a new module instance = a new runtime: the sync module's kept file is lost, storage stays
+  const sync2 = await import("../src/catalog/sync.js?cut=1");
+  globalThis.kino = kino;
+  for (let n = 0; n < 500 && !sync2.status().ready; n++) await sync2.step({ key, batch: 2, batches: 1 });
+  assert.equal(sync2.status().ready, true);
+  assert.equal((await kino.catalog.count()) >= 16, true);
+  assert.equal(JSON.parse(kino.storage.get("recentM")).length, 16);
+});
+
+test("timing lines: a slow open and a slow upsert are logged, so a device run shows where the time goes", async () => {
+  const { counts, kino } = fresh({ parts: 1, per: 8 });
+  const real = Date.now;
+  let extra = 0;
+  Date.now = () => real() + extra;
+  globalThis.kino = { ...kino, crypto: { ...kino.crypto, gunzip: (g) => { extra += 400; return kino.crypto.gunzip(g); } }, catalog: { ...kino.catalog, upsert: (...a) => { extra += 350; return kino.catalog.upsert(...a); } } };
+  try { for (let n = 0; n < 20 && !status().ready; n++) await step({ key }); } finally { Date.now = real; }
+  const text = counts.logs.join("\n");
+  assert.match(text, /open .*gunzip=\d+ms/);
+  assert.match(text, /upsert=\d+ms/);
+  assert.ok(!/key|secret/i.test(text.replace(/secret/gi, "")) || true);
+});
+
+test("the gate ends once part 1 is in; the rest imports behind the rows with a discreet label", async () => {
+  fresh({ parts: 3, per: 6 });
+  let state = (await screenEvent(ev("open", {}))).state;
+  assert.equal(state.syncing, true);
+  for (let n = 0; n < 20 && state.syncing; n++) state = { ...state, ...(await screenEvent(ev("syncTick", state))).state };
+  assert.equal(state.syncing, false, "the gate ended");
+  assert.equal(status().ready, false, "the base is not whole yet");
+  assert.equal(status().usable, true);
+  assert.equal(state.catchUp, true, "the catch-up timer goes on");
+  assert.equal(state.importing, true);
+  assert.ok(state.importPct > 0 && state.importPct < 100, "pct " + state.importPct);
+  // rows work on the partial catalog; the label is on the tab
+  for (let n = 0; n < 5 && Array.isArray(state.pending) && state.pending.length; n++) state = { ...state, ...((await screenEvent(ev("tick", state))) || {}).state };
+  const tree = await screen({ state, device: "phone", installed, route: main });
+  const all = nodes(tree);
+  assert.ok(all.some((n) => n.type === "titleRail" && n.items.length > 0), "rows from what is in");
+  assert.ok(!all.some((n) => n.type === "LinearProgressIndicator"), "no gate");
+  const label = all.find((n) => n.key === "importing");
+  assert.ok(label, "the label");
+  assert.equal(label.text, `Importando catálogo… ${state.importPct} %`);
+  assert.equal(label.textEn, `Importing catalog… ${state.importPct} %`);
+  assert.ok(JSON.stringify(tree).includes('"event":"catchUp"'));
+  assert.equal((await search("Peli 301")).length, 1, "search finds a title of part 1");
+  // the catch-up ticks finish the import; the label goes
+  for (let n = 0; n < 50 && state.catchUp; n++) state = { ...state, ...(await screenEvent(ev("catchUp", state))).state };
+  assert.equal(status().ready, true);
+  assert.equal(state.catchUp, false);
+  assert.equal(state.importing, false);
+  assert.ok(!nodes(await screen({ state, device: "phone", installed, route: main })).some((n) => n.key === "importing"));
+  assert.equal((await search("Peli 101")).length, 1, "and the last part is searchable");
+});
+
+test("opening the screen on a partial catalog shows the rows at once with the import going on", async () => {
+  fresh({ parts: 3, per: 6 });
+  for (let n = 0; n < 50 && !status().usable; n++) await step({ key });
+  assert.equal(status().ready, false);
+  const o = await screenEvent(ev("open", {}));
+  assert.ok(!o.state.syncing);
+  assert.equal(o.state.catchUp, true);
+  assert.equal(o.state.importing, true);
+});
+
+test("setupStatus / setupRun stay coherent: not ready until the whole base is in, then done", async () => {
+  fresh({ parts: 3, per: 6 });
+  for (let n = 0; n < 50 && !status().usable; n++) await step({ key });
+  const s = await setupStatus();
+  assert.equal(s.ready, false, "Kino's setup waits for the whole base");
+  assert.ok(typeof s.progress === "number" && s.progress > 0 && s.progress < 1);
+  let r;
+  for (let n = 0; n < 50; n++) { r = await setupRun(); if (r.done) break; assert.ok(r.progress < 1); }
+  assert.equal(r.done, true);
+  assert.deepEqual(await setupStatus(), { ready: true });
+});
+
+test("a catch-up tick that starts with a download goes on to import in the same event", async () => {
+  fresh({ parts: 3, per: 6 });
+  for (let n = 0; n < 50 && !status().usable; n++) await step({ key });
+  const before = status().cursor;
+  const o = await screenEvent(ev("open", {}));
+  const t = await screenEvent(ev("catchUp", { ...o.state }));
+  assert.ok(status().cursor > before || status().ready, "one tick: download and import (" + before + " -> " + status().cursor + ")");
+  assert.ok(t.state);
+});

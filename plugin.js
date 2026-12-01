@@ -28,11 +28,18 @@ function checkFile(file, body) {
 function openFile(file, body, { key } = {}) {
   const box = body !== null && typeof body === "object" ? body : { body };
   body = null;
+  let lap = Date.now();
+  const took = () => {
+    const n = Date.now(), d = n - lap;
+    lap = n;
+    return d;
+  };
   checkFile(
     file,
     /** @type {string} */
     box.body
   );
+  const tCheck = took();
   let gz = kino.crypto.decrypt("aes-256-gcm", {
     key: key === void 0 ? kino.secret("catalogKey") : key,
     keyEncoding: "hex",
@@ -42,10 +49,20 @@ function openFile(file, body, { key } = {}) {
     outputEncoding: "base64"
   });
   box.body = null;
+  const tDecrypt = took();
   let text = kino.crypto.gunzip(gz);
   gz = null;
+  const tGunzip = took();
+  const size = text.length;
   const doc = JSON.parse(text);
   text = null;
+  const tParse = took();
+  if (tCheck + tDecrypt + tGunzip + tParse >= 300) {
+    try {
+      kino.log(`[mv] open ${file.sha256.slice(0, 8)} ${(size / 1e6).toFixed(1)}MB check=${tCheck}ms decrypt=${tDecrypt}ms gunzip=${tGunzip}ms parse=${tParse}ms`);
+    } catch {
+    }
+  }
   return doc;
 }
 
@@ -87,10 +104,12 @@ function expandServer(pre, sv) {
   return [p[0] + sv[1], flags.charAt(0) || "?", Number.isFinite(q) ? q : 0, typeof kbps === "number" ? kbps : null, p[2] || null, p[1]];
 }
 var picture = (img, pic) => Array.isArray(pic) && typeof img[pic[0]] === "string" && typeof pic[1] === "string" ? img[pic[0]] + pic[1] : void 0;
-var META = ["o", "y", "tm", "im", "g"];
+var META = ["o", "y", "tm", "im", "g", "ok"];
 function metaOf(doc, t2) {
   const m = { i: String(t2.i), k: t2.k === "s" ? "s" : "m", t: t2.t == null ? "" : t2.t };
   for (const f of META) if (has(t2[f])) m[f] = t2[f];
+  if (m.ok) m.ok = 1;
+  else delete m.ok;
   const p = picture(doc.img || [], t2.p);
   const b = picture(doc.img || [], t2.b);
   if (p) m.p = p;
@@ -160,6 +179,8 @@ function titleRecord(meta, { vb = 0, eb = 0, keys = [], pages = 0 } = {}) {
   const series = meta.k === "s";
   const data = { k: series ? "s" : "m", t: cut(meta.t == null ? "" : meta.t, MAX_TITLE) };
   for (const f of [...META, "p", "b"]) if (has(meta[f])) data[f] = meta[f];
+  if (data.ok) data.ok = 1;
+  else delete data.ok;
   if (!(typeof data.y === "number" && Number.isFinite(data.y) || typeof data.y === "string" && data.y.length <= 10)) delete data.y;
   const extra = [];
   const toPages = () => {
@@ -311,6 +332,39 @@ function applyServers(blocks, changes, kinds = {}) {
   return { write, remove, counts, keys, dropped: stats.dropped, skipped: stats.skipped };
 }
 
+// src/catalog/lists.js
+var CATS = ["Anime", "Dorama", "Documental", "Animados", "Donghua"];
+var CAP = 150;
+var genresOf = (g) => typeof g === "string" ? g.split(",").map((s) => s.trim()).filter(Boolean) : [];
+var kindKey = (kind, name) => CATS.includes(name) ? `${name}:${kind}` : `${kind}/${name}`;
+function bucketKeys(kind, g) {
+  const names = [...new Set(genresOf(g))];
+  const cats = names.filter((n) => CATS.includes(n));
+  const gens = names.filter((n) => !CATS.includes(n));
+  const keys = [kind];
+  for (const x of gens) keys.push(`${kind}/${x}`);
+  for (const c of cats) {
+    keys.push(`${c}:${kind}`);
+    for (const x of gens) keys.push(`${c}/${x}`);
+  }
+  return keys;
+}
+var idNum = (a) => {
+  const n = Number(a);
+  return Number.isFinite(n) ? n : 0;
+};
+var newest = (a, b) => idNum(b) - idNum(a) || (a < b ? 1 : a > b ? -1 : 0);
+function merge(a, b) {
+  const part = (i) => [.../* @__PURE__ */ new Set([...a ? a[i] : [], ...b ? b[i] : []])].sort(newest);
+  return [part(0), part(1)];
+}
+function pick(bucket, hidden, n, minOk) {
+  const [o, r] = bucket || [[], []];
+  const ok = hidden ? o.filter((i) => !hidden.has(i)) : o;
+  if (ok.length >= minOk) return ok.slice(0, n);
+  return [...ok, ...hidden ? r.filter((i) => !hidden.has(i)) : r].slice(0, n);
+}
+
 // src/catalog/sync.js
 var K = {
   schema: "schema",
@@ -333,7 +387,9 @@ var K = {
   dropped: "dropped",
   skipped: "skipped",
   refreshDue: "refreshDue",
-  noSpace: "noSpace"
+  noSpace: "noSpace",
+  buckets: "buckets",
+  cats: "cats"
 };
 var BATCH = 500;
 var BATCHES = 40;
@@ -343,6 +399,7 @@ var MIN_FILE_MS = 3e3;
 var SLICE = 100;
 var SAVE_MS = 2e3;
 var REFRESH_MS = 6 * 3600 * 1e3;
+var GENRE_CAP = 2e3;
 var PIECE = 15e5;
 var sGet = (k) => kino.storage.get(k);
 var sSet = (k, v) => kino.storage.set(k, String(v));
@@ -381,23 +438,28 @@ async function ensureFresh({ force = false, timeoutMs = 0 } = {}) {
 function markRefreshDue() {
   sSet(K.refreshDue, 1);
 }
-var newest = (a, b) => int(b) - int(a) || (a < b ? 1 : a > b ? -1 : 0);
-var genresOf = (g) => typeof g === "string" ? g.split(",").map((s) => s.trim()).filter(Boolean) : [];
 function loadLists() {
   const g = parse(sGet(K.genres), {});
   const set = (raw) => new Set(Array.isArray(raw) ? raw.map(String) : []);
+  const b = parse(sGet(K.buckets), {});
   return {
     M: set(parse(sGet(K.recentM), [])),
     S: set(parse(sGet(K.recentS), [])),
-    G: new Map(Object.entries(g && typeof g === "object" ? g : {}).map(([name, ids]) => [name, set(ids)]))
+    G: new Map(Object.entries(g && typeof g === "object" ? g : {}).map(([name, ids]) => [name, set(ids)])),
+    B: new Map(Object.entries(b && typeof b === "object" ? b : {}).map(([key, v]) => [key, { o: set(v && v[0]), r: set(v && v[1]) }]))
   };
 }
-function listAdd(L, id, kind, g) {
+function listAdd(L, id, kind, g, ok) {
   (kind === "s" ? L.S : L.M).add(id);
   for (const name of genresOf(g)) {
     let s = L.G.get(name);
     if (!s) L.G.set(name, s = /* @__PURE__ */ new Set());
     s.add(id);
+  }
+  for (const key of bucketKeys(kind === "s" ? "s" : "m", g)) {
+    let b = L.B.get(key);
+    if (!b) L.B.set(key, b = { o: /* @__PURE__ */ new Set(), r: /* @__PURE__ */ new Set() });
+    (ok ? b.o : b.r).add(id);
   }
 }
 function listDrop(L, id) {
@@ -407,13 +469,30 @@ function listDrop(L, id) {
     s.delete(id);
     if (!s.size) L.G.delete(name);
   }
+  for (const [key, b] of L.B) {
+    b.o.delete(id);
+    b.r.delete(id);
+    if (!b.o.size && !b.r.size) L.B.delete(key);
+  }
 }
 function saveLists(L) {
   sSet(K.recentM, JSON.stringify([...L.M].sort(newest)));
   sSet(K.recentS, JSON.stringify([...L.S].sort(newest)));
   const g = {};
-  for (const name of [...L.G.keys()].sort()) g[name] = [...L.G.get(name)].sort(newest);
+  for (const name of [...L.G.keys()].sort()) g[name] = [...L.G.get(name)].sort(newest).slice(0, GENRE_CAP);
   sSet(K.genres, JSON.stringify(g));
+  const b = {}, cats = { m: L.M.size, s: L.S.size };
+  for (const key of [...L.B.keys()].sort()) {
+    const v = L.B.get(key);
+    const part = (s) => [...s].sort(newest).slice(0, CAP);
+    b[key] = [part(v.o), part(v.r)];
+    v.o = new Set(b[key][0]);
+    v.r = new Set(b[key][1]);
+    const c = /^([^:/]+):[ms]$/.exec(key);
+    if (c && CATS.includes(c[1])) cats[c[1]] = (cats[c[1]] || 0) + b[key][0].length + b[key][1].length;
+  }
+  sSet(K.buckets, JSON.stringify(b));
+  sSet(K.cats, JSON.stringify(cats));
   sSet(K.titles, L.M.size + L.S.size);
 }
 function tally(dropped, skipped) {
@@ -436,7 +515,9 @@ async function upsert(records) {
 async function removeAll(ids) {
   for (let a = 0; a < ids.length; a += BATCH) await kino.catalog.remove(ids.slice(a, a + BATCH));
 }
+var held = null;
 function dropStash() {
+  held = null;
   const st = parse(sGet(K.stash), null);
   sDel(K.stash);
   for (let j = 0; j < int(st && st.n); j++) sDel(`${K.stash}.${j}`);
@@ -466,17 +547,28 @@ function stashedBody(sha) {
   return body;
 }
 async function openKept(file, o) {
+  if (held && held.sha === file.sha256) {
+    const st = parse(sGet(K.stash), null);
+    if (!held.stashed || st && st.sha === file.sha256) return held.doc;
+    held = null;
+  }
+  const keep = (doc, stashed) => {
+    held = { sha: file.sha256, doc, stashed };
+    return doc;
+  };
   const kept = { body: stashedBody(file.sha256) };
   if (kept.body != null) {
     try {
-      return openFile(file, kept, { key: o.key });
+      return keep(openFile(file, kept, { key: o.key }), true);
     } catch (e) {
       if (!e || e.code !== "bad_hash") throw e;
     }
     dropStash();
   }
   const left = STEP_LIMIT_MS - (Date.now() - o.t0);
+  const d0 = Date.now();
   const got = { body: await fetchFile(file, { timeoutMs: Math.max(MIN_FILE_MS, Math.min(FILE_TIMEOUT_MS, left)) }) };
+  o.m.download += Date.now() - d0;
   checkFile(
     file,
     /** @type {string} */
@@ -487,7 +579,7 @@ async function openKept(file, o) {
     /** @type {string} */
     got.body
   )) return null;
-  return openFile(file, got, { key: o.key });
+  return keep(openFile(file, got, { key: o.key }), false);
 }
 var titlesIn = (parts, upto) => parts.slice(0, upto).reduce((n, p) => n + int(p && p.titles), 0);
 async function needsBase(ix) {
@@ -500,7 +592,7 @@ async function needsBase(ix) {
 async function startBase(ix) {
   await kino.catalog.clear();
   dropStash();
-  for (const k of [K.seq, K.baseId, K.schema, K.recentM, K.recentS, K.genres, K.titles, K.chunkSha, K.chunkCursor, K.chunkRemove]) sDel(k);
+  for (const k of [K.seq, K.baseId, K.schema, K.recentM, K.recentS, K.genres, K.buckets, K.cats, K.titles, K.chunkSha, K.chunkCursor, K.chunkRemove]) sDel(k);
   sSet(K.importPart, 0);
   sSet(K.importCursor, 0);
   sSet(K.importTotal, titlesIn(ix.base.parts, ix.base.parts.length));
@@ -525,14 +617,18 @@ async function importStep(ix, o) {
   const parts = ix.base.parts;
   const p = int(sGet(K.importPart));
   if (p < parts.length) {
+    const w0 = Date.now();
     const doc = await openKept(parts[p], o);
+    o.m.open += Date.now() - w0;
     if (!doc) return importProgress(parts);
     const titles2 = Array.isArray(doc.titles) ? doc.titles : [];
     let cursor = Math.min(int(sGet(K.importCursor)), titles2.length);
     const L = loadLists();
     let savedAt = 0, saved = cursor, unsaved = { dropped: 0, skipped: 0 };
     const save = () => {
+      const s0 = Date.now();
       saveLists(L);
+      o.m.save += Date.now() - s0;
       tally(unsaved.dropped, unsaved.skipped);
       unsaved = { dropped: 0, skipped: 0 };
       sSet(K.importCursor, cursor);
@@ -541,6 +637,7 @@ async function importStep(ix, o) {
     };
     for (let n = 0; cursor < titles2.length && (n === 0 || n < o.batches && Date.now() - o.t0 < o.budget); ) {
       const stats = {};
+      const b0 = Date.now();
       const records = [], added = [];
       let j = cursor;
       for (; j < titles2.length; j++) {
@@ -549,11 +646,16 @@ async function importStep(ix, o) {
         records.push(...r);
         if (r.length) added.push(titles2[j]);
       }
+      const u0 = Date.now();
+      o.m.build += u0 - b0;
       for (let a = 0; a < records.length; a += o.batch) {
         await upsert(records.slice(a, a + o.batch));
         n++;
+        o.m.calls++;
       }
-      for (const t2 of added) listAdd(L, String(t2.i), t2.k === "s" ? "s" : "m", t2.g);
+      o.m.upsert += Date.now() - u0;
+      o.m.records += records.length;
+      for (const t2 of added) listAdd(L, String(t2.i), t2.k === "s" ? "s" : "m", t2.g, t2.ok);
       cursor = j;
       unsaved.dropped += stats.dropped || 0;
       unsaved.skipped += stats.skipped || 0;
@@ -639,7 +741,7 @@ async function buildTitles(slice, metaById, serversOf2) {
     }
     const keys = series ? touched ? res.keys[id] || [] : storedKeys(od, id, pages) : [];
     const t2 = titleRecord({ ...meta, i: id, k: series ? "s" : "m" }, series ? { eb: count, keys, pages: pagesBefore } : { vb: count, pages: pagesBefore });
-    out.push({ id, records: [...writes.get(id) || [], ...t2.records], remove: [...remove, ...t2.remove], kind: series ? "s" : "m", g: meta.g });
+    out.push({ id, records: [...writes.get(id) || [], ...t2.records], remove: [...remove, ...t2.remove], kind: series ? "s" : "m", g: meta.g, ok: meta.ok });
   }
   return { out, dropped: res.dropped, skipped: res.skipped };
 }
@@ -695,7 +797,7 @@ async function chunkStep(ix, c, o) {
       for (const t2 of group) {
         if (t2.skip) continue;
         listDrop(L, t2.id);
-        if (t2.kind) listAdd(L, t2.id, t2.kind, t2.g);
+        if (t2.kind) listAdd(L, t2.id, t2.kind, t2.g, t2.ok);
       }
       cursor += group.length;
       if (!savedAt || Date.now() - savedAt >= SAVE_MS) save();
@@ -718,7 +820,9 @@ async function step(opts = {}) {
     key: opts.key,
     batch: Math.max(1, Math.min(BATCH, int(opts.batch) || BATCH)),
     batches: Math.max(1, int(opts.batches) || BATCHES),
-    budget: Math.max(1, Math.min(BUDGET_MS, int(opts.budgetMs) || BUDGET_MS))
+    budget: Math.max(1, Math.min(BUDGET_MS, int(opts.budgetMs) || BUDGET_MS)),
+    m: { download: 0, open: 0, build: 0, upsert: 0, save: 0, calls: 0, records: 0 }
+    // where the step's time went (logged)
   };
   try {
     if (!opts.indexTried && sGet(K.refreshDue) != null) await readIndex();
@@ -733,8 +837,10 @@ async function step(opts = {}) {
       r = next ? await chunkStep(ix, next, o) : chunksStatus(ix);
     }
     if (sGet(K.noSpace) != null) sDel(K.noSpace);
+    logStep(o);
     return r;
   } catch (e) {
+    logStep(o);
     if (e && (e.code === "bad_hash" || e.code === "download_failed" && e.status === 404)) {
       sDel(K.index);
       sDel(K.indexAt);
@@ -742,6 +848,15 @@ async function step(opts = {}) {
     if (e && e.code === "no_space") sSet(K.noSpace, 1);
     else if (sGet(K.noSpace) != null) sDel(K.noSpace);
     throw e;
+  }
+}
+function logStep(o) {
+  const total = Date.now() - o.t0;
+  if (total < 300) return;
+  const m = o.m;
+  try {
+    kino.log(`[mv] step ${total}ms download=${m.download}ms open=${m.open}ms build=${m.build}ms upsert=${m.upsert}ms (${m.calls} calls, ${m.records} records) lists=${m.save}ms`);
+  } catch {
   }
 }
 function status() {
@@ -753,7 +868,8 @@ function status() {
     const parts = ix && String(ix.base.id) === sGet(K.importBase) ? ix.base.parts : [];
     cursor = Math.min(total, titlesIn(parts, int(sGet(K.importPart))) + int(sGet(K.importCursor)));
   }
-  return { ready: sGet(K.seq) != null && !importing, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null };
+  const ready2 = sGet(K.seq) != null && !importing;
+  return { ready: ready2, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null, usable: ready2 || importing && int(sGet(K.importPart)) >= 1 };
 }
 
 // src/std/model.js
@@ -869,8 +985,8 @@ var WORDS = {
 var fill = (s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => vars && vars[k] != null ? String(vars[k]) : m);
 function twin(key, field = "text", vars) {
   const [es, en] = WORDS[key];
-  const pick = (i) => vars && Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, Array.isArray(v) ? v[i] : v]));
-  return { [field]: fill(es, pick(0)), [field + "En"]: fill(en, pick(1)) };
+  const pick2 = (i) => vars && Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, Array.isArray(v) ? v[i] : v]));
+  return { [field]: fill(es, pick2(0)), [field + "En"]: fill(en, pick2(1)) };
 }
 var STRING_KEYS = Object.keys(WORDS);
 
@@ -1131,7 +1247,7 @@ function makeMetaCache({ kino: kino2, titleOf: titleOf3 = (c) => c.title, typeOf
     };
   }
   const asked = (id) => Object.hasOwn(read(), id);
-  function dress(cards2) {
+  function dress2(cards2) {
     return cards2.map((c) => {
       const k = known(c.id);
       const poster = tmdbPictures && k.poster ? k.poster : null;
@@ -1176,7 +1292,7 @@ function makeMetaCache({ kino: kino2, titleOf: titleOf3 = (c) => c.title, typeOf
     if (count > 0) write();
     return count;
   }
-  return { known, asked, dress, fill: fill2, usable, tmdbPictures };
+  return { known, asked, dress: dress2, fill: fill2, usable, tmdbPictures };
 }
 
 // src/std/index.js
@@ -1211,10 +1327,10 @@ function snapshotRows(text, tab, now = Date.now()) {
   return o.rows;
 }
 var lastSource = null;
-function makeStandardScreen({ kino: kino2, name, nameEn, nameStyle = null, logo = null, logoAspect = "1:1", needsResolver, hasSettings, tabs, loadTab, homeKey = null, titleOf: titleOf3, typeOf, tmdbPictures = false, imageHeaders = null, searchHere = null, page = null, extras = null, barSearch = true, backArrow = true, snapshot = null }) {
+function makeStandardScreen({ kino: kino2, name, nameEn, nameStyle = null, logo = null, logoAspect = "1:1", needsResolver, hasSettings, tabs, loadTab: loadTab2, homeKey = null, titleOf: titleOf3, typeOf, tmdbPictures = false, imageHeaders = null, searchHere = null, page = null, extras = null, barSearch = true, backArrow = true, snapshot = null }) {
   const cfg2 = { name, nameEn, nameStyle, logo, logoAspect, imageHeaders, hasSettings: !!hasSettings, barSearch: barSearch !== false, backArrow: backArrow !== false, tabs: Array.isArray(tabs) && tabs.length > 0 ? tabs : DEFAULT_TABS };
   const TAB_IDS = cfg2.tabs.map((t2) => t2.id);
-  lastSource = { tabs: cfg2.tabs, loadTab, titleOf: titleOf3, typeOf };
+  lastSource = { tabs: cfg2.tabs, loadTab: loadTab2, titleOf: titleOf3, typeOf };
   async function fromSnapshot(tab) {
     if (typeof snapshot !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(snapshot)) return null;
     try {
@@ -1412,7 +1528,7 @@ function makeStandardScreen({ kino: kino2, name, nameEn, nameStyle = null, logo 
     set(INFLIGHT_KEY, JSON.stringify({ tab, at: Date.now() }));
     let page2;
     try {
-      page2 = await fromSnapshot(tab) || await loadTab(tab);
+      page2 = await fromSnapshot(tab) || await loadTab2(tab);
     } finally {
       try {
         kino2.storage.remove(INFLIGHT_KEY);
@@ -1581,9 +1697,13 @@ var T = {
     notFound: "No encontramos ese t\xEDtulo.",
     tabMovies: "Pel\xEDculas",
     tabSeries: "Series",
+    catMovies: "Pel\xEDculas",
+    catSeries: "Series",
+    cats: { Anime: "Anime", Dorama: "Doramas", Documental: "Documentales", Animados: "Animados", Donghua: "Donghua" },
     gateIntro: "Pel\xEDculas y series de muchas fuentes en un solo cat\xE1logo.",
     preparing: (pct) => `Preparando el cat\xE1logo\u2026 ${pct} %`,
     preparingStart: "Preparando el cat\xE1logo\u2026",
+    importing: (pct) => `Importando cat\xE1logo\u2026 ${pct} %`,
     retryLabel: "Reintentar",
     prepareFailed: "No se pudo preparar el cat\xE1logo; reintenta",
     setupMissing: "Cat\xE1logo sin preparar",
@@ -1601,9 +1721,13 @@ var T = {
     notFound: "We could not find that title.",
     tabMovies: "Movies",
     tabSeries: "Series",
+    catMovies: "Movies",
+    catSeries: "Series",
+    cats: { Anime: "Anime", Dorama: "Doramas", Documental: "Documentaries", Animados: "Cartoons", Donghua: "Donghua" },
     gateIntro: "Movies and series from many sources in a single catalog.",
     preparing: (pct) => `Preparing the catalog\u2026 ${pct} %`,
     preparingStart: "Preparing the catalog\u2026",
+    importing: (pct) => `Importing catalog\u2026 ${pct} %`,
     retryLabel: "Retry",
     prepareFailed: "The catalog could not be prepared; try again",
     setupMissing: "Catalog not prepared",
@@ -1624,10 +1748,9 @@ function cfg(key, fallback) {
   }
 }
 var PAGE = 20;
-var HOME_RECENT = 12;
-var HOME_GENRE_ITEMS = 12;
 var HOME_GENRES = 8;
 var MIN_GENRE = 3;
+var MIN_KIND_GENRE = 2;
 var GET_BATCH = 500;
 var SEARCH_PAGE = 100;
 var SEARCH_PAGES = 3;
@@ -1635,6 +1758,14 @@ var MAX_TRIES = 6;
 var TRY_BUDGET_MS = 1e4;
 var REFRESH_BEFORE_MS = 13e3;
 var REFRESH_INDEX_MS = 4e3;
+var HOME_ROW = 12;
+var MIN_OK = 6;
+var SLIDES = 8;
+var SLIDE_CANDIDATES = 24;
+var FAILED_KEY = "noCopy";
+var FAILED_DAYS = 7;
+var FAILED_MAX = 500;
+var TRIED_MAX = 12;
 var GENRE_SCAN = 60;
 var GENRE_SCANS = 10;
 function stored(name, fallback) {
@@ -1645,6 +1776,34 @@ function stored(name, fallback) {
     return fallback;
   }
 }
+function failedList() {
+  const l = stored(FAILED_KEY, []);
+  const from = Date.now() - FAILED_DAYS * 864e5;
+  return Array.isArray(l) ? l.filter((x) => Array.isArray(x) && Number(x[1]) > from) : [];
+}
+var hiddenSet = () => new Set(failedList().map((x) => String(x[0])));
+function noteFailed(id) {
+  try {
+    const l = failedList().filter((x) => String(x[0]) !== id);
+    l.push([id, Date.now()]);
+    l.sort((a, b) => Number(b[1]) - Number(a[1]));
+    kino.storage.set(FAILED_KEY, JSON.stringify(l.slice(0, FAILED_MAX)));
+  } catch {
+  }
+}
+function forgetFailed(id) {
+  try {
+    const l = failedList();
+    if (l.some((x) => String(x[0]) === id)) kino.storage.set(FAILED_KEY, JSON.stringify(l.filter((x) => String(x[0]) !== id)));
+  } catch {
+  }
+}
+var bucketOf = (B, key) => Array.isArray(B[key]) && B[key].length === 2 ? B[key] : [[], []];
+function recentBucket(B, kind) {
+  if (Array.isArray(B[kind])) return bucketOf(B, kind);
+  return [[], stored(kind === "s" ? "recentS" : "recentM", []).slice(0, 300)];
+}
+var unique = (ids) => [...new Set(ids)];
 async function getAll2(ids) {
   const out = [];
   for (let at = 0; at < ids.length; at += GET_BATCH) out.push(...await kino.catalog.get(ids.slice(at, at + GET_BATCH)));
@@ -1688,28 +1847,56 @@ function card(m) {
   };
 }
 var cards = async (ids) => (await titles(ids)).map(card);
-async function home() {
-  const recentM = stored("recentM", []);
-  const recentS = stored("recentS", []);
-  const genres = stored("genres", {});
-  if (!recentM.length && !recentS.length) return [];
-  const rows = [];
-  const add = (row) => {
-    if (row.items.length) rows.push(row);
+var enc = encodeURIComponent;
+var catTitle = (c) => (isEs() ? T.es : T.en).cats[c] || c;
+var rowIds = (bucket, hidden) => pick(bucket, hidden, HOME_ROW, MIN_OK);
+function genreNames(B, prefix, min = MIN_GENRE) {
+  const size = (name) => {
+    const [o, r] = bucketOf(B, prefix + name);
+    return o.length + r.length;
   };
-  add({ id: "recent", title: t("recent"), ref: "browse:recent", items: await cards(recentM.slice(0, HOME_RECENT)), genre: (
-    /** @type {"peliculas"} */
-    "peliculas"
-  ) });
-  add({ id: "recentTv", title: t("recentTv"), ref: "browse:recentTv", items: await cards(recentS.slice(0, HOME_RECENT)), genre: (
-    /** @type {"series"} */
-    "series"
-  ) });
-  const names = Object.keys(genres).filter((n) => Array.isArray(genres[n]) && genres[n].length >= MIN_GENRE).sort((a, b) => genres[b].length - genres[a].length || (a < b ? -1 : 1)).slice(0, HOME_GENRES);
-  for (const name of names) {
-    add({ id: "genre:" + name, title: name, ref: "browse:genre:" + encodeURIComponent(name), items: await cards(genres[name].slice(0, HOME_GENRE_ITEMS)) });
+  const names = [];
+  for (const k of Object.keys(B)) if (k.startsWith(prefix)) names.push(k.slice(prefix.length));
+  return [...new Set(names)].map((name) => ({ name, n: size(name) })).filter((x) => x.n >= min).sort((x, y) => y.n - x.n || (x.name < y.name ? -1 : 1)).map((x) => x.name);
+}
+async function dress(specs, candidates = []) {
+  const all = unique([...specs.flatMap((r) => r.ids), ...candidates]);
+  const byId = new Map((await titles(all)).map((m) => [m.i, m]));
+  const cardsOf = (ids) => ids.map((i) => byId.get(i)).filter(Boolean).map(card);
+  const rows = specs.map(({ ids, ...r }) => ({ ...r, items: cardsOf(ids) })).filter((r) => r.items.length);
+  const slides = candidates.map((i) => byId.get(i)).filter((m) => m && m.b).slice(0, SLIDES).map(card);
+  return { rows, slides };
+}
+function slideIds(bucket, hidden) {
+  const [o, r] = bucket;
+  const keep = (l) => (hidden ? l.filter((i) => !hidden.has(i)) : l).slice(0, SLIDE_CANDIDATES);
+  return [...keep(o), ...keep(r)];
+}
+async function home() {
+  const B = stored("buckets", {});
+  const M = recentBucket(B, "m"), S = recentBucket(B, "s");
+  if (!M[0].length && !M[1].length && !S[0].length && !S[1].length) return [];
+  const hidden = hiddenSet();
+  const specs = [
+    { id: "recent", title: T.es.recent, titleEn: T.en.recent, ref: "browse:recent", ids: rowIds(M, hidden), genre: (
+      /** @type {"peliculas"} */
+      "peliculas"
+    ) },
+    { id: "recentTv", title: T.es.recentTv, titleEn: T.en.recentTv, ref: "browse:recentTv", ids: rowIds(S, hidden), genre: (
+      /** @type {"series"} */
+      "series"
+    ) }
+  ];
+  for (const c of CATS) {
+    const mix = merge(bucketOf(B, c + ":m"), bucketOf(B, c + ":s"));
+    specs.push({ id: "cat:" + c, title: catTitle(c), ref: "browse:genre:" + enc(c), ids: rowIds(mix, hidden) });
   }
-  return rows;
+  const names = /* @__PURE__ */ new Set([...genreNames(B, "m/"), ...genreNames(B, "s/")]);
+  const mixed = (name) => merge(bucketOf(B, "m/" + name), bucketOf(B, "s/" + name));
+  const ranked2 = [...names].map((name) => ({ name, n: mixed(name).flat().length })).filter((x) => x.n >= MIN_GENRE).sort((x, y) => y.n - x.n || (x.name < y.name ? -1 : 1)).slice(0, HOME_GENRES);
+  for (const { name } of ranked2) specs.push({ id: "genre:" + name, title: name, ref: "browse:genre:" + enc(name), ids: rowIds(mixed(name), hidden) });
+  const { rows } = await dress(specs);
+  return rows.map(({ titleEn, ...r }) => isEs() ? r : { ...r, title: titleEn || r.title });
 }
 async function section() {
   const rows = await home();
@@ -1732,21 +1919,30 @@ async function kindPage(list, from, kind) {
 }
 async function browse(ref, cursor) {
   const parts = String(ref).split(":");
-  let list, kind = "";
-  if (parts[1] === "recent") list = stored("recentM", []);
-  else if (parts[1] === "recentTv") list = stored("recentS", []);
-  else if (parts[1] === "genre" && parts.length >= 3) {
-    if (parts.length >= 4 && (parts[2] === "m" || parts[2] === "s")) kind = parts[2];
-    const raw = parts.slice(kind ? 3 : 2).join(":");
-    let name;
+  const B = stored("buckets", {});
+  const decode = (raw) => {
     try {
-      name = decodeURIComponent(raw);
+      return decodeURIComponent(raw);
     } catch {
-      name = raw;
+      return raw;
     }
+  };
+  let list, kind = "";
+  if (parts[1] === "recent") list = unique([...recentBucket(B, "m")[0], ...stored("recentM", [])]);
+  else if (parts[1] === "recentTv") list = unique([...recentBucket(B, "s")[0], ...stored("recentS", [])]);
+  else if (parts[1] === "genre" && parts[2] === "c" && parts.length >= 5) {
+    const [o, r] = bucketOf(B, `${parts[3]}/${decode(parts.slice(4).join(":"))}`);
+    list = [...o, ...r];
+  } else if (parts[1] === "genre" && parts.length >= 3 && parts[2] !== "c") {
+    if (parts.length >= 4 && (parts[2] === "m" || parts[2] === "s")) kind = parts[2];
+    const name = decode(parts.slice(kind ? 3 : 2).join(":"));
     const g = stored("genres", {});
-    list = Object.prototype.hasOwnProperty.call(g, name) && Array.isArray(g[name]) ? g[name] : [];
+    const all = Object.prototype.hasOwnProperty.call(g, name) && Array.isArray(g[name]) ? g[name] : [];
+    const ok = kind ? bucketOf(B, kindKey(kind, name))[0] : merge(bucketOf(B, kindKey("m", name)), bucketOf(B, kindKey("s", name)))[0];
+    list = unique([...ok, ...all]);
   } else throw kino.error("not_found", "unknown browse ref: " + ref, { userMessage: t("notFound") });
+  const hidden = hiddenSet();
+  if (hidden.size) list = list.filter((i) => !hidden.has(String(i)));
   const from = Math.max(0, parseInt(cursor || "0", 10) || 0);
   if (kind) return kindPage(list, from, kind);
   const items = await cards(list.slice(from, from + PAGE));
@@ -1865,22 +2061,27 @@ function resolverMissingError() {
   }
   return e;
 }
-async function play(sv) {
+async function tryCopy(sv) {
   let res;
   try {
     res = await kino.plugins.call("resolver", "resolve", { url: sv[0], referer: sv[4] || null });
   } catch (e) {
     if (e && e.code === "provider_missing") throw resolverMissingError();
-    throw kino.error("unavailable", "resolver " + (e && e.code || "call failed"));
+    return { state: e && e.code === "timeout" ? "timeout" : "failed" };
   }
   const s = (res && Array.isArray(res.streams) ? res.streams : []).find((x) => x && x.url);
-  if (!s) throw kino.error("unavailable", "no stream" + (res && res.error ? ": " + res.error : ""));
+  if (!s) return { state: "dead" };
   const headers = {};
   if (s.referer) headers.Referer = s.referer;
   if (Array.isArray(s.headers)) {
     for (const h of s.headers) if (h && h.name) headers[h.name] = String(h.value);
   } else if (s.headers && typeof s.headers === "object") Object.assign(headers, s.headers);
-  return { url: s.url, mime: s.kind === "hls" ? "application/x-mpegURL" : "video/mp4", headers, expiresInSeconds: 3600 };
+  return { stream: { url: s.url, mime: s.kind === "hls" ? "application/x-mpegURL" : "video/mp4", headers, expiresInSeconds: 3600 } };
+}
+async function play(sv) {
+  const r = await tryCopy(sv);
+  if (r.stream) return r.stream;
+  throw kino.error("unavailable", "copy " + r.state);
 }
 function parsePlay(ref) {
   let m = /^m:([^:]+)$/.exec(ref);
@@ -1894,7 +2095,7 @@ function parsePlay(ref) {
   return null;
 }
 var copyRef = (p, sv) => p.kind === "m" ? `c:m:${p.id}:${hash(sv[0])}` : `c:e:${p.id}:${p.key.replace(".", ":")}:${hash(sv[0])}`;
-async function noCopy(s, t0) {
+async function noCopy(s, t0, tried) {
   let read = false;
   if (Date.now() - t0 < REFRESH_BEFORE_MS) {
     try {
@@ -1908,7 +2109,7 @@ async function noCopy(s, t0) {
     } catch {
     }
   }
-  return kino.error("not_found", "no copy loaded for " + s, { userMessage: t("noStreams") });
+  return kino.error("not_found", "no copy loaded for " + s, { userMessage: t("noStreams"), ...tried && tried.length ? { tried } : {} });
 }
 async function resolve(ref) {
   const t0 = Date.now();
@@ -1922,7 +2123,9 @@ async function resolve(ref) {
     const sv = all.find((x) => hash(x[0]) === p.copy);
     if (!sv) throw kino.error("not_found", "copy gone: " + s, { userMessage: t("notFound") });
     try {
-      return await play(sv);
+      const stream = await play(sv);
+      if (p.kind === "m") forgetFailed(p.id);
+      return stream;
     } catch (e) {
       if (missing(e)) throw e;
       throw kino.error("unavailable", "copy failed", { userMessage: t("noStreams") });
@@ -1931,55 +2134,81 @@ async function resolve(ref) {
   const list = ranked(all);
   const started = Date.now();
   const failed = /* @__PURE__ */ new Set();
-  for (let i = 0; i < Math.min(list.length, MAX_TRIES) && Date.now() - started < TRY_BUDGET_MS; i++) {
-    let stream;
-    try {
-      stream = await play(list[i]);
-    } catch (e) {
-      if (missing(e)) throw e;
+  const tried = [];
+  const most = Math.min(list.length, MAX_TRIES);
+  for (let i = 0; i < most && Date.now() - started < TRY_BUDGET_MS; i++) {
+    const r = await tryCopy(list[i]);
+    if (!r.stream) {
       failed.add(list[i]);
+      tried.push({ url: list[i][0], referer: list[i][4] || null, state: r.state });
       continue;
     }
+    if (p.kind === "m") forgetFailed(p.id);
     const rest = list.filter((_, j) => j !== i);
     const order = [...rest.filter((sv) => !failed.has(sv)), ...rest.filter((sv) => failed.has(sv))];
-    return { ...stream, alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
+    return { ...r.stream, alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
   }
-  throw await noCopy(s, t0);
+  if (tried.length >= most && p.kind === "m") noteFailed(p.id);
+  throw await noCopy(s, t0, tried.slice(0, TRIED_MAX));
 }
 var CATCHUP_MS = 2500;
+var IMPORT_BUDGET_MS = 5e3;
+var CHAIN_MS = 1500;
 var CATCHUP_BUDGET_MS = 3e3;
-var VIEW_GENRE_SCAN = 120;
-async function loadRows(tab) {
-  const tv = tab === "series";
-  const kind = tv ? "s" : "m";
-  const rows = [];
-  const add = (id, title, titleEn, ref, items) => {
-    if (items.length) rows.push({ id, title, titleEn, ref, items });
-  };
-  const recent = stored(tv ? "recentS" : "recentM", []);
-  add(tv ? "recentTv" : "recent", tv ? T.es.recentTv : T.es.recent, tv ? T.en.recentTv : T.en.recent, tv ? "browse:recentTv" : "browse:recent", await cards(recent.slice(0, HOME_RECENT)));
-  const genres = stored("genres", {});
-  const names = Object.keys(genres).filter((n) => Array.isArray(genres[n]) && genres[n].length >= MIN_GENRE).sort((a, b) => genres[b].length - genres[a].length || (a < b ? -1 : 1)).slice(0, HOME_GENRES);
-  for (const name of names) {
-    const items = (await titles(genres[name].slice(0, VIEW_GENRE_SCAN))).filter((m) => m.k === kind).slice(0, HOME_GENRE_ITEMS).map(card);
-    add("genre:" + name, name, name, `browse:genre:${kind}:${encodeURIComponent(name)}`, items);
-  }
-  return rows;
+var TABS = [
+  { id: "movies", kind: "m", label: T.es.tabMovies, labelEn: T.en.tabMovies },
+  { id: "series", kind: "s", label: T.es.tabSeries, labelEn: T.en.tabSeries },
+  ...[["anime", "Anime"], ["doramas", "Dorama"], ["documentales", "Documental"], ["animados", "Animados"]].map(([id, cat]) => ({ id, cat, label: T.es.cats[cat], labelEn: T.en.cats[cat] }))
+];
+var tabIds = new Set(TABS.map((x) => x.id));
+function visibleTabs() {
+  const c = stored("cats", null);
+  const shown = c && typeof c === "object" ? TABS.filter((x) => Number(c[x.cat || x.kind]) > 0) : TABS.filter((x) => x.kind);
+  return shown.length ? shown : [TABS[0]];
+}
+function kindSpecs(B, kind, hidden) {
+  const tv = kind === "s";
+  const specs = [{ id: tv ? "recentTv" : "recent", title: tv ? T.es.recentTv : T.es.recent, titleEn: tv ? T.en.recentTv : T.en.recent, ref: tv ? "browse:recentTv" : "browse:recent", ids: rowIds(recentBucket(B, kind), hidden) }];
+  for (const name of genreNames(B, kind + "/", MIN_KIND_GENRE).slice(0, HOME_GENRES)) specs.push({ id: "genre:" + name, title: name, titleEn: name, ref: `browse:genre:${kind}:${enc(name)}`, ids: rowIds(bucketOf(B, `${kind}/${name}`), hidden) });
+  return specs;
+}
+function catSpecs(B, cat, hidden) {
+  const specs = [
+    { id: "cat:m", title: T.es.catMovies, titleEn: T.en.catMovies, ref: `browse:genre:m:${enc(cat)}`, ids: rowIds(bucketOf(B, cat + ":m"), hidden) },
+    { id: "cat:s", title: T.es.catSeries, titleEn: T.en.catSeries, ref: `browse:genre:s:${enc(cat)}`, ids: rowIds(bucketOf(B, cat + ":s"), hidden) }
+  ];
+  if (cat === "Anime") specs.push({ id: "donghua", title: T.es.cats.Donghua, titleEn: T.en.cats.Donghua, ref: "browse:genre:Donghua", ids: rowIds(merge(bucketOf(B, "Donghua:m"), bucketOf(B, "Donghua:s")), hidden) });
+  for (const name of genreNames(B, cat + "/").slice(0, HOME_GENRES)) specs.push({ id: "genre:" + name, title: name, titleEn: name, ref: `browse:genre:c:${cat}:${enc(name)}`, ids: rowIds(bucketOf(B, `${cat}/${name}`), hidden) });
+  return specs;
+}
+async function loadTab(tab) {
+  const def = TABS.find((x) => x.id === tab) || TABS[0];
+  const B = stored("buckets", {});
+  const hidden = hiddenSet();
+  const specs = def.cat ? catSpecs(B, def.cat, hidden) : kindSpecs(B, def.kind, hidden);
+  const mainBucket = def.cat ? merge(bucketOf(B, def.cat + ":m"), bucketOf(B, def.cat + ":s")) : recentBucket(B, def.kind);
+  const { rows, slides } = await dress(specs, slideIds(mainBucket, hidden));
+  return { rows: slides.length ? [{ id: "slides", hidden: true, items: slides }, ...rows] : rows };
 }
 var std = null;
-var standard = () => std ?? (std = makeStandardScreen({
-  kino,
-  name: "MegaVideo",
-  logo: LOGO,
-  logoAspect: LOGO_ASPECT,
-  needsResolver: true,
-  hasSettings: true,
-  tabs: [
-    { id: "movies", label: T.es.tabMovies, labelEn: T.en.tabMovies },
-    { id: "series", label: T.es.tabSeries, labelEn: T.en.tabSeries }
-  ],
-  loadTab: async (tab) => ({ rows: await loadRows(tab === "series" ? "series" : "movies") })
-}));
+var stdTabs = "";
+function standard() {
+  const tabs = visibleTabs();
+  const sig = tabs.map((x) => x.id).join();
+  if (std && sig === stdTabs) return std;
+  stdTabs = sig;
+  return std = makeStandardScreen({
+    kino,
+    name: "MegaVideo",
+    logo: LOGO,
+    logoAspect: LOGO_ASPECT,
+    needsResolver: true,
+    hasSettings: true,
+    tabs: tabs.map(({ id, label: label2, labelEn }) => ({ id, label: label2, labelEn })),
+    loadTab: async (tab) => loadTab(tab),
+    extras: { top: (ctx) => ctx && ctx.state && ctx.state.importing ? [{ type: "Text", key: "importing", color: "muted", text: T.es.importing(int2(ctx.state.importPct)), textEn: T.en.importing(int2(ctx.state.importPct)) }] : [] }
+  });
+}
 function gateBar() {
   return {
     type: "AppBar",
@@ -2031,6 +2260,17 @@ async function screen(arg) {
   }
   return tree;
 }
+var pctNow = () => Math.min(99, Math.floor(progressNow() * 100));
+var importFlags = () => {
+  const s = status();
+  return s.importing ? { importing: true, importPct: pctNow() } : { importing: false, importPct: 100 };
+};
+async function stepChain(opts) {
+  const t2 = Date.now();
+  let r = await step(opts);
+  if (!r.done && Date.now() - t2 < CHAIN_MS && status().importing) r = await step(opts);
+  return r;
+}
 var progressNow = () => {
   const s = status();
   return s.total ? Math.min(1, s.cursor / s.total) : 0;
@@ -2045,12 +2285,12 @@ async function screenEvent(ev) {
   try {
     switch (name) {
       case "open": {
-        if (!status().ready) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
-        return ready(ev, { syncing: false, catchUp: true });
+        if (!status().usable) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
+        return ready(ev, { syncing: false, catchUp: true, ...importFlags() });
       }
       case "catchUp": {
         const gate = (label2) => ({ state: { syncing: true, syncFailed: false, catchUp: false, progress: progressNow(), ...label2 ? { label: label2 } : {} } });
-        if (!status().ready) return gate();
+        if (!status().usable) return gate();
         try {
           let tried = false;
           try {
@@ -2063,12 +2303,13 @@ async function screenEvent(ev) {
             }
           }
           const seq = kino.storage.get("seq");
-          const r = await step({ budgetMs: CATCHUP_BUDGET_MS, indexTried: tried });
-          if (!status().ready) return gate(r.label);
-          if (!r.done) return { state: { catchUp: true } };
-          if (kino.storage.get("seq") === seq) return { state: { catchUp: false } };
+          const importing = status().importing;
+          const r = await (importing ? stepChain : step)({ budgetMs: importing ? IMPORT_BUDGET_MS : CATCHUP_BUDGET_MS, indexTried: tried });
+          if (!status().usable) return gate(r.label);
+          if (!r.done) return { state: { catchUp: true, ...importFlags() } };
+          if (kino.storage.get("seq") === seq) return { state: { catchUp: false, ...importFlags() } };
           const o = await standard().screenEvent({ ...ev, name: "retry" });
-          return { state: { catchUp: false, ...o && o.state || {} } };
+          return { state: { catchUp: false, ...importFlags(), ...o && o.state || {} } };
         } catch (e) {
           try {
             kino.log("catchUp failed: " + (e && (e.code || e.message) || e));
@@ -2082,7 +2323,7 @@ async function screenEvent(ev) {
       case "syncTick": {
         let r;
         try {
-          r = await step();
+          r = await stepChain();
         } catch (e) {
           try {
             kino.log("syncTick failed: " + (e && (e.code || e.message) || e));
@@ -2092,8 +2333,8 @@ async function screenEvent(ev) {
           const toast = noSpace ? { text: T.es.noSpace, textEn: T.en.noSpace, role: "error" } : { text: T.es.prepareFailed, textEn: T.en.prepareFailed, role: "error" };
           return { state: { syncing: false, syncFailed: true, noSpace }, toast };
         }
-        if (!r.done && !status().ready) return { state: { syncing: true, progress: r.progress, label: r.label } };
-        return ready(ev, { syncing: false, syncFailed: false, progress: 1, catchUp: !r.done });
+        if (!r.done && !status().usable) return { state: { syncing: true, progress: r.progress, label: r.label } };
+        return ready(ev, { syncing: false, syncFailed: false, progress: status().ready ? 1 : progressNow(), catchUp: !r.done, ...importFlags() });
       }
       case "close_screen":
         return { close: true };
@@ -2106,7 +2347,7 @@ async function screenEvent(ev) {
     } catch {
     }
     if (name === "open" || name === "syncTick") {
-      const tab = ev && ev.state && (ev.state.tab === "series" || ev.state.tab === "movies") ? ev.state.tab : "movies";
+      const tab = ev && ev.state && tabIds.has(ev.state.tab) ? ev.state.tab : visibleTabs()[0].id;
       return { state: { ready: true, syncing: false, tab, pending: [], failed: { [tab]: true } } };
     }
     return { state: { ready: true, syncing: false } };

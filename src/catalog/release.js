@@ -56,16 +56,27 @@ export function checkFile(file, body) {
 export function openFile(file, body, { key } = {}) {
   const box = body !== null && typeof body === "object" ? body : { body };
   body = null; // this frame's own reference (the caller's argument slot) goes too
+  let lap = Date.now();
+  const took = () => { const n = Date.now(), d = n - lap; lap = n; return d; };
   checkFile(file, /** @type {string} */ (box.body));
+  const tCheck = took();
   let gz = kino.crypto.decrypt("aes-256-gcm", {
     key: key === undefined ? kino.secret("catalogKey") : key,
     keyEncoding: "hex", iv: file.iv, ivEncoding: "hex", data: box.body, outputEncoding: "base64",
   });
   box.body = null;
+  const tDecrypt = took();
   let text = kino.crypto.gunzip(gz);
   gz = null;
+  const tGunzip = took();
+  const size = text.length;
   const doc = JSON.parse(text);
   text = null;
+  const tParse = took();
+  // where the time of an open goes (a device run reads these lines); quiet when it was quick
+  if (tCheck + tDecrypt + tGunzip + tParse >= 300) {
+    try { kino.log(`[mv] open ${file.sha256.slice(0, 8)} ${(size / 1e6).toFixed(1)}MB check=${tCheck}ms decrypt=${tDecrypt}ms gunzip=${tGunzip}ms parse=${tParse}ms`); } catch { /* no log */ }
+  }
   return doc;
 }
 
