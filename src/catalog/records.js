@@ -6,10 +6,19 @@
 //   e:<i>:<n>    series servers, data { "S.E": [server] }, episodes in season/episode order
 //
 // server (stored) = [url, lang, qmask, kbps|null, referer|null, host]. Every record's data stays under LIMIT bytes
-// (kino.catalog's hard limit is 4096).
+// (kino.catalog's hard limit is 4096):
+//   - a server that alone does not fit in a block is dropped (counted in `stats.dropped` / the answer's `dropped`);
+//   - a t: record that does not fit is reduced, in this order: its episode keys move to key pages, then it loses its
+//     backdrop (b), original name (o), poster (p), genre (g), IMDb id (im) and TMDB id (tm), one at a time, until it
+//     fits. Its name (t) is always cut to 300 characters, as is the searchable title (kino.catalog's title limit).
+// A malformed title, row or server (a preIndex out of range, say) is skipped and counted in `stats.skipped` / `skipped`:
+// it never aborts its part or chunk. kino.catalog holds only titles with at least one server: a title left with none
+// gets no records.
 
 const LIMIT = 3900;
 const KEY_LEN = 3000;
+const MAX_TITLE = 300; // kino.catalog's title limit (characters)
+const MAX_ID = 100; // so `t:<i>:k<j>` and `e:<i>:<n>` stay under kino.catalog's 128 characters
 
 function utf8Len(s) {
   let n = 0;
@@ -24,21 +33,34 @@ function utf8Len(s) {
 }
 
 const has = (v) => v !== undefined && v !== null && v !== "";
+const bump = (stats, k) => { if (stats) stats[k] = (stats[k] || 0) + 1; };
+const cut = (s, n) => String(s).slice(0, n).replace(/[\uD800-\uDBFF]$/, "");
 
-/** [preIndex, rest, flags, kbps?] -> stored server. */
+/** A title id usable inside record ids, or null. */
+function idOf(i) {
+  if (typeof i !== "string" && typeof i !== "number") return null;
+  const s = String(i);
+  return s && s.length <= MAX_ID && !s.includes(":") ? s : null;
+}
+
+/** [preIndex, rest, flags, kbps?] -> stored server, or null when it is malformed (a preIndex out of range, say). */
 function expandServer(pre, sv) {
+  if (!Array.isArray(sv) || !Number.isInteger(sv[0]) || typeof sv[1] !== "string") return null;
   const p = pre[sv[0]];
+  if (!Array.isArray(p) || typeof p[0] !== "string" || typeof p[1] !== "string") return null;
   const flags = String(sv[2] == null ? "?" : sv[2]);
   const q = parseInt(flags.slice(1) || "0", 36);
   const kbps = sv[3];
   return [p[0] + sv[1], flags.charAt(0) || "?", Number.isFinite(q) ? q : 0, typeof kbps === "number" ? kbps : null, p[2] || null, p[1]];
 }
 
-const picture = (img, pic) => (Array.isArray(pic) && img[pic[0]] !== undefined ? img[pic[0]] + pic[1] : undefined);
+const picture = (img, pic) => (Array.isArray(pic) && typeof img[pic[0]] === "string" && typeof pic[1] === "string" ? img[pic[0]] + pic[1] : undefined);
+
+const META = ["o", "y", "tm", "im", "g"];
 
 function metaOf(doc, t) {
-  const m = { i: t.i, k: t.k, t: t.t };
-  for (const f of ["o", "y", "tm", "im", "g"]) if (has(t[f])) m[f] = t[f];
+  const m = { i: String(t.i), k: t.k === "s" ? "s" : "m", t: t.t == null ? "" : t.t };
+  for (const f of META) if (has(t[f])) m[f] = t[f];
   const p = picture(doc.img || [], t.p);
   const b = picture(doc.img || [], t.b);
   if (p) m.p = p;
@@ -50,12 +72,13 @@ const seKey = (s, e) => `${s}.${e}`;
 const num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : 0; };
 
 /** entries [[key, server], …] (same keys adjacent) -> data objects each under LIMIT bytes. */
-function pack(entries) {
+function pack(entries, stats) {
   const blocks = [];
   let cur = null, len = 0;
   for (const [key, sv] of entries) {
     const svLen = utf8Len(JSON.stringify(sv));
     const keyLen = utf8Len(JSON.stringify(key)) + 3; // "key":[]
+    if (2 + keyLen + svLen > LIMIT) { bump(stats, "dropped"); continue; } // alone it would not fit in a block
     const fresh = () => { cur = {}; len = 2; blocks.push(cur); };
     if (!cur) fresh();
     let cost = cur[key] ? 1 + svLen : (Object.keys(cur).length ? 1 : 0) + keyLen + svLen;
@@ -67,6 +90,13 @@ function pack(entries) {
     len += cost;
   }
   return blocks;
+}
+
+/** The keys of packed blocks, in order, once each. */
+function keysOf(blocks) {
+  const seen = new Set();
+  for (const b of blocks) for (const k of Object.keys(b)) seen.add(k);
+  return [...seen];
 }
 
 /** Split keys into pages whose joined length stays under KEY_LEN (as HDFull's chunkKeys). */
@@ -83,70 +113,110 @@ function chunkKeys(keys) {
   return out;
 }
 
-const sortOf = (i) => num(i);
+const sortOf = (i) => { const n = Math.trunc(num(i)); return Number.isSafeInteger(n) ? n : 0; };
 
-/** One title of a base -> its records (title first, then key pages, then server blocks). */
-export function titleRecords(doc, t) {
-  const pre = doc.pre || [];
-  const sort = sortOf(t.i);
-  const data = metaOf(doc, t);
-  delete data.i;
-  const words = [t.t, t.o && t.o !== t.t ? t.o : null, t.y].filter(has);
+/**
+ * A title's t: record and its key pages, from its metadata and its blocks: the one place a t: record is built, for a
+ * base's titles and for the titles a chunk changes (metadata or servers).
+ * @param {{i:string,k:string,t:string,o?,y?,tm?,im?,g?,p?,b?}} meta pictures already resolved; any other field is
+ *   ignored, so a stored t: record's data with `i` added is a valid meta.
+ * @param {{vb?:number, eb?:number, keys?:string[], pages?:number}} [opts] vb (movie) or eb (series): its block count;
+ *   keys: a series' "S.E" list in order; pages: how many key pages it had before (its old `n`, 0 for none).
+ * @returns {{ records: object[], remove: string[] }} records: t:<i> then its key pages; remove: the key pages it had
+ *   and no longer needs (its key list shrank).
+ */
+export function titleRecord(meta, { vb = 0, eb = 0, keys = [], pages = 0 } = {}) {
+  const id = idOf(meta && meta.i);
+  if (!id) return { records: [], remove: [] };
+  const sort = sortOf(id);
+  const series = meta.k === "s";
+  const data = { k: series ? "s" : "m", t: cut(meta.t == null ? "" : meta.t, MAX_TITLE) };
+  for (const f of [...META, "p", "b"]) if (has(meta[f])) data[f] = meta[f];
   const extra = [];
-  let blocks, prefix;
-  if (t.k === "s") {
-    prefix = "e";
-    const eps = (t.e || []).slice().sort((a, b) => num(a[0]) - num(b[0]) || num(a[1]) - num(b[1]));
-    const entries = [];
-    const keys = [];
-    for (const [s, e, svs] of eps) {
-      const key = seKey(s, e);
-      if (!keys.includes(key)) keys.push(key);
-      for (const sv of svs) entries.push([key, expandServer(pre, sv)]);
-    }
-    blocks = pack(entries);
-    data.eb = blocks.length;
+  const toPages = () => {
+    delete data.e;
+    const list = chunkKeys(keys);
+    data.n = list.length;
+    list.forEach((p, j) => extra.push({ id: `t:${id}:k${j}`, title: "", sort, data: { e: p.join(",") } }));
+  };
+  if (series) {
+    data.eb = eb;
     const joined = keys.join(",");
     if (utf8Len(joined) <= KEY_LEN) data.e = joined;
-    else {
-      const pages = chunkKeys(keys);
-      data.n = pages.length;
-      pages.forEach((p, j) => extra.push({ id: `t:${t.i}:k${j}`, title: "", sort, data: { e: p.join(",") } }));
-    }
-  } else {
-    prefix = "v";
-    blocks = pack((t.s || []).map((sv) => ["s", expandServer(pre, sv)]));
-    data.vb = blocks.length;
-  }
-  return [
-    { id: `t:${t.i}`, title: words.join(" "), sort, data },
-    ...extra,
-    ...blocks.map((d, n) => ({ id: `${prefix}:${t.i}:${n}`, title: "", sort, data: d })),
-  ];
+    else toPages();
+  } else data.vb = vb;
+  const fits = () => utf8Len(JSON.stringify(data)) <= LIMIT;
+  if (!fits() && data.e) toPages();
+  for (const f of ["b", "o", "p", "g", "im", "tm"]) { if (fits()) break; delete data[f]; }
+  const words = [data.t, meta.o && meta.o !== meta.t ? meta.o : null, meta.y].filter(has).map(String);
+  const remove = [];
+  for (let j = data.n || 0; j < pages; j++) remove.push(`t:${id}:k${j}`);
+  return { records: [{ id: `t:${id}`, title: cut(words.join(" "), MAX_TITLE), sort, data }, ...extra], remove };
 }
 
-/** A chunk -> title metadata (pictures resolved) and server changes (URLs resolved). */
+/**
+ * One title of a base -> its records (title first, then key pages, then server blocks); [] when the title is malformed
+ * or has no server left. stats (optional): counts `dropped` (a server too big for a block) and `skipped` (malformed).
+ */
+export function titleRecords(doc, t, stats) {
+  if (!t || typeof t !== "object" || !idOf(t.i)) { bump(stats, "skipped"); return []; }
+  const pre = doc.pre || [];
+  const id = String(t.i);
+  const sort = sortOf(id);
+  const meta = metaOf(doc, t);
+  const entries = [];
+  const add = (key, sv) => { const x = expandServer(pre, sv); if (x) entries.push([key, x]); else bump(stats, "skipped"); };
+  let prefix;
+  if (meta.k === "s") {
+    prefix = "e";
+    const eps = (Array.isArray(t.e) ? t.e : []).filter((x) => Array.isArray(x) && has(x[0]) && has(x[1]) && Array.isArray(x[2]));
+    eps.sort((a, b) => num(a[0]) - num(b[0]) || num(a[1]) - num(b[1]));
+    for (const [s, e, svs] of eps) for (const sv of svs) add(seKey(s, e), sv);
+  } else {
+    prefix = "v";
+    for (const sv of Array.isArray(t.s) ? t.s : []) add("s", sv);
+  }
+  const blocks = pack(entries, stats);
+  if (!blocks.length) return [];
+  const { records } = titleRecord(meta, prefix === "e" ? { eb: blocks.length, keys: keysOf(blocks) } : { vb: blocks.length });
+  return [...records, ...blocks.map((d, n) => ({ id: `${prefix}:${id}:${n}`, title: "", sort, data: d }))];
+}
+
+/**
+ * A chunk -> title metadata (pictures resolved) and server changes (URLs resolved). Malformed titles and rows are left
+ * out and counted in `skipped`.
+ */
 export function chunkChanges(doc) {
   const pre = doc.pre || [];
-  return {
-    titles: (doc.titles || []).map((t) => metaOf(doc, t)),
-    servers: (doc.servers || []).map((r) => {
-      const [url, lang, qmask, kbps, referer, host] = expandServer(pre, [r[3], r[4], r[5], r[7]]);
-      return { titleId: r[0], season: r[1] == null ? null : r[1], episode: r[2] == null ? null : r[2], url, lang, qmask, kbps, referer, host, alive: r[6] ? 1 : 0 };
-    }),
-  };
+  let skipped = 0;
+  const titles = [];
+  for (const t of Array.isArray(doc.titles) ? doc.titles : []) {
+    if (t && typeof t === "object" && idOf(t.i)) titles.push(metaOf(doc, t)); else skipped++;
+  }
+  const servers = [];
+  for (const r of Array.isArray(doc.servers) ? doc.servers : []) {
+    const sv = Array.isArray(r) && idOf(r[0]) && (r[1] == null) === (r[2] == null) ? expandServer(pre, [r[3], r[4], r[5], r[7]]) : null;
+    if (!sv) { skipped++; continue; }
+    const [url, lang, qmask, kbps, referer, host] = sv;
+    servers.push({ titleId: String(r[0]), season: r[1] == null ? null : r[1], episode: r[2] == null ? null : r[2], url, lang, qmask, kbps, referer, host, alive: r[6] ? 1 : 0 });
+  }
+  return { titles, servers, skipped };
 }
 
 const ID = /^([ve]):(.+):(\d+)$/;
 
 /**
- * blocks: the stored v:/e: records ({ id, data }) of the titles the changes touch (others are ignored).
- * Adds/updates servers by URL inside their title and episode, drops the `alive 0`, repacks each touched title.
- * @returns {{ write: object[], remove: string[], counts: Object<string, number>, keys: Object<string, string[]> }}
- *   write: v:/e: records to store; remove: ids of blocks no longer needed; counts: blocks per title id (for vb/eb);
- *   keys: the "S.E" list of each touched series.
+ * blocks: EVERY stored v:/e: record ({ id, data }) of the titles the changes touch (others are ignored); a block left
+ * out would be lost. Adds/updates servers by URL inside their title and episode, drops the `alive 0`, repacks each
+ * touched title.
+ * @returns {{ write: object[], remove: string[], counts: Object<string, number>, keys: Object<string, string[]>,
+ *   dropped: number, skipped: number }}
+ *   write: v:/e: records to store; remove: ids of blocks no longer needed; counts: blocks per touched title id (for
+ *   vb/eb; 0 when it has no server left); keys: the "S.E" list of each touched series; dropped: servers too big for a
+ *   block; skipped: changes whose kind is not the title's (an episode server for a movie, say).
  */
 export function applyServers(blocks, changes) {
+  const stats = { dropped: 0, skipped: 0 };
   const byTitle = new Map(); // titleId -> { prefix, old: [{id,n,data}] }
   for (const b of blocks || []) {
     const m = ID.exec(b.id);
@@ -166,9 +236,19 @@ export function applyServers(blocks, changes) {
   for (const [tid, list] of touched) {
     const g = byTitle.get(tid) || { prefix: list[0].season == null ? "v" : "e", old: [] };
     g.old.sort((a, b) => a.n - b.n);
-    const entries = [];
-    for (const o of g.old) for (const k of Object.keys(o.data)) for (const sv of o.data[k]) entries.push([k, sv]);
+    // once per URL inside its key: a chunk applied again after a cut (some blocks written, others not) adds nothing twice
+    const entries = [], seen = new Set();
+    for (const o of g.old) {
+      for (const k of Object.keys(o.data)) {
+        if (!Array.isArray(o.data[k])) continue;
+        for (const sv of o.data[k]) {
+          const u = k + "\n" + (Array.isArray(sv) ? sv[0] : "");
+          if (!seen.has(u)) { seen.add(u); entries.push([k, sv]); }
+        }
+      }
+    }
     for (const c of list) {
+      if ((c.season == null) !== (g.prefix === "v")) { stats.skipped++; continue; }
       const key = c.season == null ? "s" : seKey(c.season, c.episode);
       const at = entries.findIndex((e) => e[0] === key && e[1][0] === c.url);
       if (!c.alive) { if (at >= 0) entries.splice(at, 1); continue; }
@@ -186,12 +266,12 @@ export function applyServers(blocks, changes) {
       for (const k of order) for (const e of entries) if (e[0] === k) grouped.push(e);
       entries.length = 0;
       entries.push(...grouped);
-      keys[tid] = order;
     }
-    const packed = pack(entries);
+    const packed = pack(entries, stats);
+    if (g.prefix === "e") keys[tid] = keysOf(packed);
     counts[tid] = packed.length;
     packed.forEach((d, n) => write.push({ id: `${g.prefix}:${tid}:${n}`, title: "", sort: sortOf(tid), data: d }));
     for (const o of g.old) if (o.n >= packed.length) remove.push(o.id);
   }
-  return { write, remove, counts, keys };
+  return { write, remove, counts, keys, dropped: stats.dropped, skipped: stats.skipped };
 }

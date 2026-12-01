@@ -19,19 +19,34 @@ export async function fetchIndex() {
   }
 }
 
-/**
- * Download, verify, decrypt and unzip one catalog file.
- * @param {{url:string, sha256:string, iv:string}} file
- * @param {{key?:string}} [opts] key: hex AES-256 key (tests); the plugin leaves it out and the sealed secret is used.
- */
-export async function readFile(file, { key } = {}) {
+/** Download one catalog file as published (still sealed): its body in base64, not checked yet (openFile checks it). */
+export async function fetchFile(file) {
   const r = await kino.fetch(file.url, { timeoutMs: 60000 });
   if (!r.ok) throw fail("download_failed", "download_failed " + r.status);
-  const body = r.base64();
+  return r.base64();
+}
+
+/**
+ * Verify, decrypt and unzip the sealed body (base64) of `file`; a body that is not the one the index names is
+ * `bad_hash`, and is never decrypted.
+ * @param {{sha256:string, iv:string}} file
+ * @param {string} body
+ * @param {{key?:string}} [opts] key: hex AES-256 key (tests); the plugin leaves it out and the sealed secret is used.
+ */
+export function openFile(file, body, { key } = {}) {
   if (kino.crypto.hash("sha256", body, { inputEncoding: "base64" }) !== file.sha256) throw fail("bad_hash");
   const gz = kino.crypto.decrypt("aes-256-gcm", {
     key: key === undefined ? kino.secret("catalogKey") : key,
     keyEncoding: "hex", iv: file.iv, ivEncoding: "hex", data: body, outputEncoding: "base64",
   });
   return JSON.parse(kino.crypto.gunzip(gz));
+}
+
+/**
+ * Download, verify, decrypt and unzip one catalog file.
+ * @param {{url:string, sha256:string, iv:string}} file
+ * @param {{key?:string}} [opts] key: hex AES-256 key (tests); the plugin leaves it out and the sealed secret is used.
+ */
+export async function readFile(file, opts = {}) {
+  return openFile(file, await fetchFile(file), opts);
 }

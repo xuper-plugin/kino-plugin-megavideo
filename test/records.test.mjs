@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createKino } from "../sdk/kino-shim.mjs";
-import { titleRecords, chunkChanges, applyServers } from "../src/catalog/records.js";
+import { titleRecords, titleRecord, chunkChanges, applyServers } from "../src/catalog/records.js";
 import { INDEX_URL, fetchIndex, readFile } from "../src/catalog/release.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -92,6 +92,96 @@ test("applyServers removes emptied blocks", () => {
   const gone = applyServers(blocks, { titles: [], servers: Array.from({ length: 120 }, (_, i) => dead(i)) });
   assert.equal(gone.write.length, 0);
   assert.equal(gone.remove.length, n);
+});
+
+test("titleRecord: the same t: record titleRecords builds; a series whose keys shrink drops its stale key pages", () => {
+  const [t] = titleRecords(base, series);
+  const meta = { i: "200", ...t.data, e: "ignored", eb: 99 };
+  const again = titleRecord(meta, { eb: 1, keys: ["1.1", "1.2"] });
+  assert.deepEqual(again.records, [t]);
+  assert.deepEqual(again.remove, []);
+  const keys = [];
+  for (let s = 1; s <= 20; s++) for (let e = 1; e <= 100; e++) keys.push(`${s}.${e}`);
+  const big = titleRecord({ i: "400", k: "s", t: "Long" }, { eb: 9, keys });
+  const n = big.records[0].data.n;
+  assert.ok(n >= 2);
+  assert.equal(big.records[0].data.e, undefined);
+  assert.deepEqual(big.records.slice(1).map((x) => x.id), Array.from({ length: n }, (_, j) => `t:400:k${j}`));
+  assert.deepEqual(big.records.slice(1).flatMap((x) => x.data.e.split(",")), keys);
+  const small = titleRecord({ i: "400", k: "s", t: "Long" }, { eb: 1, keys: ["1.1"], pages: n });
+  assert.equal(small.records.length, 1);
+  assert.equal(small.records[0].data.e, "1.1");
+  assert.deepEqual(small.remove, Array.from({ length: n }, (_, j) => `t:400:k${j}`));
+  const fewer = titleRecord({ i: "400", k: "s", t: "Long" }, { eb: 5, keys: keys.slice(0, 700), pages: n });
+  assert.ok(fewer.remove.length > 0);
+  assert.deepEqual(fewer.remove, Array.from({ length: n - fewer.records[0].data.n }, (_, j) => `t:400:k${fewer.records[0].data.n + j}`));
+  const mv = titleRecord({ i: "100", k: "m", t: "X" }, { vb: 2 });
+  assert.deepEqual(mv.records[0].data, { k: "m", t: "X", vb: 2 });
+});
+
+test("malformed servers, rows and titles are skipped, never the whole title or chunk", () => {
+  const stats = {};
+  const bad = { i: "500", k: "m", t: "Bad", s: [[9, "x.m3u8", "L8"], "nope", [0, 5, "L8"], [0, "ok.m3u8", "L8"]] };
+  const items = titleRecords(base, bad, stats);
+  assert.deepEqual(items.map((x) => x.id), ["t:500", "v:500:0"]);
+  assert.deepEqual(items[1].data.s.map((s) => s[0]), ["https://cdn.a.test/ok.m3u8"]);
+  assert.equal(stats.skipped, 3);
+  const eps = titleRecords(base, { i: "501", k: "s", t: "S", e: [[1, 1, [[7, "a", "L8"]]], [1, 2, [[0, "b", "L8"]]], "x"] }, stats);
+  assert.equal(eps[0].data.e, "1.2");
+  assert.deepEqual(titleRecords(base, { i: "502", k: "m", t: "None", s: [[9, "x", "L8"]] }), []);
+  assert.deepEqual(titleRecords(base, null, stats), []);
+  assert.deepEqual(titleRecords(base, { k: "m", t: "no id", s: [[0, "a", "L8"]] }), []);
+  const ch = chunkChanges({ ...chunk, titles: [...chunk.titles, null], servers: [...chunk.servers, ["100", null, null, 9, "z", "L8", 1], "row", [null, null, null, 0, "z", "L8", 1], ["100", 1, null, 0, "z", "L8", 1]] });
+  assert.equal(ch.titles.length, 1);
+  assert.equal(ch.servers.length, 2);
+  assert.equal(ch.skipped, 5);
+  const blocks = titleRecords(base, movie).filter((x) => x.id.startsWith("v:"));
+  const wrongKind = { titleId: "100", season: 1, episode: 1, url: "https://cdn.a.test/w", lang: "L", qmask: 8, kbps: null, referer: null, host: "cdn.a.test", alive: 1 };
+  const r = applyServers(blocks, { titles: [], servers: [wrongKind] });
+  assert.equal(r.skipped, 1);
+  assert.equal(r.counts["100"], 1);
+  assert.equal(r.write[0].data.s.length, 3);
+});
+
+test("no record passes 4096 bytes: a server too big alone is dropped and counted, a t: record is reduced", () => {
+  const stats = {};
+  const huge = "h".repeat(5000);
+  const items = titleRecords(base, { i: "600", k: "m", t: "Huge", s: [[0, huge, "L8"], [0, "fine.m3u8", "L8"]] }, stats);
+  assert.equal(stats.dropped, 1);
+  assert.deepEqual(items.map((x) => x.id), ["t:600", "v:600:0"]);
+  assert.equal(items[1].data.s.length, 1);
+  const blocks = items.filter((x) => x.id.startsWith("v:"));
+  const r = applyServers(blocks, { titles: [], servers: [{ titleId: "600", season: null, episode: null, url: "https://cdn.a.test/" + huge, lang: "L", qmask: 8, kbps: null, referer: null, host: "cdn.a.test", alive: 1 }] });
+  assert.equal(r.dropped, 1);
+  assert.equal(r.counts["600"], 1);
+  const long = "ñ".repeat(1000);
+  const keys = Array.from({ length: 300 }, (_, n) => `1.${n + 1}`);
+  const t = titleRecord({ i: "700", k: "s", t: long, o: long, p: "https://img.test/" + long, b: "https://img.test/" + long, g: "Drama", y: 2001 }, { eb: 3, keys });
+  for (const x of t.records) assert.ok(bytes(x.data) <= 4096, x.id);
+  const d = t.records[0].data;
+  assert.equal(d.e, undefined);
+  assert.ok(d.n >= 1);
+  assert.equal(d.b, undefined);
+  assert.equal(d.t.length, 300);
+  assert.ok(t.records[0].title.length <= 300);
+  assert.deepEqual(t.records.slice(1).flatMap((x) => x.data.e.split(",")), keys);
+  const m = titleRecord({ i: "701", k: "m", t: "M", o: long, p: "https://img.test/" + long, b: "https://img.test/" + long }, { vb: 1 });
+  assert.ok(bytes(m.records[0].data) <= 4096);
+  assert.equal(m.records[0].data.b, undefined);
+  assert.equal(m.records[0].data.o, undefined);
+  assert.ok(m.records[0].data.p);
+});
+
+test("applyServers: a chunk applied again after a cut adds nothing twice", () => {
+  const many = { i: "300", k: "m", t: "Big", s: Array.from({ length: 120 }, (_, n) => [0, `file-${n}-${"z".repeat(30)}.m3u8`, "L8"]) };
+  const blocks = titleRecords(base, many).filter((x) => x.id.startsWith("v:"));
+  const dead = (i) => ({ titleId: "300", season: null, episode: null, url: `https://cdn.a.test/file-${i}-${"z".repeat(30)}.m3u8`, lang: "L", qmask: 8, kbps: null, referer: null, host: "cdn.a.test", alive: 0 });
+  const ch = { titles: [], servers: Array.from({ length: 30 }, (_, i) => dead(i)) };
+  const once = applyServers(blocks, ch);
+  const cut = [once.write[0], ...blocks.slice(1)]; // the first repacked block written, the others still old
+  const again = applyServers(cut, ch);
+  assert.deepEqual(again.write, once.write);
+  assert.equal(again.write.flatMap((x) => x.data.s).length, 90);
 });
 
 function sealed(doc, key) {

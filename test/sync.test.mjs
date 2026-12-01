@@ -1,0 +1,287 @@
+// Keeping the catalog up to date (README "How the plugin keeps it") against a fake release served through the kit's fetch.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createKino } from "../sdk/kino-shim.mjs";
+import { step, ensureFresh, status } from "../src/catalog/sync.js";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
+const KEY = randomBytes(32);
+const key = KEY.toString("hex");
+const REL = "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/";
+const SMALL = { key, batch: 2, batches: 1 }; // about one title per step, so a part takes several steps
+
+function seal(doc) {
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", KEY, iv);
+  const body = Buffer.concat([c.update(gzipSync(JSON.stringify(doc))), c.final(), c.getAuthTag()]);
+  return { body, iv: iv.toString("hex"), sha256: createHash("sha256").update(body).digest("hex") };
+}
+
+/** A release in memory: its files by name, its index, and how many times each name was fetched. */
+function release() {
+  const files = new Map();
+  const tamper = new Set();
+  let fetches = {};
+  let index = null;
+  const fetchImpl = async (url) => {
+    const name = String(url).slice(REL.length);
+    fetches[name] = (fetches[name] || 0) + 1;
+    if (name === "index.json") return new Response(JSON.stringify(index), { status: 200, headers: { "content-type": "application/json" } });
+    let body = files.get(name);
+    if (!body) return new Response("missing", { status: 404 });
+    if (tamper.has(name)) { body = Buffer.from(body); body[3] ^= 1; }
+    return new Response(body, { status: 200, headers: { "content-type": "application/octet-stream" } });
+  };
+  return {
+    fetchImpl, tamper,
+    put(name, doc, extra = {}) { const s = seal(doc); files.set(name, s.body); return { name, url: REL + name, sha256: s.sha256, bytes: s.body.length, iv: s.iv, ...extra }; },
+    setIndex(ix) { index = ix; },
+    get index() { return index; },
+    get fetches() { return fetches; },
+    reset() { fetches = {}; },
+  };
+}
+
+const PRE = [["https://cdn.a.test/", "cdn.a.test", null], ["https://cdn.b.test/v/", "cdn.b.test", "https://ref.test/"]];
+const IMG = ["https://img.test/p/"];
+function title(i) {
+  const g = i % 2 ? "Drama" : "Acción";
+  return i % 2
+    ? { i: String(i), k: "m", t: `Película ${i}`, y: 2000 + i, g, p: [0, `${i}.jpg`], s: [[0, `m${i}a.m3u8`, "L8"], [1, `m${i}b.mp4`, "E4", 900 + i]] }
+    : { i: String(i), k: "s", t: `Serie ${i}`, y: 2000 + i, g, p: [0, `${i}.jpg`], e: [[1, 2, [[0, `s${i}e2.m3u8`, "S4"]]], [1, 1, [[0, `s${i}e1.m3u8`, "L8"]]]] };
+}
+const meta = (i) => { const { s, e, ...m } = title(i); return m; };
+const ids = (a, b) => Array.from({ length: b - a + 1 }, (_, n) => a + n);
+const partDoc = (base, part, parts, seq, list) => ({ v: 1, type: "base", base, part, parts, seq, pre: PRE, img: IMG, titles: list.map(title) });
+
+/** Base 1 (seq 10, titles 1..12 in 2 parts), a sealed chunk 9..15 and an open chunk 16..17. */
+function published() {
+  const rel = release();
+  const p0 = rel.put("base-1-part-00.json.gz.enc", partDoc(1, 0, 2, 10, ids(1, 6)), { titles: 6 });
+  const p1 = rel.put("base-1-part-01.json.gz.enc", partDoc(1, 1, 2, 10, ids(7, 12)), { titles: 6 });
+  const c1 = rel.put("chunk-1-9-15.json.gz.enc", {
+    v: 1, type: "chunk", n: 1, from: 9, to: 15, pre: PRE, img: IMG,
+    titles: [meta(1), meta(2), meta(3), { ...meta(5), g: "Comedia" }, { i: "13", k: "m", t: "Película 13", y: 2013, g: "Acción", p: [0, "13.jpg"] }],
+    servers: [
+      ["1", null, null, 0, "m1a.m3u8", "L8", 0],
+      ["2", 1, 3, 0, "s2e3.m3u8", "L8", 1],
+      ["3", null, null, 0, "m3a.m3u8", "L8", 0], ["3", null, null, 1, "m3b.mp4", "E4", 0],
+      ["13", null, null, 0, "m13.m3u8", "L8", 1, 1500],
+    ],
+  }, { n: 1, from: 9, to: 15, sealed: true });
+  const c2 = rel.put("chunk-2-16-17.json.gz.enc", {
+    v: 1, type: "chunk", n: 2, from: 16, to: 17, pre: PRE, img: IMG, titles: [meta(7)], servers: [["7", null, null, 0, "m7c.m3u8", "L4", 1]],
+  }, { n: 2, from: 16, to: 17, sealed: false });
+  rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 17, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 10, parts: [p0, p1] }, chunks: [c1, c2], oldest: 9 });
+  return { rel, p0, p1, c1, c2 };
+}
+
+let dir;
+function kinoFor(rel, storageFile = join(dir, `storage-${randomBytes(4).toString("hex")}.json`), catalog) {
+  const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile });
+  globalThis.kino = catalog ? { ...kino, catalog } : kino;
+  return globalThis.kino;
+}
+
+async function untilDone(opts = SMALL, max = 300) {
+  let n = 0;
+  for (;;) {
+    const r = await step(opts);
+    n++;
+    assert.ok(r.progress >= 0 && r.progress <= 1, "progress " + r.progress);
+    assert.equal(typeof r.label, "string");
+    if (r.done) return n;
+    assert.ok(n < max, "step never finished");
+  }
+}
+
+async function dump(k) {
+  const out = [];
+  for (let offset = 0; ; offset += 100) {
+    const p = await k.catalog.search({ limit: 100, offset, order: "oldest" });
+    out.push(...p.items);
+    if (!p.items.length || out.length >= p.total) break;
+  }
+  return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+const json = (k, name) => JSON.parse(k.storage.get(name));
+const lists = (k) => ({ m: json(k, "recentM"), s: json(k, "recentS"), g: json(k, "genres") });
+const servers = async (k, id) => (await k.catalog.get([id]))[0]?.data;
+
+test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-sync-")); });
+test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
+
+test("a new install reaches done in steps: every title and server, seq = head, lists and genres", async () => {
+  const { rel, p0, p1, c1, c2 } = published();
+  const k = kinoFor(rel);
+  assert.deepEqual(status(), { ready: false, importing: false, cursor: 0, total: 0, titles: 0 });
+  const first = await step(SMALL);
+  assert.equal(first.done, false);
+  const s1 = status();
+  assert.equal(s1.importing, true);
+  assert.equal(s1.ready, false);
+  assert.equal(s1.total, 12);
+  assert.ok(s1.cursor >= 1);
+  const steps = 1 + (await untilDone());
+  assert.ok(steps >= 12, "a part takes several steps: " + steps);
+  assert.equal(k.storage.get("seq"), "17");
+  assert.equal(k.storage.get("baseId"), "1");
+  assert.equal(k.storage.get("schema"), "1");
+  assert.deepEqual(rel.fetches, { "index.json": 1, [p0.name]: 1, [p1.name]: 1, [c1.name]: 1, [c2.name]: 1 });
+  assert.deepEqual(status(), { ready: true, importing: false, cursor: 0, total: 0, titles: 12 });
+
+  const all = await dump(k);
+  const titles = all.filter((x) => /^t:[^:]+$/.test(x.id)).map((x) => x.id.slice(2)).sort((a, b) => a - b);
+  assert.deepEqual(titles, ["1", "2", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"]);
+  assert.equal(all.filter((x) => x.id.includes(":3:") || x.id === "t:3").length, 0);
+  assert.deepEqual((await servers(k, "v:1:0")).s.map((s) => s[0]), ["https://cdn.b.test/v/m1b.mp4"]);
+  assert.deepEqual((await servers(k, "v:7:0")).s.map((s) => s[0]), ["https://cdn.a.test/m7a.m3u8", "https://cdn.b.test/v/m7b.mp4", "https://cdn.a.test/m7c.m3u8"]);
+  assert.deepEqual((await servers(k, "v:13:0")).s, [["https://cdn.a.test/m13.m3u8", "L", 8, 1500, null, "cdn.a.test"]]);
+  const t2 = await servers(k, "t:2");
+  assert.equal(t2.e, "1.1,1.2,1.3");
+  assert.equal(t2.eb, 1);
+  assert.deepEqual(Object.keys(await servers(k, "e:2:0")), ["1.1", "1.2", "1.3"]);
+  assert.equal((await servers(k, "t:5")).g, "Comedia");
+  assert.equal((await servers(k, "t:13")).vb, 1);
+  assert.equal((await servers(k, "t:12")).p, "https://img.test/p/12.jpg");
+  assert.deepEqual(lists(k), {
+    m: ["13", "11", "9", "7", "5", "1"],
+    s: ["12", "10", "8", "6", "4", "2"],
+    g: { "Acción": ["13", "12", "10", "8", "6", "4", "2"], Drama: ["11", "9", "7", "1"], Comedia: ["5"] },
+  });
+  assert.equal((await step(SMALL)).done, true);
+  assert.deepEqual(rel.fetches, { "index.json": 1, [p0.name]: 1, [p1.name]: 1, [c1.name]: 1, [c2.name]: 1 });
+});
+
+async function reference() {
+  const { rel } = published();
+  const k = kinoFor(rel);
+  await untilDone({ key });
+  return { all: await dump(k), lists: lists(k) };
+}
+
+test("cut halfway through part 2, a new kino on the same storage ends the same, without duplicates or downloading the part again", async () => {
+  const ref = await reference();
+  const { rel, p0, p1 } = published();
+  const file = join(dir, "resume.json");
+  const a = kinoFor(rel, file);
+  for (let n = 0; !(a.storage.get("importPart") === "1" && a.storage.get("importCursor") === "3"); n++) {
+    assert.ok(n < 50);
+    assert.equal((await step(SMALL)).done, false);
+  }
+  assert.equal(status().cursor, 9);
+  rel.reset();
+  const b = kinoFor(rel, file, a.catalog);
+  assert.equal(status().importing, true);
+  await untilDone();
+  assert.equal(rel.fetches[p1.name], undefined);
+  assert.equal(rel.fetches[p0.name], undefined);
+  assert.equal(rel.fetches["index.json"], undefined);
+  assert.deepEqual(await dump(b), ref.all);
+  assert.deepEqual(lists(b), ref.lists);
+  assert.equal(await b.catalog.count(), ref.all.length);
+});
+
+test("a new chunk: only it is downloaded, the base never again; changes up to seq are skipped", async () => {
+  const { rel, c1, c2 } = published();
+  const k = kinoFor(rel);
+  await untilDone();
+  const c3 = rel.put("chunk-3-18-19.json.gz.enc", {
+    v: 1, type: "chunk", n: 3, from: 18, to: 19, pre: PRE, img: IMG, titles: [meta(9)], servers: [["9", null, null, 0, "m9a.m3u8", "L8", 0]],
+  }, { n: 3, from: 18, to: 19, sealed: false });
+  rel.setIndex({ ...rel.index, head: 19, chunks: [c1, { ...c2, sealed: true }, c3] });
+  rel.reset();
+  await ensureFresh({ force: true });
+  await untilDone();
+  assert.deepEqual(rel.fetches, { "index.json": 1, [c3.name]: 1 });
+  assert.equal(k.storage.get("seq"), "19");
+  assert.deepEqual((await servers(k, "v:9:0")).s.map((s) => s[0]), ["https://cdn.b.test/v/m9b.mp4"]);
+  assert.equal(k.storage.get("baseId"), "1");
+});
+
+test("too far behind (oldest > seq + 1): reinstall from the current base, kino.catalog cleared first", async () => {
+  const { rel } = published();
+  const k = kinoFor(rel);
+  await untilDone();
+  await k.catalog.upsert([{ id: "x:junk", title: "junk", sort: 0, data: null }]);
+  const q0 = rel.put("base-2-part-00.json.gz.enc", partDoc(2, 0, 1, 40, ids(20, 23)), { titles: 4 });
+  const c4 = rel.put("chunk-4-41-42.json.gz.enc", {
+    v: 1, type: "chunk", n: 4, from: 41, to: 42, pre: PRE, img: IMG, titles: [meta(21)], servers: [["21", null, null, 0, "m21c.m3u8", "L8", 1]],
+  }, { n: 4, from: 41, to: 42, sealed: false });
+  rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 42, base: { id: 2, seq: 40, parts: [q0] }, chunks: [c4], oldest: 30 });
+  rel.reset();
+  await ensureFresh({ force: true });
+  assert.equal((await step(SMALL)).done, false);
+  assert.deepEqual(await k.catalog.get(["x:junk", "t:1", "v:1:0"]), []);
+  await untilDone();
+  assert.deepEqual(rel.fetches, { "index.json": 1, [q0.name]: 1, [c4.name]: 1 });
+  assert.equal(k.storage.get("baseId"), "2");
+  assert.equal(k.storage.get("seq"), "42");
+  const titles = (await dump(k)).filter((x) => /^t:[^:]+$/.test(x.id)).map((x) => x.id).sort();
+  assert.deepEqual(titles, ["t:20", "t:21", "t:22", "t:23"]);
+  assert.equal((await servers(k, "v:21:0")).s.length, 3);
+  assert.deepEqual(lists(k), { m: ["23", "21"], s: ["22", "20"], g: { "Acción": ["22", "20"], Drama: ["23", "21"] } });
+});
+
+test("a different schema: reinstall the same way", async () => {
+  const ref = await reference();
+  const { rel, p0, p1, c1, c2 } = published();
+  const k = kinoFor(rel);
+  await untilDone();
+  await k.catalog.upsert([{ id: "x:junk", title: "junk", sort: 0, data: null }]);
+  rel.setIndex({ ...rel.index, schema: 2 });
+  rel.reset();
+  await ensureFresh({ force: true });
+  await untilDone();
+  assert.deepEqual(rel.fetches, { "index.json": 1, [p0.name]: 1, [p1.name]: 1, [c1.name]: 1, [c2.name]: 1 });
+  assert.equal(k.storage.get("schema"), "2");
+  assert.deepEqual(await dump(k), ref.all);
+  assert.deepEqual(lists(k), ref.lists);
+});
+
+test("a chunk with a wrong sha256 is not applied; the next step downloads it again", async () => {
+  const { rel, c1, c2 } = published();
+  const k = kinoFor(rel);
+  await untilDone();
+  const c3 = rel.put("chunk-3-18-19.json.gz.enc", {
+    v: 1, type: "chunk", n: 3, from: 18, to: 19, pre: PRE, img: IMG, titles: [meta(9)], servers: [["9", null, null, 0, "m9a.m3u8", "L8", 0]],
+  }, { n: 3, from: 18, to: 19, sealed: false });
+  rel.setIndex({ ...rel.index, head: 19, chunks: [c1, c2, c3] });
+  rel.tamper.add(c3.name);
+  await ensureFresh({ force: true });
+  rel.reset();
+  await assert.rejects(step(SMALL), (e) => e.code === "bad_hash");
+  assert.equal(k.storage.get("seq"), "17");
+  assert.equal((await servers(k, "v:9:0")).s.length, 2);
+  rel.tamper.delete(c3.name);
+  await untilDone();
+  assert.equal(rel.fetches[c3.name], 2);
+  assert.equal(k.storage.get("seq"), "19");
+  assert.equal((await servers(k, "v:9:0")).s.length, 1);
+});
+
+test("ensureFresh reads the index at most once every 6 hours, unless forced", async () => {
+  const { rel } = published();
+  kinoFor(rel);
+  await ensureFresh();
+  await ensureFresh();
+  assert.deepEqual(rel.fetches, { "index.json": 1 });
+  await ensureFresh({ force: true });
+  assert.deepEqual(rel.fetches, { "index.json": 2 });
+  const real = Date.now;
+  Date.now = () => real() + 5 * 3600e3;
+  try { await ensureFresh(); } finally { Date.now = real; }
+  assert.deepEqual(rel.fetches, { "index.json": 2 });
+  Date.now = () => real() + 6 * 3600e3 + 1000;
+  try { await ensureFresh(); } finally { Date.now = real; }
+  assert.deepEqual(rel.fetches, { "index.json": 3 });
+  await step(SMALL);
+  assert.equal(rel.fetches["index.json"], 3);
+});
