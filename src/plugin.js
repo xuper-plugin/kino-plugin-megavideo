@@ -100,6 +100,8 @@ const GENRE_SCAN = 60; // genre ids read at a time when a tab's "Ver todo" keeps
 const GENRE_SCANS = 10; // reads at most per page (a page may come short; its cursor goes on)
 
 /** Kino's home: recent movies and series, a row per category, a row per genre (both kinds mixed), all ok first. */
+export { widget } from "./widget.js";
+
 export async function home() {
   const B = stored("buckets", {});
   const M = recentBucket(B, "m"), S = recentBucket(B, "s");
