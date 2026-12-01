@@ -9,8 +9,19 @@ export const HOME_TICK = "homeTick"; // the timer event that loads the data (a s
 export const HOME_RETRY = "homeRetry";
 const LOAD_MS = 1000; // Kino's shortest timer
 
-/** The root fields of a home screen: the load timer while `state.homeLoad` is set. */
-export const loadRoot = (state) => (state && state.homeLoad ? { every: { ms: LOAD_MS, event: HOME_TICK } } : {});
+const gen = (state) => { const n = Math.trunc(Number(state && state.homeGen)); return Number.isFinite(n) && n > 0 ? n : 0; };
+/**
+ * The load timer's event name: Retry gives it a new one ("homeTick", then "homeTick.<n>"), as Kino switches a timer off by name
+ * after failed ticks. A name is ^[A-Za-z0-9._~-]{1,128}$.
+ */
+export const homeTickEvent = (state) => (gen(state) > 0 ? `${HOME_TICK}.${gen(state)}` : HOME_TICK);
+/** Whether [name] is a load timer's event (any generation). */
+export const isHomeTick = (name) => /^homeTick([.-]\d+)?$/.test(String(name));
+/** The next generation of the timer's name, for Retry. */
+export const nextHomeGen = (state) => gen(state) + 1;
+
+/** The root fields of a home screen: the load timer while `state.homeLoad` is set, or `waiting` (no data and no failure: a draw that never had one asked for). */
+export const loadRoot = (state, waiting = false) => (state && state.homeLoad) || waiting ? { every: { ms: LOAD_MS, event: homeTickEvent(state) } } : {};
 
 const railSkeleton = (n) => ({ type: "Column", key: "skel" + n, gap: 8, children: [
   { type: "Skeleton", key: `skelT${n}`, shape: "line", width: 120 },
@@ -26,6 +37,8 @@ export const importingRows = (state) => (state && state.importing ? [{ type: "Te
 export function homeView(ctx, data, { section = "home", kind } = {}) {
   const c = caps(ctx);
   const state = (ctx && ctx.state) || {};
+  // A padding is on Kino's spacing scale (at most 48 dp): the rows clear a side inset of up to 48 dp, with the 16 dp margin only up
+  // to 32 (more than 48 dp is not a cutout any phone reports; the hero's text is positioned, so it clears whatever the inset is).
   const side = { top: 0, bottom: 0, start: sp(16 + c.insets.left), end: sp(16 + c.insets.right) };
   const slides = data ? heroSlides(data, kind) : [];
   const failed = !data && state.homeFailed === true;
@@ -39,5 +52,5 @@ export function homeView(ctx, data, { section = "home", kind } = {}) {
     { type: "Column", key: "homeRows", gap: 24, padding: side, crossAxisAlignment: "stretch", children: rows },
     { type: "Spacer", key: "homeEnd", h: snap(c.insets.bottom + 16) },
   ] };
-  return shell(ctx, { section, body, root: loadRoot(state), inset: false });
+  return shell(ctx, { section, body, root: loadRoot(state, !data && !failed), inset: false });
 }

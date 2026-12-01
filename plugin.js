@@ -559,8 +559,14 @@ async function readHome(ix, key, deadline = 0) {
     const room = deadline ? deadline - SAFETY_MS - Date.now() : HOME_TIMEOUT_MS;
     if (room < 1500) return;
     sSet(K.homeTry, Date.now());
-    const doc = openFile(h, { body: await fetchFile(h, { timeoutMs: Math.min(HOME_TIMEOUT_MS, room) }) }, { key });
-    const rows = cleanHome(doc);
+    const body = await fetchFile(h, { timeoutMs: Math.min(HOME_TIMEOUT_MS, room) });
+    checkFile(h, body);
+    let doc = null;
+    try {
+      doc = openFile(h, { body }, { key });
+    } catch {
+    }
+    const rows = doc ? cleanHome(doc) : null;
     if (rows) sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows }));
     else sSet(K.home, JSON.stringify({ sha: h.sha256, at: have && have.at ? have.at : Date.now(), rows: have && Array.isArray(have.rows) ? have.rows : [] }));
     sDel(K.homeTry);
@@ -2120,7 +2126,7 @@ function shell(ctx, { section: section2 = "home", body, root = {}, inset = true,
     mergeWithKinoBar: true,
     dense: true,
     divider: false,
-    leading: { type: "IconButton", key: "close", icon: "arrow_back", ...twin2("Cerrar", "Close"), onPressed: { go: { close: true } } },
+    leading: { type: "IconButton", key: "close", icon: "arrow_back", ...twin2("Atr\xE1s", "Back"), onPressed: { go: { close: true } } },
     title: mark(24),
     actions: [
       iconButton2("menuButton", "list", "Men\xFA", "Menu", "nav.menu"),
@@ -2205,13 +2211,11 @@ function slide(s, c) {
     { type: "Image", key: "slideImage-" + s.id, url: s.backdrop, fit: "cover", alt: s.title, altEn: s.title, positioned: FILL },
     { type: "Image", key: "scrim-" + s.id, url: scrimDown(), fit: "cover", alt: "", altEn: "", positioned: { left: 0, right: 0, bottom: 0, height: 240 } },
     { type: "Column", key: "slideText-" + s.id, gap: 12, positioned: { left: pad("left"), right: pad("right"), bottom: 16 }, children: [
-      { type: "Row", key: "slideChips-" + s.id, gap: 8, crossAxisAlignment: "center", children: [
-        { type: "Row", key: "slideTagBox-" + s.id, padding: { x: 8, y: 4 }, radius: "small", background: "primary", children: [
-          { type: "Text", key: "slideTag-" + s.id, style: "label", bold: true, ...twin3(s.tag, s.tagEn) }
-        ] },
-        { type: "Text", key: "slideSub-" + s.id, style: "caption", color: "muted", maxLines: 1, text: s.sub, textEn: s.subEn }
+      { type: "Row", key: "slideTagBox-" + s.id, alignSelf: "start", padding: { x: 8, y: 4 }, radius: "small", background: "primary", children: [
+        { type: "Text", key: "slideTag-" + s.id, style: "label", bold: true, ...twin3(s.tag, s.tagEn) }
       ] },
       { type: "Text", key: "slideTitle-" + s.id, style: "h1", bold: true, maxLines: 2, text: s.title, textEn: s.title },
+      { type: "Text", key: "slideSub-" + s.id, style: "caption", color: "muted", maxLines: 1, text: s.sub, textEn: s.subEn },
       ...s.langs ? [{ type: "Text", key: "slideLangs-" + s.id, style: "caption", color: "muted", maxLines: 1, text: s.langs, textEn: s.langsEn }] : [],
       { type: "Row", key: "slideButtons-" + s.id, gap: 8, crossAxisAlignment: "center", children: [
         { type: "ElevatedButton", key: "watch-" + s.id, flex: 1, icon: "play", ...twin3("Ver ahora", "Watch now", "labelText"), onPressed: watchAction(s) },
@@ -2273,14 +2277,14 @@ function top10Node(items, { h = 160, focus } = {}) {
   };
   return { type: "Column", key: "top10", gap: 8, children: [
     heading("top10Title", "Top 10 de la semana", "This week's Top 10"),
-    { type: "SingleChildScrollView", key: "top10Scroll", direction: "horizontal", children: [{ type: "Row", key: "top10Row", gap: 16, children: items.map(cell) }] }
+    { type: "SingleChildScrollView", key: "top10Row", direction: "horizontal", gap: 16, children: items.map(cell) }
   ] };
 }
-function moodsNode() {
+function moodsNode({ row = false } = {}) {
   const tile = (m, i) => ({
     type: "Column",
     key: "mood-" + m.code,
-    w: 160,
+    ...row ? { w: 160 } : {},
     h: 80,
     radius: "medium",
     background: MOOD_ROLES[i % MOOD_ROLES.length],
@@ -2291,10 +2295,10 @@ function moodsNode() {
   });
   return { type: "Column", key: "moods", gap: 8, children: [
     heading("moodsTitle", "\xBFQu\xE9 te provoca?", "What are you in the mood for?"),
-    { type: "SingleChildScrollView", key: "moodsScroll", direction: "horizontal", children: [{ type: "Row", key: "moodsRow", gap: 8, children: moodTiles().map(tile) }] }
+    row ? { type: "SingleChildScrollView", key: "moodsRow", direction: "horizontal", gap: 8, children: moodTiles().map(tile) } : { type: "GridView", key: "moodsGrid", columns: 2, gap: 8, children: moodTiles().map(tile) }
   ] };
 }
-function homeRows(data, kind, { focus, topH } = {}) {
+function homeRows(data, kind, { focus, topH, moodsRow = false } = {}) {
   const rows = data && Array.isArray(data.rows) ? data.rows : [];
   const by = (id) => rows.find((r) => r.id === id);
   const out = [];
@@ -2304,7 +2308,7 @@ function homeRows(data, kind, { focus, topH } = {}) {
   if (top.length) out.push(top10Node(top, { ...topH ? { h: topH } : {}, focus }));
   const news = by("home.4");
   if (news && news.items.length) out.push(railNode(news, { focus }));
-  out.push(moodsNode());
+  out.push(moodsNode({ row: moodsRow }));
   const premieres = by("home.5");
   if (premieres && premieres.items.length) out.push(railNode(premieres, { focus }));
   const used = /* @__PURE__ */ new Set(["seen", "home.1", "home.4", "home.5"]);
@@ -2316,7 +2320,14 @@ function homeRows(data, kind, { focus, topH } = {}) {
 var HOME_TICK = "homeTick";
 var HOME_RETRY = "homeRetry";
 var LOAD_MS = 1e3;
-var loadRoot = (state) => state && state.homeLoad ? { every: { ms: LOAD_MS, event: HOME_TICK } } : {};
+var gen = (state) => {
+  const n = Math.trunc(Number(state && state.homeGen));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+var homeTickEvent = (state) => gen(state) > 0 ? `${HOME_TICK}.${gen(state)}` : HOME_TICK;
+var isHomeTick = (name) => /^homeTick([.-]\d+)?$/.test(String(name));
+var nextHomeGen = (state) => gen(state) + 1;
+var loadRoot = (state, waiting = false) => state && state.homeLoad || waiting ? { every: { ms: LOAD_MS, event: homeTickEvent(state) } } : {};
 var railSkeleton2 = (n) => ({ type: "Column", key: "skel" + n, gap: 8, children: [
   { type: "Skeleton", key: `skelT${n}`, shape: "line", width: 120 },
   { type: "Row", key: `skelR${n}`, gap: 12, children: [1, 2, 3].map((i) => ({ type: "Skeleton", key: `sk${n}c${i}`, shape: "card", flex: 1 })) }
@@ -2350,7 +2361,7 @@ function homeView(ctx, data, { section: section2 = "home", kind } = {}) {
     { type: "Column", key: "homeRows", gap: 24, padding: side, crossAxisAlignment: "stretch", children: rows },
     { type: "Spacer", key: "homeEnd", h: snap(c.insets.bottom + 16) }
   ] };
-  return shell(ctx, { section: section2, body, root: loadRoot(state), inset: false });
+  return shell(ctx, { section: section2, body, root: loadRoot(state, !data && !failed), inset: false });
 }
 
 // src/ui/tv.js
@@ -2385,7 +2396,7 @@ function tvHomeView(ctx, data, { section: section2 = "home", kind } = {}) {
     if (!first) first = { card: card2, f };
     return f;
   };
-  const rows = homeRows(data, kind, { topH: POSTER_H, ...fd ? { focus } : {} });
+  const rows = homeRows(data, kind, { topH: POSTER_H, moodsRow: true, ...fd ? { focus } : {} });
   const lead = fd && first ? { title: first.f.title, sub: first.f.subtitle, subEn: first.f.subtitleEn, backdrop: first.f.backdrop, slide: { ...first.card, resume: data.resume && data.resume[first.card.id] } } : slides[0] ? { title: slides[0].title, sub: [slides[0].sub, slides[0].langs].filter(Boolean).join(" \xB7 "), subEn: [slides[0].subEn, slides[0].langsEn].filter(Boolean).join(" \xB7 "), backdrop: slides[0].backdrop, slide: slides[0] } : null;
   const slot = (name) => fd ? { focusSlot: name } : {};
   const back = [
@@ -2616,6 +2627,7 @@ var memo = (
   /** @type {HomeData | null} */
   null
 );
+var catKey = () => JSON.stringify([kino.storage.get("seq"), kino.storage.get("titles")]);
 var seenAt = () => {
   const l = seenList();
   return l.length ? Number(l[0].at) || 0 : 0;
@@ -2628,7 +2640,7 @@ function readHome2() {
 }
 function homeStale() {
   const d = readHome2();
-  return !d || Date.now() - Number(d.at) > MAX_AGE_MS || d.seenAt !== seenAt() || d.hidden !== hiddenSet().size;
+  return !d || Date.now() - Number(d.at) > MAX_AGE_MS || d.seenAt !== seenAt() || d.hidden !== hiddenSet().size || d.cat !== catKey();
 }
 var genreOf = (m) => codesOf(m.g).find((c) => !isCat(c)) || 0;
 async function loadHome() {
@@ -2666,7 +2678,7 @@ async function loadHome() {
     if (l) lang[c.id] = l;
   }
   for (const x of seenList()) if (x.kind === "s" && Number.isFinite(x.s) && Number.isFinite(x.e)) resume["s" + x.id] = [x.s, x.e];
-  const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, rows, fresh: slides, genre, lang, resume };
+  const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, cat: catKey(), rows, fresh: slides, genre, lang, resume };
   memo = data;
   try {
     let text = JSON.stringify(data);
@@ -3292,7 +3304,7 @@ async function ready(ev, extra = {}) {
 }
 async function screenEvent(ev) {
   const raw = ev && (ev.name != null ? ev.name : ev.event);
-  const name = isTick(raw) ? "syncTick" : raw;
+  const name = isTick(raw) ? "syncTick" : isHomeTick(raw) ? HOME_TICK : raw;
   try {
     switch (name) {
       case "open": {
@@ -3376,7 +3388,7 @@ async function screenEvent(ev) {
           return { state: { homeLoad: false, homeFailed: true } };
         }
       case HOME_RETRY:
-        return { state: { homeLoad: true, homeFailed: false } };
+        return { state: { homeLoad: true, homeFailed: false, homeGen: nextHomeGen(ev && ev.state) } };
       default:
         if (navSection(name)) return navigate(ev, navSection(name));
         if (typeof name === "string" && Object.hasOwn(EX_EVENTS, name)) {

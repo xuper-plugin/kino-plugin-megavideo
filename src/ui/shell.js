@@ -96,7 +96,7 @@ export function shell(ctx, { section = "home", body, root = {}, inset = true, ba
     return { type: "Scaffold", ...root, body: { type: "Column", key: "cine", children: [tvNav(section), { type: "Column", key: "cineContent", flex: 1, children: nodes }] } };
   }
   const appBar = { type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false,
-    leading: { type: "IconButton", key: "close", icon: "arrow_back", ...twin("Cerrar", "Close"), onPressed: { go: { close: true } } },
+    leading: { type: "IconButton", key: "close", icon: "arrow_back", ...twin("Atrás", "Back"), onPressed: { go: { close: true } } },
     title: mark(24),
     actions: [iconButton("menuButton", "list", "Menú", "Menu", "nav.menu"), iconButton("searchButton", "search", "Buscar", "Search", SEARCH),
       iconButton("settingsButton", "settings", "Ajustes", "Settings", "openSettings")] };

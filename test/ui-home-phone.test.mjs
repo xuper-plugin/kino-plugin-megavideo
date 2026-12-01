@@ -255,3 +255,71 @@ test("home data: the languages of a title, its first genre and the episode of a 
   assert.equal(all.find((n) => n.key === "slideSub-s4").text, "Serie · 2010 · Drama");
   assert.deepEqual(all.find((n) => n.key === "watch-s4").onPressed.go.play.ref, "e:4:1:1", "a series with history goes on from its episode");
 });
+
+// ---- review follow-ups: depth, the timer, the data's freshness, the mosaic, the insets ----
+
+const depthOf = (n, d = 1) => Math.max(d, ...Object.values(n).flatMap((v) => (Array.isArray(v) ? v : [v])).filter((v) => v && typeof v === "object").map((v) => (typeof v.type === "string" ? depthOf(v, d + 1) : depthOf(v, d))));
+
+test("homeView: Kino's depth limit (10) has two levels to spare on the phone, caps on and off", () => {
+  for (const on of [true, false]) {
+    const d = depthOf(homeView(ctx(on), full()));
+    assert.ok(d <= 8, `depth ${d} (caps ${on})`);
+  }
+});
+
+test("moods: a 2-column mosaic of the six tiles on the phone (a sideways row on the TV)", () => {
+  const all = nodes(homeView(ctx(true), full()));
+  const grid = all.find((n) => n.key === "moodsGrid");
+  assert.equal(grid.type, "GridView");
+  assert.equal(grid.columns, 2);
+  assert.equal(grid.children.length, 6);
+  assert.deepEqual(check(homeView(ctx(true), full())).dropped, []);
+});
+
+test("homeView: a side inset up to 48 dp is cleared by the rows (the padding is on Kino's scale, 48 at most)", () => {
+  const wide = { device: "phone", state: {}, caps: ["immersive"], insets: { top: 0, bottom: 0, left: 44, right: 40 } };
+  const col = nodes(homeView(wide, full())).find((n) => n.key === "homeRows");
+  assert.ok(col.padding.start >= 44 && col.padding.end >= 40);
+  assert.deepEqual(check(homeView(wide, full())).dropped, []);
+});
+
+test("homeView: with no data and no failure the load timer runs even when no state flag asked for it (skeletons never last forever)", () => {
+  const wait = homeView(ctx(true, {}), null);
+  assert.deepEqual(wait.every, { ms: 1000, event: "homeTick" });
+  assert.ok(!homeView(ctx(true, { homeFailed: true }), null).every, "after a failure: the retry button, no timer");
+});
+
+test("home timer: Retry gives it a new name (homeTick.<n>) and that name is handled", async () => {
+  const { plugin } = await setup([mv(1), mv(2), mv(3), mv(4), mv(5), mv(6)], [{ r: 1, ids: ["1", "2", "3", "4", "5", "6"] }]);
+  let state = (await plugin.screenEvent(ev("open", {}))).state;
+  state = { ...state, ...(await plugin.screenEvent(ev("homeRetry", state))).state };
+  assert.equal(state.homeGen, 1);
+  const tree = await draw(plugin, state);
+  assert.ok([].concat(tree.every).some((e) => e.event === "homeTick.1" && e.ms === 1000), "the new name");
+  state = { ...state, ...(await plugin.screenEvent(ev("homeTick.1", state))).state };
+  assert.equal(state.homeLoad, false, "the generation's tick loads the data");
+  assert.ok(![].concat((await draw(plugin, state)).every || []).some((e) => /^homeTick/.test(e.event)));
+  state = { ...state, ...(await plugin.screenEvent(ev("homeRetry", state))).state };
+  assert.equal(state.homeGen, 2);
+});
+
+test("home data is tied to the catalog: a sync or an import (seq, titles) makes it stale", async () => {
+  const { plugin, data } = await setup([mv(1), mv(2), mv(3), mv(4), mv(5), mv(6)], [{ r: 1, ids: ["1", "2", "3", "4", "5", "6"] }]);
+  let state = (await plugin.screenEvent(ev("open", {}))).state;
+  state = { ...state, ...(await plugin.screenEvent(ev("homeTick", state))).state };
+  assert.equal(data.homeStale(), false);
+  globalThis.kino.storage.set("seq", String(Number(globalThis.kino.storage.get("seq")) + 1));
+  assert.equal(data.homeStale(), true, "the catalog moved on");
+  await data.loadHome();
+  assert.equal(data.homeStale(), false);
+  globalThis.kino.storage.set("titles", String(Number(globalThis.kino.storage.get("titles")) + 3));
+  assert.equal(data.homeStale(), true, "more titles came in");
+});
+
+test("degraded phone: the arrow in the bar is labelled Atrás / Back (it leaves the screen)", async () => {
+  const tree = homeView(ctx(false), full());
+  const lead = tree.appBar.leading;
+  assert.equal(lead.icon, "arrow_back");
+  assert.equal(lead.labelText, "Atrás");
+  assert.equal(lead.labelTextEn, "Back");
+});

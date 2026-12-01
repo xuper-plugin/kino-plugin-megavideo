@@ -56,20 +56,25 @@ export function top10Node(items, { h = 160, focus } = {}) {
       ...(c.poster || c.backdrop ? [{ type: "Image", key: "topPoster-" + c.id, url: c.poster || c.backdrop, aspect: "2:3", fit: "cover", h, radius: "medium", alt: c.title, altEn: c.title }] : []),
     ] };
   };
+  // one level less than a Row inside the scroll: a sideways scroll lays its children out in a row by itself (Kino's depth limit is 10)
   return { type: "Column", key: "top10", gap: 8, children: [
     heading("top10Title", "Top 10 de la semana", "This week's Top 10"),
-    { type: "SingleChildScrollView", key: "top10Scroll", direction: "horizontal", children: [{ type: "Row", key: "top10Row", gap: 16, children: items.map(cell) }] },
+    { type: "SingleChildScrollView", key: "top10Row", direction: "horizontal", gap: 16, children: items.map(cell) },
   ] };
 }
 
-/** The mood row: tiles that open the browse of a genre. */
-export function moodsNode() {
-  const tile = (m, i) => ({ type: "Column", key: "mood-" + m.code, w: 160, h: 80, radius: "medium", background: MOOD_ROLES[i % MOOD_ROLES.length], align: "center", justify: "center",
+/**
+ * The mood tiles that open the browse of a genre: a 2-column mosaic (the phone, as the spec) or, with `row`, one sideways row
+ * (the TV: a D-pad moves along a row).
+ */
+export function moodsNode({ row = false } = {}) {
+  const tile = (m, i) => ({ type: "Column", key: "mood-" + m.code, ...(row ? { w: 160 } : {}), h: 80, radius: "medium", background: MOOD_ROLES[i % MOOD_ROLES.length], align: "center", justify: "center",
     onTap: { go: { browse: { ref: "browse:g:a:" + m.code, title: nameOf(m.code, true), titleEn: nameOf(m.code, false) } } },
     children: [{ type: "Text", key: "moodLabel-" + m.code, style: "h5", bold: true, textAlign: "center", ...twin(m.label, m.labelEn) }] });
   return { type: "Column", key: "moods", gap: 8, children: [
     heading("moodsTitle", "¿Qué te provoca?", "What are you in the mood for?"),
-    { type: "SingleChildScrollView", key: "moodsScroll", direction: "horizontal", children: [{ type: "Row", key: "moodsRow", gap: 8, children: moodTiles().map(tile) }] },
+    row ? { type: "SingleChildScrollView", key: "moodsRow", direction: "horizontal", gap: 8, children: moodTiles().map(tile) }
+      : { type: "GridView", key: "moodsGrid", columns: 2, gap: 8, children: moodTiles().map(tile) },
   ] };
 }
 
@@ -77,7 +82,7 @@ export function moodsNode() {
  * The rows of the home, in order: Seguir viendo (if any) · Top 10 · Nuevos capítulos · ¿Qué te provoca? · Estrenos · the rest
  * (recent, categories). `data.rows` are the rows the catalog gave; a missing one is just left out.
  */
-export function homeRows(data, kind, { focus, topH } = {}) {
+export function homeRows(data, kind, { focus, topH, moodsRow = false } = {}) {
   const rows = data && Array.isArray(data.rows) ? data.rows : [];
   const by = (id) => rows.find((r) => r.id === id);
   const out = [];
@@ -87,7 +92,7 @@ export function homeRows(data, kind, { focus, topH } = {}) {
   if (top.length) out.push(top10Node(top, { ...(topH ? { h: topH } : {}), focus }));
   const news = by("home.4");
   if (news && news.items.length) out.push(railNode(news, { focus }));
-  out.push(moodsNode());
+  out.push(moodsNode({ row: moodsRow }));
   const premieres = by("home.5");
   if (premieres && premieres.items.length) out.push(railNode(premieres, { focus }));
   const used = new Set(["seen", "home.1", "home.4", "home.5"]);

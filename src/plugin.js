@@ -19,7 +19,7 @@ import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
 import { shell, menuBody, navSection } from "./ui/shell.js";
-import { homeView, HOME_TICK, HOME_RETRY } from "./ui/home.js";
+import { homeView, HOME_TICK, HOME_RETRY, isHomeTick, nextHomeGen } from "./ui/home.js";
 import { tvHomeView } from "./ui/tv.js";
 import { readHome, loadHome, homeStale } from "./data/home.js";
 import { isEs, MIN_GENRE, stored, hiddenSet, noteFailed, forgetFailed, bucketOf, recentBucket, unique, getAll, titles, yearOf, idsOf, genresOf, card, cards, HOME_ROW_NAMES, curatedRows, curatedSpecs, noteSeen, seenSpec, rowIds, genreNames, genreSpec, dress, slideIds } from "./data/rows.js";
@@ -691,7 +691,7 @@ async function ready(ev, extra = {}) {
 
 export async function screenEvent(ev) {
   const raw = ev && (ev.name != null ? ev.name : ev.event);
-  const name = isTick(raw) ? "syncTick" : raw;
+  const name = isTick(raw) ? "syncTick" : isHomeTick(raw) ? HOME_TICK : raw;
   try {
     switch (name) {
       case "open": {
@@ -763,7 +763,7 @@ export async function screenEvent(ev) {
           return { state: { homeLoad: false, homeFailed: true } };
         }
       case HOME_RETRY:
-        return { state: { homeLoad: true, homeFailed: false } };
+        return { state: { homeLoad: true, homeFailed: false, homeGen: nextHomeGen(ev && ev.state) } };
       default:
         if (navSection(name)) return navigate(ev, navSection(name));
         if (typeof name === "string" && Object.hasOwn(EX_EVENTS, name)) {

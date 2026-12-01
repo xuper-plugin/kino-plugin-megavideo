@@ -13,10 +13,12 @@ const MAX_CHARS = 100000;
 const CURATED = new Set(["home.1", "home.4", "home.5"]); // Tendencias (hero + Top 10), Nuevos capítulos, Estrenos
 
 /** @typedef {{ id: string, title: string, titleEn?: string, ref?: string, items: any[] }} HomeRow */
-/** @typedef {{ at: number, seenAt: number, hidden: number, rows: HomeRow[], fresh: any[], genre: Record<string, number>, lang?: Record<string, string>, resume?: Record<string, [number, number]> }} HomeData */
+/** @typedef {{ at: number, seenAt: number, hidden: number, cat?: string, rows: HomeRow[], fresh: any[], genre: Record<string, number>, lang?: Record<string, string>, resume?: Record<string, [number, number]> }} HomeData */
 
 let memo = /** @type {HomeData | null} */ (null);
 
+/** The catalog the data was read from: its sequence and its title count (a sync or an import moves either, and the rows with them). */
+const catKey = () => JSON.stringify([kino.storage.get("seq"), kino.storage.get("titles")]);
 const seenAt = () => { const l = seenList(); return l.length ? Number(l[0].at) || 0 : 0; };
 
 /** The home data in memory, else the kept copy, else null. Synchronous: the screen calls it. */
@@ -30,7 +32,7 @@ export function readHome() {
 /** The home data has to be read again: none yet, a copy too old, or the history or the hidden titles changed since. */
 export function homeStale() {
   const d = readHome();
-  return !d || Date.now() - Number(d.at) > MAX_AGE_MS || d.seenAt !== seenAt() || d.hidden !== hiddenSet().size;
+  return !d || Date.now() - Number(d.at) > MAX_AGE_MS || d.seenAt !== seenAt() || d.hidden !== hiddenSet().size || d.cat !== catKey();
 }
 
 /** The first genre (not a category) of a title record, or 0. */
@@ -67,7 +69,7 @@ export async function loadHome() {
   }
   for (const x of seenList()) if (x.kind === "s" && Number.isFinite(x.s) && Number.isFinite(x.e)) resume["s" + x.id] = [x.s, x.e];
   /** @type {HomeData} */
-  const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, rows, fresh: slides, genre, lang, resume };
+  const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, cat: catKey(), rows, fresh: slides, genre, lang, resume };
   memo = data;
   try {
     let text = JSON.stringify(data);
