@@ -53,7 +53,7 @@ const GET_BATCH = 500; // kino.catalog.get's most ids per call
 const SEARCH_PAGE = 100;
 const SEARCH_PAGES = 3;
 const MAX_TRIES = 6; // copies tried per play
-const TRY_BUDGET_MS = 15000; // resolve has 20 s: no new copy is tried after this, so the refresh and the answer still fit
+const TRY_BUDGET_MS = 10000; // resolve has 20 s: an attempt that starts just under this can take 10 s more, so no new copy is tried after it
 
 function stored(name, fallback) {
   try { const v = kino.storage.get(name); return v ? JSON.parse(v) : fallback; } catch { return fallback; }

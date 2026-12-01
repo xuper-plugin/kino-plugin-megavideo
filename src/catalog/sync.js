@@ -36,7 +36,7 @@ export const K = {
 
 const BATCH = 500; // kino.catalog's most per upsert / get / remove
 const BATCHES = 40; // upsert calls per step (the time budget usually ends it first)
-const BUDGET_MS = 10000; // work per step once the file is open (Kino gives a setup step 20 s)
+const BUDGET_MS = 10000; // the whole step, from its very start, opening the stored file included (Kino gives a setup step 20 s)
 const SLICE = 100; // chunk titles read from kino.catalog at a time
 const REFRESH_MS = 6 * 3600 * 1000;
 const PIECE = 1500000; // characters per stash value (base64: bytes), under the 2 MB per value
@@ -229,10 +229,10 @@ async function importStep(ix, o) {
     if (!doc) return importProgress(parts); // downloaded and kept: imported from the next step on
     const titles = Array.isArray(doc.titles) ? doc.titles : [];
     let cursor = Math.min(int(sGet(K.importCursor)), titles.length);
-    const stats = {};
     const L = loadLists();
-    const t0 = Date.now();
-    for (let n = 0; cursor < titles.length && n < o.batches && Date.now() - t0 < BUDGET_MS;) {
+    // the first group always runs (a slow open must not leave a step with no progress); then the step's own budget
+    for (let n = 0; cursor < titles.length && (n === 0 || (n < o.batches && Date.now() - o.t0 < BUDGET_MS));) {
+      const stats = {};
       const records = [], added = [];
       let j = cursor;
       for (; j < titles.length; j++) {
@@ -244,12 +244,12 @@ async function importStep(ix, o) {
       for (let a = 0; a < records.length; a += o.batch) { await kino.catalog.upsert(records.slice(a, a + o.batch)); n++; }
       for (const t of added) listAdd(L, String(t.i), t.k === "s" ? "s" : "m", t.g);
       cursor = j;
-    }
-    saveLists(L);
-    tally(stats.dropped, stats.skipped);
-    if (cursor < titles.length) {
+      // after each group: a step cut here keeps the groups it finished (cursor, lists and counts agree)
+      saveLists(L);
+      tally(stats.dropped, stats.skipped);
       sSet(K.importCursor, cursor);
-    } else {
+    }
+    if (cursor >= titles.length) {
       sSet(K.importCursor, 0); // before the part moves on: a cut here imports this part again, never skips the next
       sSet(K.importPart, p + 1);
       dropStash();
@@ -352,13 +352,11 @@ async function chunkStep(ix, c, o) {
   // ids a cut try of these same titles meant to remove: removed once their title is written again
   const pend = new Set(parse(sGet(K.chunkRemove), []));
   const L = loadLists();
-  let calls = 0, dropped = 0, skipped = 0;
-  const t0 = Date.now();
-  const more = () => calls < o.batches && Date.now() - t0 < BUDGET_MS;
+  let calls = 0;
+  const more = () => calls === 0 || (calls < o.batches && Date.now() - o.t0 < BUDGET_MS);
   while (cursor < ids.length && more()) {
     const built = await buildTitles(ids.slice(cursor, cursor + SLICE), metaById, serversOf);
-    dropped += built.dropped;
-    skipped += built.skipped;
+    tally(built.dropped, built.skipped);
     let j = 0;
     while (j < built.out.length && more()) {
       const group = [];
@@ -380,13 +378,13 @@ async function chunkStep(ix, c, o) {
         if (t.kind) listAdd(L, t.id, t.kind, t.g);
       }
       cursor += group.length;
+      // after each group: a step cut here keeps the groups it finished
+      saveLists(L);
+      if (pend.size) sSet(K.chunkRemove, JSON.stringify([...pend])); else sDel(K.chunkRemove);
+      sSet(K.chunkCursor, cursor);
     }
   }
-  saveLists(L);
-  tally(dropped, skipped);
   if (cursor < ids.length) {
-    if (pend.size) sSet(K.chunkRemove, JSON.stringify([...pend])); else sDel(K.chunkRemove);
-    sSet(K.chunkCursor, cursor);
     return chunksStatus(ix, ids.length ? cursor / ids.length : 0);
   }
   tally(0, ch.skipped);
@@ -409,6 +407,7 @@ async function chunkStep(ix, c, o) {
  */
 export async function step(opts = {}) {
   const o = {
+    t0: Date.now(), // the step's budget counts from here: the index, the download and the opening of the file included
     key: opts.key,
     batch: Math.max(1, Math.min(BATCH, int(opts.batch) || BATCH)),
     batches: Math.max(1, int(opts.batches) || BATCHES),

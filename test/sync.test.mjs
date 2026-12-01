@@ -369,3 +369,74 @@ test("ensureFresh reads the index at most once every 6 hours, unless forced", as
   await step(SMALL);
   assert.equal(rel.fetches["index.json"], 3);
 });
+
+// ---- the step's budget starts with the step; a step cut anywhere keeps its finished groups ----
+
+/** The clock runs when the file is opened (decrypted): `ms` per opening, and 600 ms per upsert. Returns a restore function. */
+function slowOpen(k, ms) {
+  const real = Date.now;
+  let extra = 0;
+  Date.now = () => real() + extra;
+  const decrypt = k.crypto.decrypt.bind(k.crypto);
+  globalThis.kino = {
+    ...k,
+    crypto: { ...k.crypto, decrypt: (...a) => { extra += ms; return decrypt(...a); } },
+    catalog: { ...k.catalog, upsert: (...a) => { extra += 600; return k.catalog.upsert(...a); } },
+  };
+  return () => { Date.now = real; };
+}
+
+test("a slow open counts in the step's budget: the step stops after one group and the import still advances", async () => {
+  const { rel } = published();
+  const k = kinoFor(rel);
+  const restore = slowOpen(k, 9500);
+  try {
+    const o = { key, batch: 2 }; // time budget only (batches default)
+    await step(o); // the index and the first part's download
+    let stepsOpen = 0;
+    for (let n = 0; n < 300 && status().importing; n++) {
+      await step(o);
+      if (!status().importing) break;
+      if (Number(k.storage.get("importPart") || 0) === 0) assert.ok(Number(k.storage.get("importCursor")) < 6, "part 0 not imported in one step");
+      stepsOpen++;
+    }
+    assert.ok(stepsOpen > 3, "several steps (one group each), got " + stepsOpen);
+    assert.equal(status().ready, true);
+    assert.equal(status().titles, 12);
+  } finally { restore(); }
+});
+
+/** A catalog whose 2nd upsert throws (as a step killed there): what the first group wrote must be kept. */
+function dyingCatalog(k, from) {
+  let n = 0;
+  return { ...k.catalog, upsert: async (...a) => { if (++n >= from) throw Object.assign(new Error("killed"), { code: "killed" }); return k.catalog.upsert(...a); } };
+}
+
+test("a step killed after its first group keeps it: the base import cursor and lists are saved per group", async () => {
+  const { rel } = published();
+  const k = kinoFor(rel);
+  await step({ key, batch: 3 }); // downloads part 0
+  const dying = dyingCatalog(k, 2);
+  globalThis.kino = { ...k, catalog: dying };
+  await assert.rejects(step({ key, batch: 3 }), (e) => e.code === "killed");
+  assert.ok(Number(k.storage.get("importCursor")) > 0, "cursor kept");
+  assert.equal(json(k, "recentM").length + json(k, "recentS").length, Number(k.storage.get("importCursor")), "lists agree with the cursor");
+  globalThis.kino = k;
+  await untilDone({ key, batch: 3 });
+  assert.equal(status().ready, true);
+});
+
+test("a step killed after its first group keeps it: the chunk cursor is saved per group", async () => {
+  const { rel, publish } = bigChunk();
+  const k = kinoFor(rel);
+  await untilDone({ key });
+  publish();
+  await ensureFresh({ force: true });
+  await step({ key, batch: 3, batches: 100 }); // downloads the chunk
+  globalThis.kino = { ...k, catalog: dyingCatalog(k, 2) };
+  await assert.rejects(step({ key, batch: 3, batches: 100 }), (e) => e.code === "killed");
+  assert.ok(Number(k.storage.get("chunkCursor")) > 0, "chunk cursor kept");
+  globalThis.kino = k;
+  await untilDone({ key, batch: 3, batches: 100 });
+  assert.equal(k.storage.get("seq"), "12");
+});

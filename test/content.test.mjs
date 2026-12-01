@@ -206,13 +206,13 @@ test("in English (kino.lang en-US) the texts and labels are English", async () =
   await assert.rejects(resolve("m:999"), (e) => e.userMessage === "We could not find that title.");
 });
 
-test("resolve stops trying new copies after about 15 s and goes on to the refresh", async () => {
+test("resolve stops trying new copies after about 10 s and goes on to the refresh", async () => {
   const { rel } = await setup();
   const real = Date.now;
   let clock = real();
   Date.now = () => clock;
   const urls = [];
-  globalThis.kino = { ...globalThis.kino, plugins: { call: async (a, c, arg) => { urls.push(arg.url); clock += 8000; throw Object.assign(new Error("slow"), { code: "timeout" }); } } };
+  globalThis.kino = { ...globalThis.kino, plugins: { call: async (a, c, arg) => { urls.push(arg.url); clock += 6000; throw Object.assign(new Error("slow"), { code: "timeout" }); } } };
   try {
     await assert.rejects(resolve("m:1"), (e) => e.code === "not_found" && e.userMessage === "Este título no tiene una copia que cargue ahora.");
   } finally { Date.now = real; }
