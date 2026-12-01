@@ -3,10 +3,7 @@
 import { isEs, hiddenSet, seenList, curatedRows, titles, card, latestBadge } from "./data/rows.js";
 
 export const WIDGET_MAX = 6;
-/**
- * The capability the manifest must declare for Kino to call widget(). The local SDK copy (sdk/contract.mjs) rejects it as unknown
- * ("Unknown capability"), so it is NOT in kino-plugin.json yet: add it to `capabilities` when the SDK is synced.
- */
+/** The capability the manifest declares for Kino to call widget(). */
 export const WIDGET_CAPABILITY = "homeWidget";
 /** The hosts of the manifest's `hosts` (a test keeps them equal): a widget picture is offered only on one of them. */
 export const WIDGET_HOSTS = ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "image.tmdb.org"];

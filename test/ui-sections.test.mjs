@@ -134,6 +134,17 @@ for (const device of ["phone", "tv"]) {
         const tree = k === "menu" ? menuView(c) : sectionTree(c, full(), k);
         const r = check(tree);
         assert.deepEqual(r.dropped, [], k);
+        // the SDK knows the immersive root and the focus slots: they survive validation
+        const have = c.caps || [];
+        assert.equal(r.tree.immersive === true, have.includes("immersive") && !!tree.immersive, k + ": immersive");
+        if (have.includes("immersive")) assert.equal(r.tree.immersive, true, k + ": an immersive root");
+        if (device === "tv" && have.includes("focusDetails") && JSON.stringify(tree).includes("focusData")) {
+          const kept = JSON.stringify(r.tree);
+          const count = (text, w) => text.split('"' + w + '"').length - 1;
+          assert.ok(count(kept, "focusData") > 0 && count(kept, "focusSlot") > 0, k + ": focusData and focusSlot survive the checker");
+          assert.equal(count(kept, "focusData"), count(JSON.stringify(tree), "focusData"), k + ": every focusData survives");
+          assert.equal(count(kept, "focusSlot"), count(JSON.stringify(tree), "focusSlot"), k + ": every focusSlot survives");
+        }
         const n = countNodes(r.tree);
         biggest = Math.max(biggest, n);
         assert.ok(n <= 600, `${k}: ${n} nodes`);

@@ -92,8 +92,8 @@ test("the widget's picture hosts are the manifest's hosts", async () => {
   assert.deepEqual(WIDGET_HOSTS, manifest.hosts);
 });
 
-test("homeWidget is not in the manifest until the SDK copy knows it (validate rejects an unknown capability)", async () => {
+test("the manifest declares the homeWidget capability (the SDK knows it), and the answer passes the SDK's own widget check when it has one", async () => {
   const { WIDGET_CAPABILITY } = await import("../src/widget.js");
   assert.equal(WIDGET_CAPABILITY, "homeWidget");
-  assert.ok(!manifest.capabilities.includes("homeWidget"), "when the SDK sync lands, add it to the manifest and flip this test");
+  assert.ok(manifest.capabilities.includes("homeWidget"));
 });

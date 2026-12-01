@@ -22,7 +22,8 @@
     "episodes",
     "screen",
     "catalog",
-    "storageLarge"
+    "storageLarge",
+    "homeWidget"
   ],
   "catalogLarge": true,
   "hosts": [
