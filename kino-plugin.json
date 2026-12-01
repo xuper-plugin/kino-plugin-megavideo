@@ -28,7 +28,8 @@
   "hosts": [
     "github.com",
     "release-assets.githubusercontent.com",
-    "objects.githubusercontent.com"
+    "objects.githubusercontent.com",
+    "image.tmdb.org"
   ],
   "streamHosts": "any",
   "fetchHosts": "any",

@@ -14,7 +14,7 @@ import { key, release } from "./helpers.mjs";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
 const PRE = [["https://voe.test/e/", "voe.test", null]];
-const IMG = ["https://github.com/xuper-plugin/img/"];
+const IMG = ["https://image.tmdb.org/t/p/w342/"];
 const mv = (i, o = {}) => ({ i: String(i), k: "m", t: o.t || `Peli ${i}`, y: 2000, g: [15], p: [0, `${i}.jpg`], s: [[0, `m${i}`, "L8"]] });
 const sr = (i) => ({ i: String(i), k: "s", t: `Serie ${i}`, y: 2010, g: [15], p: [0, `${i}.jpg`], e: [[1, 1, [[0, `s${i}`, "L8"]]], [2, 5, [[0, `s${i}x`, "L8"]]]] });
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, n) => a + n);
@@ -81,8 +81,8 @@ test("the contract: titles and subtitles at most 60, the picture an https addres
     const host = new URL(i.image).hostname;
     assert.ok(i.image.startsWith("https://") && i.image.length <= 2048 && manifest.hosts.includes(host), i.image);
   }
-  // a poster on a host the manifest does not declare is not offered
-  const other = await setup({ curated: [{ r: 1, ids: ["1"] }], img: ["https://image.example/p/"] });
+  // a poster on a host the manifest does not declare (a source site) is not offered
+  const other = await setup({ curated: [{ r: 1, ids: ["1"] }], img: ["https://cinecalidad.org/p/"] });
   assert.ok(!("image" in (await other.plugin.widget()).items[0]));
   void kino;
 });

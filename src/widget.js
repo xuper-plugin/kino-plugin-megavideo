@@ -9,7 +9,7 @@ export const WIDGET_MAX = 6;
  */
 export const WIDGET_CAPABILITY = "homeWidget";
 /** The hosts of the manifest's `hosts` (a test keeps them equal): a widget picture is offered only on one of them. */
-export const WIDGET_HOSTS = ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"];
+export const WIDGET_HOSTS = ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "image.tmdb.org"];
 
 const cut = (s, n) => (String(s).length > n ? String(s).slice(0, n) : String(s));
 const hostOk = (url) => { const m = /^https:\/\/([^/:?#]+)[/:?#]?/i.exec(String(url)); return !!m && url.length <= 2048 && WIDGET_HOSTS.includes(m[1].toLowerCase()); };
