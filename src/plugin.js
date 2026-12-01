@@ -32,7 +32,7 @@ const T = {
     lang: { E: "Spanish (Spain)", L: "Latin American Spanish", S: "Subtitled", O: "Original" },
   },
 };
-const isEs = () => kino.language !== "en";
+const isEs = () => !/^en/i.test(String(kino.lang || ""));
 const t = (k) => (isEs() ? T.es : T.en)[k];
 
 function cfg(key, fallback) {
@@ -53,6 +53,7 @@ const GET_BATCH = 500; // kino.catalog.get's most ids per call
 const SEARCH_PAGE = 100;
 const SEARCH_PAGES = 3;
 const MAX_TRIES = 6; // copies tried per play
+const TRY_BUDGET_MS = 15000; // resolve has 20 s: no new copy is tried after this, so the refresh and the answer still fit
 
 function stored(name, fallback) {
   try { const v = kino.storage.get(name); return v ? JSON.parse(v) : fallback; } catch { return fallback; }
@@ -252,6 +253,8 @@ async function serversOf(id, kind, key) {
   return out;
 }
 
+const missing = (e) => !!(e && (e.resolverMissing || /not installed|provider_missing/.test(String(e.message || ""))));
+
 function resolverMissingError() {
   const e = kino.error("unavailable", "kino-resolver not installed", { userMessage: t("needResolver") });
   try { /** @type {any} */ (e).resolverMissing = true; } catch { /* sealed */ }
@@ -300,16 +303,20 @@ export async function resolve(ref) {
     const sv = all.find((x) => hash(x[0]) === p.copy);
     if (!sv) throw kino.error("not_found", "copy gone: " + s, { userMessage: t("notFound") });
     try { return await play(sv); } catch (e) {
-      if (e && e.resolverMissing) throw e;
+      if (missing(e)) throw e;
       throw kino.error("unavailable", "copy failed", { userMessage: t("noStreams") });
     }
   }
   const list = ranked(all);
-  for (let i = 0; i < Math.min(list.length, MAX_TRIES); i++) {
+  const started = Date.now();
+  const failed = new Set();
+  for (let i = 0; i < Math.min(list.length, MAX_TRIES) && Date.now() - started < TRY_BUDGET_MS; i++) {
     let stream;
-    try { stream = await play(list[i]); } catch (e) { if (e && e.resolverMissing) throw e; continue; }
+    try { stream = await play(list[i]); } catch (e) { if (missing(e)) throw e; failed.add(list[i]); continue; }
+    // the copies that failed here go last, so Kino does not try known-dead ones first
     const rest = list.filter((_, j) => j !== i);
-    return { ...stream, alternatives: rest.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
+    const order = [...rest.filter((sv) => !failed.has(sv)), ...rest.filter((sv) => failed.has(sv))];
+    return { ...stream, alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
   }
   // none loaded: the catalog may be stale (servers change), so read the index again for the next try
   try { await ensureFresh({ force: true }); } catch { /* offline: the answer below is the same */ }

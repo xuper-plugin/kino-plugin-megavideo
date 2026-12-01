@@ -76,7 +76,7 @@ var T = {
     lang: { E: "Spanish (Spain)", L: "Latin American Spanish", S: "Subtitled", O: "Original" }
   }
 };
-var isEs = () => kino.language !== "en";
+var isEs = () => !/^en/i.test(String(kino.lang || ""));
 var t = (k) => (isEs() ? T.es : T.en)[k];
 function cfg(key, fallback) {
   try {
@@ -95,6 +95,7 @@ var GET_BATCH = 500;
 var SEARCH_PAGE = 100;
 var SEARCH_PAGES = 3;
 var MAX_TRIES = 6;
+var TRY_BUDGET_MS = 15e3;
 function stored(name, fallback) {
   try {
     const v = kino.storage.get(name);
@@ -284,6 +285,7 @@ async function serversOf(id, kind, key) {
   }
   return out;
 }
+var missing = (e) => !!(e && (e.resolverMissing || /not installed|provider_missing/.test(String(e.message || ""))));
 function resolverMissingError() {
   const e = kino.error("unavailable", "kino-resolver not installed", { userMessage: t("needResolver") });
   try {
@@ -333,21 +335,25 @@ async function resolve(ref) {
     try {
       return await play(sv);
     } catch (e) {
-      if (e && e.resolverMissing) throw e;
+      if (missing(e)) throw e;
       throw kino.error("unavailable", "copy failed", { userMessage: t("noStreams") });
     }
   }
   const list = ranked(all);
-  for (let i = 0; i < Math.min(list.length, MAX_TRIES); i++) {
+  const started = Date.now();
+  const failed = /* @__PURE__ */ new Set();
+  for (let i = 0; i < Math.min(list.length, MAX_TRIES) && Date.now() - started < TRY_BUDGET_MS; i++) {
     let stream;
     try {
       stream = await play(list[i]);
     } catch (e) {
-      if (e && e.resolverMissing) throw e;
+      if (missing(e)) throw e;
+      failed.add(list[i]);
       continue;
     }
     const rest = list.filter((_, j) => j !== i);
-    return { ...stream, alternatives: rest.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
+    const order = [...rest.filter((sv) => !failed.has(sv)), ...rest.filter((sv) => failed.has(sv))];
+    return { ...stream, alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
   }
   try {
     await ensureFresh({ force: true });

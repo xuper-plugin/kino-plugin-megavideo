@@ -38,11 +38,11 @@ test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-content-")); });
 test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
 
 /** A loaded catalog. `answers`: url -> resolver answer or Error; `resolver: false` = no resolver installed. */
-async function setup({ answers = {}, resolver = true, config = {} } = {}) {
+async function setup({ answers = {}, resolver = true, config = {}, lang } = {}) {
   const rel = release();
   const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: PRE, img: IMG, titles: TITLES }, { titles: TITLES.length });
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5 });
-  const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`), config });
+  const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`), config, ...(lang ? { lang } : {}) });
   const calls = [];
   const plugins = { call: async (alias, call, arg) => {
     calls.push({ alias, call, arg });
@@ -166,7 +166,7 @@ test("resolve: a copy that fails leaves the next one; the one playing is not an 
   const r = await resolve("m:1");
   assert.deepEqual(calls.map((c) => c.arg.url), ["https://mix.test/ccc", "https://dood.test/d/bbb", "https://voe.test/e/aaa"]);
   assert.equal(r.url, "https://cdn.test/aaa.m3u8");
-  assert.deepEqual(r.alternatives.map((a) => a.label), ["Latino · Mix", "Latino · Dood", "Subtitulado · Voe"]); // as HDFull: every copy but the one playing
+  assert.deepEqual(r.alternatives.map((a) => a.label), ["Subtitulado · Voe", "Latino · Mix", "Latino · Dood"]); // every copy but the one playing; the ones that failed go last
 });
 
 test("resolve an episode", async () => {
@@ -195,4 +195,34 @@ test("resolve an unknown title", async () => {
   await setup();
   await assert.rejects(resolve("m:999"), (e) => e.code === "not_found");
   await assert.rejects(resolve("zzz"), (e) => e.code === "not_found");
+});
+
+test("in English (kino.lang en-US) the texts and labels are English", async () => {
+  await setup({ lang: "en-US", answers: { "https://mix.test/ccc": { streams: [], error: "dead" } } });
+  const rows = await home();
+  assert.equal(rows[0].title, "Movies added to MegaVideo");
+  const r = await resolve("m:1");
+  assert.deepEqual(r.alternatives.map((a) => a.label), ["Spanish (Spain) · Voe", "Subtitled · Voe", "Latin American Spanish · Mix"]);
+  await assert.rejects(resolve("m:999"), (e) => e.userMessage === "We could not find that title.");
+});
+
+test("resolve stops trying new copies after about 15 s and goes on to the refresh", async () => {
+  const { rel } = await setup();
+  const real = Date.now;
+  let clock = real();
+  Date.now = () => clock;
+  const urls = [];
+  globalThis.kino = { ...globalThis.kino, plugins: { call: async (a, c, arg) => { urls.push(arg.url); clock += 8000; throw Object.assign(new Error("slow"), { code: "timeout" }); } } };
+  try {
+    await assert.rejects(resolve("m:1"), (e) => e.code === "not_found" && e.userMessage === "Este título no tiene una copia que cargue ahora.");
+  } finally { Date.now = real; }
+  assert.equal(urls.length, 2);
+  assert.equal(rel.fetches["index.json"], 1);
+});
+
+test("resolver missing is recognised by its message when the runtime seals the error", async () => {
+  await setup({ resolver: false });
+  const realError = globalThis.kino.error;
+  globalThis.kino = { ...globalThis.kino, error: (...a) => Object.freeze(realError(...a)) };
+  await assert.rejects(resolve("m:1"), (e) => e.code === "unavailable" && /motor de reproducción/.test(e.userMessage));
 });
