@@ -68,7 +68,7 @@ test("a base fills the buckets: ok apart from the rest, newest first, per kind, 
   assert.deepEqual(b["Documental:m"], [["6"], []]);
   assert.deepEqual(b["Documental/Historia"], [["6"], []]);
   assert.equal(b["Anime:m"], undefined);
-  assert.deepEqual(json(kino, "cats"), { Anime: 2, Donghua: 1, Documental: 1 });
+  assert.deepEqual(json(kino, "cats"), { m: 3, s: 3, Anime: 2, Donghua: 1, Documental: 1 });
   assert.equal((await kino.catalog.get(["t:1"]))[0].data.ok, 1);
   assert.equal((await kino.catalog.get(["t:2"]))[0].data.ok, undefined);
 });

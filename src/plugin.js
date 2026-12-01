@@ -5,10 +5,13 @@
 //
 // Refs:  m:<id>  a movie        s:<id>  a series        e:<id>:<season>:<episode>  one episode
 //        c:m:<id>:<h>  or  c:e:<id>:<season>:<episode>:<h>   one copy (h = a short hash of its URL) as an alternative
-//        browse:recent | browse:recentTv | browse:genre:<name> | browse:genre:m:<name> | browse:genre:s:<name> (a tab's)
+//        browse:recent | browse:recentTv | browse:genre:<name> (both kinds) | browse:genre:m:<name> | browse:genre:s:<name>
+//        (one kind: a movies or series tab's row, or a category's Películas / Series) | browse:genre:c:<Category>:<name> (a
+//        genre inside a category tab)
 // Docs: https://kinotvapp.github.io/kino-plugins/
 
 import { ensureFresh, step, status, markRefreshDue } from "./catalog/sync.js";
+import { CATS, kindKey, merge, pick } from "./catalog/lists.js";
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
@@ -25,6 +28,9 @@ const T = {
     notFound: "No encontramos ese título.",
     tabMovies: "Películas",
     tabSeries: "Series",
+    catMovies: "Películas",
+    catSeries: "Series",
+    cats: { Anime: "Anime", Dorama: "Doramas", Documental: "Documentales", Animados: "Animados", Donghua: "Donghua" },
     gateIntro: "Películas y series de muchas fuentes en un solo catálogo.",
     preparing: (pct) => `Preparando el catálogo… ${pct} %`,
     preparingStart: "Preparando el catálogo…",
@@ -45,6 +51,9 @@ const T = {
     notFound: "We could not find that title.",
     tabMovies: "Movies",
     tabSeries: "Series",
+    catMovies: "Movies",
+    catSeries: "Series",
+    cats: { Anime: "Anime", Dorama: "Doramas", Documental: "Documentaries", Animados: "Cartoons", Donghua: "Donghua" },
     gateIntro: "Movies and series from many sources in a single catalog.",
     preparing: (pct) => `Preparing the catalog… ${pct} %`,
     preparingStart: "Preparing the catalog…",
@@ -70,10 +79,9 @@ function cfg(key, fallback) {
 // ---- the catalog ----
 
 const PAGE = 20;
-const HOME_RECENT = 12;
-const HOME_GENRE_ITEMS = 12;
 const HOME_GENRES = 8;
 const MIN_GENRE = 3; // a genre row needs at least this many titles
+const MIN_KIND_GENRE = 2; // ... in a movies or series tab (its kind alone)
 const GET_BATCH = 500; // kino.catalog.get's most ids per call
 const SEARCH_PAGE = 100;
 const SEARCH_PAGES = 3;
@@ -81,12 +89,50 @@ const MAX_TRIES = 6; // copies tried per play
 const TRY_BUDGET_MS = 10000; // resolve has 20 s: an attempt that starts just under this can take 10 s more, so no new copy is tried after it
 const REFRESH_BEFORE_MS = 13000; // resolve reads the index again only this early (with REFRESH_INDEX_MS at most); later it marks it due
 const REFRESH_INDEX_MS = 4000;
+const HOME_ROW = 12; // titles in a row
+const MIN_OK = 6; // a row with fewer verified titles is completed with the newest of the rest
+const SLIDES = 8; // slides asked of std (it shows as many as its MAX_SLIDES allows)
+const SLIDE_CANDIDATES = 24; // of each kind (ok, then the rest) read to find the slides with a backdrop
+const FAILED_KEY = "noCopy"; // [[title id, when]] the titles whose copies all failed on this phone
+const FAILED_DAYS = 7;
+const FAILED_MAX = 500;
+const TRIED_MAX = 12; // copies named in the error of a play that failed
 const GENRE_SCAN = 60; // genre ids read at a time when a tab's "Ver todo" keeps one kind
 const GENRE_SCANS = 10; // reads at most per page (a page may come short; its cursor goes on)
 
 function stored(name, fallback) {
   try { const v = kino.storage.get(name); return v ? JSON.parse(v) : fallback; } catch { return fallback; }
 }
+
+/** The titles whose copies all failed here lately, as a Set of ids (the ones older than FAILED_DAYS are forgotten). */
+function failedList() {
+  const l = stored(FAILED_KEY, []);
+  const from = Date.now() - FAILED_DAYS * 86400000;
+  return Array.isArray(l) ? l.filter((x) => Array.isArray(x) && Number(x[1]) > from) : [];
+}
+const hiddenSet = () => new Set(failedList().map((x) => String(x[0])));
+function noteFailed(id) {
+  try {
+    const l = failedList().filter((x) => String(x[0]) !== id);
+    l.push([id, Date.now()]);
+    l.sort((a, b) => Number(b[1]) - Number(a[1]));
+    kino.storage.set(FAILED_KEY, JSON.stringify(l.slice(0, FAILED_MAX)));
+  } catch { /* storage refused: the title just shows again */ }
+}
+function forgetFailed(id) {
+  try {
+    const l = failedList();
+    if (l.some((x) => String(x[0]) === id)) kino.storage.set(FAILED_KEY, JSON.stringify(l.filter((x) => String(x[0]) !== id)));
+  } catch { /* no storage */ }
+}
+
+/** A bucket of lists.js: [okIds, restIds]; an install that has none of its own (older) uses the plain list as its rest. */
+const bucketOf = (B, key) => (Array.isArray(B[key]) && B[key].length === 2 ? B[key] : [[], []]);
+function recentBucket(B, kind) {
+  if (Array.isArray(B[kind])) return bucketOf(B, kind);
+  return [[], stored(kind === "s" ? "recentS" : "recentM", []).slice(0, 300)];
+}
+const unique = (ids) => [...new Set(ids)];
 
 /** kino.catalog.get for any number of ids (at most GET_BATCH per call). */
 async function getAll(ids) {
@@ -130,25 +176,63 @@ function card(m) {
 
 const cards = async (ids) => (await titles(ids)).map(card);
 
-// ---- home / browse / search ----
+// ---- rows: what the tabs and Kino's home draw ----
 
+const enc = encodeURIComponent;
+const catTitle = (c) => (isEs() ? T.es : T.en).cats[c] || c;
+
+/** A row's ids, of a bucket: the ok ones first, completed with the newest when there are few; never a title that failed here. */
+const rowIds = (bucket, hidden) => pick(bucket, hidden, HOME_ROW, MIN_OK);
+
+/** The genres (names after `prefix`) of the buckets, the most populated first, with at least MIN_GENRE titles. */
+function genreNames(B, prefix, min = MIN_GENRE) {
+  const size = (name) => { const [o, r] = bucketOf(B, prefix + name); return o.length + r.length; };
+  const names = [];
+  for (const k of Object.keys(B)) if (k.startsWith(prefix)) names.push(k.slice(prefix.length));
+  return [...new Set(names)].map((name) => ({ name, n: size(name) })).filter((x) => x.n >= min)
+    .sort((x, y) => y.n - x.n || (x.name < y.name ? -1 : 1)).map((x) => x.name);
+}
+
+/**
+ * Rows from specs { id, title, titleEn, ref, ids } and the slides from candidate ids (ok first, then the newest): every title
+ * is read once. Slides: the first SLIDES candidates with a backdrop.
+ */
+async function dress(specs, candidates = []) {
+  const all = unique([...specs.flatMap((r) => r.ids), ...candidates]);
+  const byId = new Map((await titles(all)).map((m) => [m.i, m]));
+  const cardsOf = (ids) => ids.map((i) => byId.get(i)).filter(Boolean).map(card);
+  const rows = specs.map(({ ids, ...r }) => ({ ...r, items: cardsOf(ids) })).filter((r) => r.items.length);
+  const slides = candidates.map((i) => byId.get(i)).filter((m) => m && m.b).slice(0, SLIDES).map(card);
+  return { rows, slides };
+}
+/** The ids a slider reads: ok first, then the newest, hidden ones left out. */
+function slideIds(bucket, hidden) {
+  const [o, r] = bucket;
+  const keep = (l) => (hidden ? l.filter((i) => !hidden.has(i)) : l).slice(0, SLIDE_CANDIDATES);
+  return [...keep(o), ...keep(r)];
+}
+
+/** Kino's home: recent movies and series, a row per category, a row per genre (both kinds mixed), all ok first. */
 export async function home() {
-  const recentM = stored("recentM", []);
-  const recentS = stored("recentS", []);
-  const genres = stored("genres", {});
-  if (!recentM.length && !recentS.length) return [];
-  const rows = [];
-  const add = (row) => { if (row.items.length) rows.push(row); };
-  add({ id: "recent", title: t("recent"), ref: "browse:recent", items: await cards(recentM.slice(0, HOME_RECENT)), genre: /** @type {"peliculas"} */ ("peliculas") });
-  add({ id: "recentTv", title: t("recentTv"), ref: "browse:recentTv", items: await cards(recentS.slice(0, HOME_RECENT)), genre: /** @type {"series"} */ ("series") });
-  const names = Object.keys(genres)
-    .filter((n) => Array.isArray(genres[n]) && genres[n].length >= MIN_GENRE)
-    .sort((a, b) => genres[b].length - genres[a].length || (a < b ? -1 : 1))
-    .slice(0, HOME_GENRES);
-  for (const name of names) {
-    add({ id: "genre:" + name, title: name, ref: "browse:genre:" + encodeURIComponent(name), items: await cards(genres[name].slice(0, HOME_GENRE_ITEMS)) });
+  const B = stored("buckets", {});
+  const M = recentBucket(B, "m"), S = recentBucket(B, "s");
+  if (!M[0].length && !M[1].length && !S[0].length && !S[1].length) return [];
+  const hidden = hiddenSet();
+  const specs = [
+    { id: "recent", title: T.es.recent, titleEn: T.en.recent, ref: "browse:recent", ids: rowIds(M, hidden), genre: /** @type {"peliculas"} */ ("peliculas") },
+    { id: "recentTv", title: T.es.recentTv, titleEn: T.en.recentTv, ref: "browse:recentTv", ids: rowIds(S, hidden), genre: /** @type {"series"} */ ("series") },
+  ];
+  for (const c of CATS) {
+    const mix = merge(bucketOf(B, c + ":m"), bucketOf(B, c + ":s"));
+    specs.push({ id: "cat:" + c, title: catTitle(c), ref: "browse:genre:" + enc(c), ids: rowIds(mix, hidden) });
   }
-  return rows;
+  const names = new Set([...genreNames(B, "m/"), ...genreNames(B, "s/")]);
+  const mixed = (name) => merge(bucketOf(B, "m/" + name), bucketOf(B, "s/" + name));
+  const ranked = [...names].map((name) => ({ name, n: mixed(name).flat().length })).filter((x) => x.n >= MIN_GENRE)
+    .sort((x, y) => y.n - x.n || (x.name < y.name ? -1 : 1)).slice(0, HOME_GENRES);
+  for (const { name } of ranked) specs.push({ id: "genre:" + name, title: name, ref: "browse:genre:" + enc(name), ids: rowIds(mixed(name), hidden) });
+  const { rows } = await dress(specs);
+  return rows.map(({ titleEn, ...r }) => (isEs() ? r : { ...r, title: titleEn || r.title }));
 }
 
 export async function section() {
@@ -175,18 +259,26 @@ async function kindPage(list, from, kind) {
 
 export async function browse(ref, cursor) {
   const parts = String(ref).split(":");
+  const B = stored("buckets", {});
+  const decode = (raw) => { try { return decodeURIComponent(raw); } catch { return raw; } };
   let list, kind = "";
-  if (parts[1] === "recent") list = stored("recentM", []);
-  else if (parts[1] === "recentTv") list = stored("recentS", []);
-  else if (parts[1] === "genre" && parts.length >= 3) {
+  if (parts[1] === "recent") list = unique([...recentBucket(B, "m")[0], ...stored("recentM", [])]);
+  else if (parts[1] === "recentTv") list = unique([...recentBucket(B, "s")[0], ...stored("recentS", [])]);
+  else if (parts[1] === "genre" && parts[2] === "c" && parts.length >= 5) {
+    // browse:genre:c:<Category>:<name>: a genre inside a category tab (the newest of the bucket, ok first)
+    const [o, r] = bucketOf(B, `${parts[3]}/${decode(parts.slice(4).join(":"))}`);
+    list = [...o, ...r];
+  } else if (parts[1] === "genre" && parts.length >= 3 && parts[2] !== "c") {
     // browse:genre:<name> (Kino's home: both kinds) or browse:genre:m|s:<name> (a tab's row: that kind only)
     if (parts.length >= 4 && (parts[2] === "m" || parts[2] === "s")) kind = parts[2];
-    const raw = parts.slice(kind ? 3 : 2).join(":");
-    let name;
-    try { name = decodeURIComponent(raw); } catch { name = raw; }
+    const name = decode(parts.slice(kind ? 3 : 2).join(":"));
     const g = stored("genres", {});
-    list = Object.prototype.hasOwnProperty.call(g, name) && Array.isArray(g[name]) ? g[name] : [];
+    const all = Object.prototype.hasOwnProperty.call(g, name) && Array.isArray(g[name]) ? g[name] : [];
+    const ok = kind ? bucketOf(B, kindKey(kind, name))[0] : merge(bucketOf(B, kindKey("m", name)), bucketOf(B, kindKey("s", name)))[0];
+    list = unique([...ok, ...all]);
   } else throw kino.error("not_found", "unknown browse ref: " + ref, { userMessage: t("notFound") });
+  const hidden = hiddenSet();
+  if (hidden.size) list = list.filter((i) => !hidden.has(String(i)));
   const from = Math.max(0, parseInt(cursor || "0", 10) || 0);
   if (kind) return kindPage(list, from, kind);
   const items = await cards(list.slice(from, from + PAGE));
@@ -324,21 +416,32 @@ function resolverMissingError() {
   return e;
 }
 
-/** One copy through the shared resolver, the catalog's URL and referer exactly as stored. */
-async function play(sv) {
+/**
+ * One copy through the shared resolver, the catalog's URL and referer exactly as stored: { stream }, or { state } when it did
+ * not play: "dead" (the resolver answered with no stream), "timeout" or "failed" (the call failed). Only a missing resolver
+ * throws.
+ */
+async function tryCopy(sv) {
   let res;
   try { res = await kino.plugins.call("resolver", "resolve", { url: sv[0], referer: sv[4] || null }); }
   catch (e) {
     if (e && e.code === "provider_missing") throw resolverMissingError();
-    throw kino.error("unavailable", "resolver " + ((e && e.code) || "call failed"));
+    return { state: e && e.code === "timeout" ? "timeout" : "failed" };
   }
   const s = (res && Array.isArray(res.streams) ? res.streams : []).find((x) => x && x.url);
-  if (!s) throw kino.error("unavailable", "no stream" + (res && res.error ? ": " + res.error : ""));
+  if (!s) return { state: "dead" };
   const headers = {};
   if (s.referer) headers.Referer = s.referer;
   if (Array.isArray(s.headers)) { for (const h of s.headers) if (h && h.name) headers[h.name] = String(h.value); }
   else if (s.headers && typeof s.headers === "object") Object.assign(headers, s.headers);
-  return { url: s.url, mime: s.kind === "hls" ? "application/x-mpegURL" : "video/mp4", headers, expiresInSeconds: 3600 };
+  return { stream: { url: s.url, mime: s.kind === "hls" ? "application/x-mpegURL" : "video/mp4", headers, expiresInSeconds: 3600 } };
+}
+
+/** One copy's stream; throws when it does not play. */
+async function play(sv) {
+  const r = await tryCopy(sv);
+  if (r.stream) return r.stream;
+  throw kino.error("unavailable", "copy " + r.state);
 }
 
 /** ref -> { kind, id, key, copy } where copy is the alternative's hash ("" for a title or an episode). */
@@ -361,13 +464,15 @@ const copyRef = (p, sv) => (p.kind === "m" ? `c:m:${p.id}:${hash(sv[0])}` : `c:e
  * try, only while resolve has time for it (it has 20 s); later the read is marked due and the next step or catch-up does
  * it. The changes it names are applied by the screen's catch-up and by setup (there is no background job).
  */
-async function noCopy(s, t0) {
+async function noCopy(s, t0, tried) {
   let read = false;
   if (Date.now() - t0 < REFRESH_BEFORE_MS) {
     try { read = await ensureFresh({ force: true, timeoutMs: REFRESH_INDEX_MS }); } catch { /* offline: marked due below */ }
   }
   if (!read) { try { markRefreshDue(); } catch { /* storage refused: the 6 h refresh still comes */ } }
-  return kino.error("not_found", "no copy loaded for " + s, { userMessage: t("noStreams") });
+  // `tried`: the copies that were tried and how they ended, for Kino to report (an app that does not read it ignores it:
+  // kino.error takes only `userMessage` from its options)
+  return kino.error("not_found", "no copy loaded for " + s, { userMessage: t("noStreams"), ...(tried && tried.length ? { tried } : {}) });
 }
 
 export async function resolve(ref) {
@@ -381,7 +486,7 @@ export async function resolve(ref) {
   if (p.copy) {
     const sv = all.find((x) => hash(x[0]) === p.copy);
     if (!sv) throw kino.error("not_found", "copy gone: " + s, { userMessage: t("notFound") });
-    try { return await play(sv); } catch (e) {
+    try { const stream = await play(sv); if (p.kind === "m") forgetFailed(p.id); return stream; } catch (e) {
       if (missing(e)) throw e;
       throw kino.error("unavailable", "copy failed", { userMessage: t("noStreams") });
     }
@@ -389,52 +494,87 @@ export async function resolve(ref) {
   const list = ranked(all);
   const started = Date.now();
   const failed = new Set();
-  for (let i = 0; i < Math.min(list.length, MAX_TRIES) && Date.now() - started < TRY_BUDGET_MS; i++) {
-    let stream;
-    try { stream = await play(list[i]); } catch (e) { if (missing(e)) throw e; failed.add(list[i]); continue; }
+  const tried = [];
+  const most = Math.min(list.length, MAX_TRIES);
+  for (let i = 0; i < most && Date.now() - started < TRY_BUDGET_MS; i++) {
+    const r = await tryCopy(list[i]);
+    if (!r.stream) { failed.add(list[i]); tried.push({ url: list[i][0], referer: list[i][4] || null, state: r.state }); continue; }
+    if (p.kind === "m") forgetFailed(p.id);
     // the copies that failed here go last, so Kino does not try known-dead ones first
     const rest = list.filter((_, j) => j !== i);
     const order = [...rest.filter((sv) => !failed.has(sv)), ...rest.filter((sv) => failed.has(sv))];
-    return { ...stream, alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
+    return { ...r.stream, alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
   }
-  throw await noCopy(s, t0);
+  // every copy it meant to try failed (not: it ran out of time): this phone hides the movie for a week
+  if (tried.length >= most && p.kind === "m") noteFailed(p.id);
+  throw await noCopy(s, t0, tried.slice(0, TRIED_MAX));
 }
 
 // ---- screen: the resolver gate (std), the catalog gate and the tabs ----
 
 const CATCHUP_MS = 2500; // the screen's timer while the catalog catches up with the changes
 const CATCHUP_BUDGET_MS = 3000; // a catch-up step's own budget: the person's taps wait behind it on the screen's worker
-const VIEW_GENRE_SCAN = 120; // titles of a genre read to fill a tab's row of that kind
 
-/** A tab's rows (movies or series) from the local catalog: the newest, then a row per genre. Runs from screenEvent only. */
-async function loadRows(tab) {
-  const tv = tab === "series";
-  const kind = tv ? "s" : "m";
-  const rows = [];
-  const add = (id, title, titleEn, ref, items) => { if (items.length) rows.push({ id, title, titleEn, ref, items }); };
-  const recent = stored(tv ? "recentS" : "recentM", []);
-  add(tv ? "recentTv" : "recent", tv ? T.es.recentTv : T.es.recent, tv ? T.en.recentTv : T.en.recent, tv ? "browse:recentTv" : "browse:recent", await cards(recent.slice(0, HOME_RECENT)));
-  const genres = stored("genres", {});
-  const names = Object.keys(genres)
-    .filter((n) => Array.isArray(genres[n]) && genres[n].length >= MIN_GENRE)
-    .sort((a, b) => genres[b].length - genres[a].length || (a < b ? -1 : 1))
-    .slice(0, HOME_GENRES);
-  for (const name of names) {
-    const items = (await titles(genres[name].slice(0, VIEW_GENRE_SCAN))).filter((m) => m.k === kind).slice(0, HOME_GENRE_ITEMS).map(card);
-    add("genre:" + name, name, name, `browse:genre:${kind}:${encodeURIComponent(name)}`, items);
-  }
-  return rows;
+/** The tabs: Películas, Series, then one per category (a tab with no titles is not shown). */
+const TABS = [
+  { id: "movies", kind: "m", label: T.es.tabMovies, labelEn: T.en.tabMovies },
+  { id: "series", kind: "s", label: T.es.tabSeries, labelEn: T.en.tabSeries },
+  ...[["anime", "Anime"], ["doramas", "Dorama"], ["documentales", "Documental"], ["animados", "Animados"]]
+    .map(([id, cat]) => ({ id, cat, label: T.es.cats[cat], labelEn: T.en.cats[cat] })),
+];
+const tabIds = new Set(TABS.map((x) => x.id));
+
+/** The tabs that have titles (`cats`, kept by sync); every kind's tab when the install has none (an older one). */
+function visibleTabs() {
+  const c = stored("cats", null);
+  const shown = c && typeof c === "object" ? TABS.filter((x) => Number(c[x.cat || x.kind]) > 0) : TABS.filter((x) => x.kind);
+  return shown.length ? shown : [TABS[0]];
+}
+
+/** A kind tab's (movies, series) row specs. */
+function kindSpecs(B, kind, hidden) {
+  const tv = kind === "s";
+  const specs = [{ id: tv ? "recentTv" : "recent", title: tv ? T.es.recentTv : T.es.recent, titleEn: tv ? T.en.recentTv : T.en.recent, ref: tv ? "browse:recentTv" : "browse:recent", ids: rowIds(recentBucket(B, kind), hidden) }];
+  for (const name of genreNames(B, kind + "/", MIN_KIND_GENRE).slice(0, HOME_GENRES)) specs.push({ id: "genre:" + name, title: name, titleEn: name, ref: `browse:genre:${kind}:${enc(name)}`, ids: rowIds(bucketOf(B, `${kind}/${name}`), hidden) });
+  return specs;
+}
+
+/** A category tab's row specs: its Películas and Series, Donghua inside Anime, then its genres. */
+function catSpecs(B, cat, hidden) {
+  const specs = [
+    { id: "cat:m", title: T.es.catMovies, titleEn: T.en.catMovies, ref: `browse:genre:m:${enc(cat)}`, ids: rowIds(bucketOf(B, cat + ":m"), hidden) },
+    { id: "cat:s", title: T.es.catSeries, titleEn: T.en.catSeries, ref: `browse:genre:s:${enc(cat)}`, ids: rowIds(bucketOf(B, cat + ":s"), hidden) },
+  ];
+  if (cat === "Anime") specs.push({ id: "donghua", title: T.es.cats.Donghua, titleEn: T.en.cats.Donghua, ref: "browse:genre:Donghua", ids: rowIds(merge(bucketOf(B, "Donghua:m"), bucketOf(B, "Donghua:s")), hidden) });
+  for (const name of genreNames(B, cat + "/").slice(0, HOME_GENRES)) specs.push({ id: "genre:" + name, title: name, titleEn: name, ref: `browse:genre:c:${cat}:${enc(name)}`, ids: rowIds(bucketOf(B, `${cat}/${name}`), hidden) });
+  return specs;
+}
+
+/** One tab from the local catalog: a hidden row that feeds std's slides, then the rows. Runs from screenEvent only. */
+async function loadTab(tab) {
+  const def = TABS.find((x) => x.id === tab) || TABS[0];
+  const B = stored("buckets", {});
+  const hidden = hiddenSet();
+  const specs = def.cat ? catSpecs(B, def.cat, hidden) : kindSpecs(B, def.kind, hidden);
+  const mainBucket = def.cat ? merge(bucketOf(B, def.cat + ":m"), bucketOf(B, def.cat + ":s")) : recentBucket(B, def.kind);
+  const { rows, slides } = await dress(specs, slideIds(mainBucket, hidden));
+  return { rows: slides.length ? [{ id: "slides", hidden: true, items: slides }, ...rows] : rows };
 }
 
 let std = null;
-const standard = () => (std ??= makeStandardScreen({
-  kino, name: "MegaVideo", logo: LOGO, logoAspect: LOGO_ASPECT, needsResolver: true, hasSettings: true,
-  tabs: [
-    { id: "movies", label: T.es.tabMovies, labelEn: T.en.tabMovies },
-    { id: "series", label: T.es.tabSeries, labelEn: T.en.tabSeries },
-  ],
-  loadTab: async (tab) => ({ rows: await loadRows(tab === "series" ? "series" : "movies") }),
-}));
+let stdTabs = "";
+/** std's screen over the tabs there are now (it is made again when a category appears or goes). */
+function standard() {
+  const tabs = visibleTabs();
+  const sig = tabs.map((x) => x.id).join();
+  if (std && sig === stdTabs) return std;
+  stdTabs = sig;
+  return (std = makeStandardScreen({
+    kino, name: "MegaVideo", logo: LOGO, logoAspect: LOGO_ASPECT, needsResolver: true, hasSettings: true,
+    tabs: tabs.map(({ id, label, labelEn }) => ({ id, label, labelEn })),
+    loadTab: async (tab) => loadTab(tab),
+  }));
+}
 
 /** The catalog gate's bar, merged into Kino's own (one bar: Close + "MegaVideo"). */
 function gateBar() {
@@ -560,7 +700,7 @@ export async function screenEvent(ev) {
     try { kino.log("screenEvent " + name + " failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
     // A failed `open` shows the tab as failed, so its Retry banner is there (no timer would ever load it otherwise).
     if (name === "open" || name === "syncTick") {
-      const tab = ev && ev.state && (ev.state.tab === "series" || ev.state.tab === "movies") ? ev.state.tab : "movies";
+      const tab = ev && ev.state && tabIds.has(ev.state.tab) ? ev.state.tab : visibleTabs()[0].id;
       return { state: { ready: true, syncing: false, tab, pending: [], failed: { [tab]: true } } };
     }
     return { state: { ready: true, syncing: false } };

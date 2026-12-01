@@ -18,7 +18,8 @@
 //   recentM, recentS          title ids, newest (highest id) first; genres: { name: [ids, newest first] } (each cut to
 //                             GENRE_CAP: 2 MB is the most one value holds); titles: count
 //   buckets, cats             what the tabs and rows are drawn from (lists.js): { key: [okIds, restIds] }, each part newest
-//                             first and cut to CAP; cats: { category: how many titles } for the tabs that have any
+//                             first and cut to CAP; cats: { m, s: how many movies and series, Anime: n, ... } so the tabs
+//                             that have titles are known without reading the lists
 //   dropped, skipped          servers too big for a record, and malformed rows or servers left out (diagnostics)
 //
 // A step is bounded: either one download (kept, not opened), or one open and then up to `batches` upsert calls of
@@ -142,7 +143,7 @@ function saveLists(L) {
   const g = {};
   for (const name of [...L.G.keys()].sort()) g[name] = [...L.G.get(name)].sort(newest).slice(0, GENRE_CAP);
   sSet(K.genres, JSON.stringify(g));
-  const b = {}, cats = {};
+  const b = {}, cats = { m: L.M.size, s: L.S.size };
   for (const key of [...L.B.keys()].sort()) {
     const v = L.B.get(key);
     const part = (s) => [...s].sort(newest).slice(0, CAP);
