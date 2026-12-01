@@ -220,3 +220,22 @@ test("section()'s hero: the trending row has no backdrop, so the next row with o
   const none = await setup(doc([{ r: 1, ids: ["21", "22", "23", "24"] }]));
   assert.equal((await none.plugin.section()).hero, undefined, "no backdrop anywhere: no hero");
 });
+
+test("a file that matches its sha but cannot be opened (wrong iv: decrypt fails) is remembered by its sha too, not downloaded every minute", async () => {
+  const { kino, rel, publish } = await setup(doc([{ r: 2, ids: ["1", "2", "3", "4"] }]));
+  publish(doc([{ r: 3, ids: ["21"] }], 7), { iv: "00".repeat(12) });
+  await ensureFresh({ force: true, key });
+  assert.equal(rel.fetches["home.json.gz.enc"], 2, "downloaded once for the new sha");
+  assert.deepEqual(stored(kino).rows, [{ r: 2, ids: ["1", "2", "3", "4"] }], "the last rows stay");
+  assert.equal(stored(kino).sha, rel.index.home.sha256, "its sha is kept");
+  rel.reset();
+  kino.storage.remove("homeTry");
+  await ensureFresh({ force: true, key });
+  await ensureFresh({ key });
+  assert.equal(rel.fetches["home.json.gz.enc"], undefined, "same sha: no new download");
+  rel.tamper.add("home.json.gz.enc");
+  publish(doc([{ r: 4, ids: ["21"] }], 8));
+  rel.tamper.add("home.json.gz.enc");
+  await ensureFresh({ force: true, key });
+  assert.ok(kino.storage.get("homeTry"), "a file that does not match its sha is still just a failed try, tried again");
+});

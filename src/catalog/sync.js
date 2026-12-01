@@ -108,10 +108,14 @@ async function readHome(ix, key, deadline = 0) {
     const room = deadline ? deadline - SAFETY_MS - Date.now() : HOME_TIMEOUT_MS;
     if (room < 1500) return;
     sSet(K.homeTry, Date.now());
-    const doc = openFile(h, { body: await fetchFile(h, { timeoutMs: Math.min(HOME_TIMEOUT_MS, room) }) }, { key });
-    const rows = cleanHome(doc);
-    // a valid file with no usable row is stored too (it says "none today"); a file that matches its sha but is not a curated
-    // file keeps the last rows and is remembered by its sha, so it is not downloaded again every minute
+    const body = await fetchFile(h, { timeoutMs: Math.min(HOME_TIMEOUT_MS, room) });
+    checkFile(h, body); // not the file the index names (a cut or wrong download): the catch below, tried again in a minute
+    // from here on the file is the one the index names: if it cannot be opened (another key, not gzip, not JSON) or is not a
+    // curated file, the last rows stay and its sha is remembered, so it is not downloaded again every minute
+    let doc = null;
+    try { doc = openFile(h, { body }, { key }); } catch { /* remembered below */ }
+    const rows = doc ? cleanHome(doc) : null;
+    // a valid file with no usable row is stored too (it says "none today")
     if (rows) sSet(K.home, JSON.stringify({ sha: h.sha256, at: Number(doc.at) || Date.now(), rows }));
     else sSet(K.home, JSON.stringify({ sha: h.sha256, at: have && have.at ? have.at : Date.now(), rows: have && Array.isArray(have.rows) ? have.rows : [] }));
     sDel(K.homeTry);
@@ -596,6 +600,8 @@ export async function step(opts = {}) {
     if (importing != null ? importing !== baseKey(ix) : await needsBase(ix)) {
       // A catalog already there (stale lists, a base cut again) is emptied only once the new base's first part is in hand: a step
       // that cannot download (offline) leaves it as it is. A download ends the step, as it always did: the next one imports.
+      // Note: while the old catalog is still there, the new part is kept (openKept) beside it, so the stash is fuller during a reinstall
+      // than during a first install: a no_space can show up here on a device that had room for the first one.
       let downloaded = false;
       if ((sGet(K.seq) != null || int(sGet(K.importPart)) >= 1) && ix.base.parts[0]) downloaded = !(await openKept(ix.base.parts[0], o));
       await startBase(ix);
