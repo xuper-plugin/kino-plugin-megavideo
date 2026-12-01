@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { step } from "../src/catalog/sync.js";
+import { titleRecords } from "../src/catalog/records.js";
 import { bucketKeys, merge, pick, CAP } from "../src/catalog/lists.js";
 import { key, release } from "./helpers.mjs";
 
@@ -118,4 +119,51 @@ test("a chunk that only changes a title's servers keeps its ok and g in the buck
   await run();
   assert.deepEqual(json(kino, "buckets")["m/Drama"], [["1"], ["2"]]);
   assert.equal((await kino.catalog.get(["t:1"]))[0].data.ok, 1);
+});
+
+// ---- facets: year and language for the Explorar screen ----
+
+import { facetKeys, langsOf, recentYears } from "../src/catalog/lists.js";
+const Y = new Date().getFullYear();
+
+test("facetKeys: kind, decade, a recent year, the languages in the order LES", () => {
+  assert.deepEqual(facetKeys("m", Y, "SL"), ["k:m", `y:m:2020s`, `y:m:${Y}`, "l:m:L", "l:m:S"]);
+  assert.deepEqual(facetKeys("s", 2005, "E"), ["k:s", "y:s:2000s", "l:s:E"]);
+  assert.deepEqual(facetKeys("m", 1950, undefined), ["k:m", "y:m:older"]);
+  assert.deepEqual(facetKeys("m", undefined, "x"), ["k:m"]);
+  assert.equal(langsOf("SEL"), "LES");
+  assert.equal(recentYears().length, 8);
+});
+
+test("records keep `l` in the fixed order and drop it when it names no language", () => {
+  const t = { i: "5", k: "m", t: "X", l: "SL", s: [[0, "a", "L8"]] };
+  assert.equal(titleRecords({ pre: PRE, img: IMG }, t)[0].data.l, "LS");
+  assert.equal("l" in titleRecords({ pre: PRE, img: IMG }, { ...t, l: "zz" })[0].data, false);
+});
+
+test("facets and gnames are kept on import and change with a chunk; a removed title leaves them", async () => {
+  const withL = (m, y, l) => ({ ...m, y, l });
+  const titles = [withL(mv(1, "Drama", 1), Y, "LS"), withL(mv(2, "Comedia"), 2005, "E"), withL(sr(3, "Drama, Acción", 1), Y - 1, "L"), withL(mv(4, "Drama"), 1980)];
+  const chunk = { titles: [{ i: "2", k: "m", t: "Peli 2", y: Y, l: "LE", ok: 1, g: "Comedia", p: [0, "2.jpg"] }], servers: [["4", null, null, 0, "m4", "L8", 0]] };
+  const a = install(titles);
+  await run();
+  let f = json(a.kino, "facets");
+  assert.deepEqual(f["k:m"], [["1"], ["4", "2"]]);
+  assert.deepEqual(f[`y:m:${Y}`], [["1"], []]);
+  assert.deepEqual(f["y:m:older"], [[], ["4"]]);
+  assert.deepEqual(f["l:m:L"], [["1"], []]);
+  assert.deepEqual(f["l:m:E"], [[], ["2"]]);
+  assert.deepEqual(f["l:s:L"], [["3"], []]);
+  assert.deepEqual(json(a.kino, "gnames"), ["Drama", "Acción", "Comedia"]);
+  const b = install(titles, { chunk });
+  await run();
+  f = json(b.kino, "facets");
+  assert.deepEqual(f["k:m"], [["2", "1"], []]);
+  assert.deepEqual(f[`y:m:${Y}`], [["2", "1"], []]);
+  assert.equal(f["y:m:2000s"], undefined);
+  assert.equal(f["y:m:older"], undefined, "title 4 left with its last server");
+  assert.deepEqual(f["l:m:E"], [["2"], []]);
+  const c = install(titles);
+  await run({ key, batch: 1, batches: 1 });
+  assert.equal(c.kino.storage.get("facets"), a.kino.storage.get("facets"), "same whatever the step size");
 });

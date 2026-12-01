@@ -58,12 +58,15 @@ const picture = (img, pic) => (Array.isArray(pic) && typeof img[pic[0]] === "str
 
 // ok: 1 when the title has a server verified in the last 30 days (absent when not); g: the display-ready, comma-separated
 // category and genres ("Anime, Acción, Aventura"). Both come from the catalog and change with it.
-const META = ["o", "y", "tm", "im", "g", "ok"];
+// l: the languages with an active server, letters in the fixed order "LES" (L latino, E castellano, S subtitulado); absent when unknown.
+const META = ["o", "y", "tm", "im", "g", "ok", "l"];
+const langs = (l) => (typeof l === "string" ? [..."LES"].filter((c) => l.includes(c)).join("") : "");
 
 function metaOf(doc, t) {
   const m = { i: String(t.i), k: t.k === "s" ? "s" : "m", t: t.t == null ? "" : t.t };
   for (const f of META) if (has(t[f])) m[f] = t[f];
   if (m.ok) m.ok = 1; else delete m.ok; // 1 or absent, whatever the file says
+  if (m.l !== undefined) { const l = langs(m.l); if (l) m.l = l; else delete m.l; }
   const p = picture(doc.img || [], t.p);
   const b = picture(doc.img || [], t.b);
   if (p) m.p = p;
@@ -136,6 +139,7 @@ export function titleRecord(meta, { vb = 0, eb = 0, keys = [], pages = 0 } = {})
   const data = { k: series ? "s" : "m", t: cut(meta.t == null ? "" : meta.t, MAX_TITLE) };
   for (const f of [...META, "p", "b"]) if (has(meta[f])) data[f] = meta[f];
   if (data.ok) data.ok = 1; else delete data.ok;
+  if (data.l !== undefined) { const l = langs(data.l); if (l) data.l = l; else delete data.l; }
   // a year is a number or a short text (a bad one would get the whole upsert call refused)
   if (!((typeof data.y === "number" && Number.isFinite(data.y)) || (typeof data.y === "string" && data.y.length <= 10))) delete data.y;
   const extra = [];

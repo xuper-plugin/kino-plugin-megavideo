@@ -20,6 +20,8 @@
 //   buckets, cats             what the tabs and rows are drawn from (lists.js): { key: [okIds, restIds] }, each part newest
 //                             first and cut to CAP; cats: { m, s: how many movies and series, Anime: n, ... } so the tabs
 //                             that have titles are known without reading the lists
+//   facets, gnames            the Explorar screen's lists (lists.js): { key: [okIds, restIds] } by kind, year and language,
+//                             each part cut to CAP_F; gnames: the 40 most populated genres (not categories)
 //   dropped, skipped          servers too big for a record, and malformed rows or servers left out (diagnostics)
 //
 // A step is bounded: either one download (kept, not opened), or one open and then up to `batches` upsert calls of
@@ -35,14 +37,14 @@
 
 import { fetchIndex, fetchFile, checkFile, openFile, FILE_TIMEOUT_MS } from "./release.js";
 import { titleRecords, titleRecord, chunkChanges, applyServers } from "./records.js";
-import { CATS, CAP, genresOf, bucketKeys, newest } from "./lists.js";
+import { CATS, CAP, CAP_F, genresOf, bucketKeys, facetKeys, newest } from "./lists.js";
 
 export const K = {
   schema: "schema", baseId: "baseId", seq: "seq", index: "index", indexAt: "indexAt",
   importBase: "importBase", importPart: "importPart", importCursor: "importCursor", importTotal: "importTotal",
   chunkSha: "chunkSha", chunkCursor: "chunkCursor", chunkRemove: "chunkRemove",
   stash: "stash", recentM: "recentM", recentS: "recentS", genres: "genres", titles: "titles",
-  dropped: "dropped", skipped: "skipped", refreshDue: "refreshDue", noSpace: "noSpace", buckets: "buckets", cats: "cats",
+  dropped: "dropped", skipped: "skipped", refreshDue: "refreshDue", noSpace: "noSpace", buckets: "buckets", cats: "cats", facets: "facets", gnames: "gnames",
 };
 
 const BATCH = 500; // kino.catalog's most per upsert / get / remove
@@ -107,16 +109,18 @@ function loadLists() {
   const g = parse(sGet(K.genres), {});
   const set = (raw) => new Set(Array.isArray(raw) ? raw.map(String) : []);
   const b = parse(sGet(K.buckets), {});
+  const f = parse(sGet(K.facets), {});
   return {
     M: set(parse(sGet(K.recentM), [])),
     S: set(parse(sGet(K.recentS), [])),
     G: new Map(Object.entries(g && typeof g === "object" ? g : {}).map(([name, ids]) => [name, set(ids)])),
     B: new Map(Object.entries(b && typeof b === "object" ? b : {}).map(([key, v]) => [key, { o: set(v && v[0]), r: set(v && v[1]) }])),
+    F: new Map(Object.entries(f && typeof f === "object" ? f : {}).map(([key, v]) => [key, { o: set(v && v[0]), r: set(v && v[1]) }])),
   };
 }
 
 /** `ok`: the title has a server verified lately (its ids go in the ok part of each bucket). */
-function listAdd(L, id, kind, g, ok) {
+function listAdd(L, id, kind, g, ok, y, l) {
   (kind === "s" ? L.S : L.M).add(id);
   for (const name of genresOf(g)) {
     let s = L.G.get(name);
@@ -128,6 +132,11 @@ function listAdd(L, id, kind, g, ok) {
     if (!b) L.B.set(key, (b = { o: new Set(), r: new Set() }));
     (ok ? b.o : b.r).add(id);
   }
+  for (const key of facetKeys(kind === "s" ? "s" : "m", y, l)) {
+    let b = L.F.get(key);
+    if (!b) L.F.set(key, (b = { o: new Set(), r: new Set() }));
+    (ok ? b.o : b.r).add(id);
+  }
 }
 
 function listDrop(L, id) {
@@ -135,6 +144,7 @@ function listDrop(L, id) {
   L.S.delete(id);
   for (const [name, s] of L.G) { s.delete(id); if (!s.size) L.G.delete(name); }
   for (const [key, b] of L.B) { b.o.delete(id); b.r.delete(id); if (!b.o.size && !b.r.size) L.B.delete(key); }
+  for (const [key, b] of L.F) { b.o.delete(id); b.r.delete(id); if (!b.o.size && !b.r.size) L.F.delete(key); }
 }
 
 function saveLists(L) {
@@ -155,6 +165,15 @@ function saveLists(L) {
     if (c && CATS.includes(c[1])) cats[c[1]] = (cats[c[1]] || 0) + b[key][0].length + b[key][1].length;
   }
   sSet(K.buckets, JSON.stringify(b));
+  const f = {};
+  for (const key of [...L.F.keys()].sort()) {
+    const v = L.F.get(key);
+    f[key] = [[...v.o].sort(newest).slice(0, CAP_F), [...v.r].sort(newest).slice(0, CAP_F)];
+    v.o = new Set(f[key][0]);
+    v.r = new Set(f[key][1]);
+  }
+  sSet(K.facets, JSON.stringify(f));
+  sSet(K.gnames, JSON.stringify([...L.G].filter(([n]) => !CATS.includes(n)).sort((a, c) => c[1].size - a[1].size || (a[0] < c[0] ? -1 : 1)).slice(0, 40).map(([n]) => n)));
   sSet(K.cats, JSON.stringify(cats));
   sSet(K.titles, L.M.size + L.S.size);
 }
@@ -270,7 +289,7 @@ async function needsBase(ix) {
 async function startBase(ix) {
   await kino.catalog.clear();
   dropStash();
-  for (const k of [K.seq, K.baseId, K.schema, K.recentM, K.recentS, K.genres, K.buckets, K.cats, K.titles, K.chunkSha, K.chunkCursor, K.chunkRemove]) sDel(k);
+  for (const k of [K.seq, K.baseId, K.schema, K.recentM, K.recentS, K.genres, K.buckets, K.cats, K.facets, K.gnames, K.titles, K.chunkSha, K.chunkCursor, K.chunkRemove]) sDel(k);
   sSet(K.importPart, 0);
   sSet(K.importCursor, 0);
   sSet(K.importTotal, titlesIn(ix.base.parts, ix.base.parts.length));
@@ -336,7 +355,7 @@ async function importStep(ix, o) {
       for (let a = 0; a < records.length; a += o.batch) { await upsert(records.slice(a, a + o.batch)); n++; o.m.calls++; }
       o.m.upsert += Date.now() - u0;
       o.m.records += records.length;
-      for (const t of added) listAdd(L, String(t.i), t.k === "s" ? "s" : "m", t.g, t.ok);
+      for (const t of added) listAdd(L, String(t.i), t.k === "s" ? "s" : "m", t.g, t.ok, t.y, t.l);
       cursor = j;
       unsaved.dropped += stats.dropped || 0;
       unsaved.skipped += stats.skipped || 0;
@@ -419,7 +438,7 @@ async function buildTitles(slice, metaById, serversOf) {
     }
     const keys = series ? (touched ? res.keys[id] || [] : storedKeys(od, id, pages)) : [];
     const t = titleRecord({ ...meta, i: id, k: series ? "s" : "m" }, series ? { eb: count, keys, pages: pagesBefore } : { vb: count, pages: pagesBefore });
-    out.push({ id, records: [...(writes.get(id) || []), ...t.records], remove: [...remove, ...t.remove], kind: series ? "s" : "m", g: meta.g, ok: meta.ok });
+    out.push({ id, records: [...(writes.get(id) || []), ...t.records], remove: [...remove, ...t.remove], kind: series ? "s" : "m", g: meta.g, ok: meta.ok, y: meta.y, l: meta.l });
   }
   return { out, dropped: res.dropped, skipped: res.skipped };
 }
@@ -478,7 +497,7 @@ async function chunkStep(ix, c, o) {
       for (const t of group) {
         if (t.skip) continue;
         listDrop(L, t.id);
-        if (t.kind) listAdd(L, t.id, t.kind, t.g, t.ok);
+        if (t.kind) listAdd(L, t.id, t.kind, t.g, t.ok, t.y, t.l);
       }
       cursor += group.length;
       if (!savedAt || Date.now() - savedAt >= SAVE_MS) save();
