@@ -351,23 +351,29 @@ test("a cut anywhere while a chunk is written: the next steps end with the same 
   }
 });
 
-test("ensureFresh reads the index at most once every 6 hours, unless forced", async () => {
+test("ensureFresh reads the index at most once every 6 hours, unless forced (the screen's own reads, with the curated rows, every 30 minutes)", async () => {
   const { rel } = published();
   kinoFor(rel);
-  await ensureFresh();
-  await ensureFresh();
+  await ensureFresh({ home: false });
+  await ensureFresh({ home: false });
   assert.deepEqual(rel.fetches, { "index.json": 1 });
   await ensureFresh({ force: true });
   assert.deepEqual(rel.fetches, { "index.json": 2 });
   const real = Date.now;
   Date.now = () => real() + 5 * 3600e3;
-  try { await ensureFresh(); } finally { Date.now = real; }
+  try { await ensureFresh({ home: false }); } finally { Date.now = real; }
   assert.deepEqual(rel.fetches, { "index.json": 2 });
   Date.now = () => real() + 6 * 3600e3 + 1000;
-  try { await ensureFresh(); } finally { Date.now = real; }
+  try { await ensureFresh({ home: false }); } finally { Date.now = real; }
   assert.deepEqual(rel.fetches, { "index.json": 3 });
+  // the screen's read (home: true) is due after 30 minutes, not before
+  await ensureFresh();
+  assert.deepEqual(rel.fetches, { "index.json": 3 }, "just read");
+  Date.now = () => real() + 6 * 3600e3 + 1000 + 31 * 60e3;
+  try { await ensureFresh(); } finally { Date.now = real; }
+  assert.deepEqual(rel.fetches, { "index.json": 4 });
   await step(SMALL);
-  assert.equal(rel.fetches["index.json"], 3);
+  assert.equal(rel.fetches["index.json"], 4);
 });
 
 // ---- the step's budget starts with the step; a step cut anywhere keeps its finished groups ----

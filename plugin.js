@@ -521,6 +521,8 @@ var LISTS_V = 3;
 var SAFETY_MS = 2e3;
 var STEP_LIMIT_MS = 17e3;
 var OPEN_ROOM_MS = 5e3;
+var HOME_INDEX_MS = 30 * 60 * 1e3;
+var HOME_LOGOS_RETRY_MS = 10 * 60 * 1e3;
 var MIN_FILE_MS = 3e3;
 var SLICE = 100;
 var SAVE_MS = 2e3;
@@ -586,7 +588,11 @@ async function readHome(ix, key, deadline = 0) {
 var reinstallDue = () => sGet(K.seq) != null && sGet(K.importBase) == null && sGet(K.listsV) !== String(LISTS_V);
 async function ensureFresh({ force = false, timeoutMs = 0, key, home: home2 = true, deadline = 0 } = {}) {
   const at = int(sGet(K.indexAt));
-  if (!force && sGet(K.refreshDue) == null && !reinstallDue() && at && Date.now() - at < REFRESH_MS) {
+  const kept = home2 ? parse(sGet(K.home), null) : null;
+  const logosOwed = !!kept && !kept.logos && Date.now() - int(sGet("homeLogosTry")) > HOME_LOGOS_RETRY_MS;
+  if (logosOwed) sSet("homeLogosTry", Date.now());
+  const maxAge = home2 ? Math.min(REFRESH_MS, HOME_INDEX_MS) : REFRESH_MS;
+  if (!force && sGet(K.refreshDue) == null && !reinstallDue() && !logosOwed && at && Date.now() - at < maxAge) {
     if (home2) {
       const ix = storedIndex();
       if (ix) await readHome(ix, key, deadline);

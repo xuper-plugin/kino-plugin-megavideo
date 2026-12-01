@@ -58,6 +58,8 @@ export const LISTS_V = 3;
 const SAFETY_MS = 2000; // a step's work ends this long before its deadline
 const STEP_LIMIT_MS = 17000; // a download ends (or fails) by this long after the step's start: inside Kino's 20 s
 const OPEN_ROOM_MS = 5000; // opening a kept part (read, decrypt, unzip, parse) is not started with less of the event than this left
+const HOME_INDEX_MS = 30 * 60 * 1000; // the screen reads the index again after this (the heavy work keeps REFRESH_MS)
+const HOME_LOGOS_RETRY_MS = 10 * 60 * 1000;
 const MIN_FILE_MS = 3000; // the least time a download is given
 const SLICE = 100; // chunk titles read from kino.catalog at a time
 const SAVE_MS = 2000; // the lists and the cursor are written after the first group, then at most this often (and at the step's end)
@@ -135,7 +137,13 @@ const reinstallDue = () => sGet(K.seq) != null && sGet(K.importBase) == null && 
  */
 export async function ensureFresh({ force = false, timeoutMs = 0, key, home = true, deadline = 0 } = {}) {
   const at = int(sGet(K.indexAt));
-  if (!force && sGet(K.refreshDue) == null && !reinstallDue() && at && Date.now() - at < REFRESH_MS) {
+  // The screen's own reads (home: true) also keep the curated rows near: the index is a ~7 KB read, so it is read again after 30
+  // minutes, and at once (tried at most every 10 minutes) while the stored rows lack `logos` (a copy kept by an older plugin).
+  const kept = home ? parse(sGet(K.home), null) : null;
+  const logosOwed = !!kept && !kept.logos && Date.now() - int(sGet("homeLogosTry")) > HOME_LOGOS_RETRY_MS;
+  if (logosOwed) sSet("homeLogosTry", Date.now());
+  const maxAge = home ? Math.min(REFRESH_MS, HOME_INDEX_MS) : REFRESH_MS;
+  if (!force && sGet(K.refreshDue) == null && !reinstallDue() && !logosOwed && at && Date.now() - at < maxAge) {
     // the index is fresh, but the curated rows it names may still be owed (a failed download, or resolve skipped it)
     if (home) { const ix = storedIndex(); if (ix) await readHome(ix, key, deadline); }
     return true;
