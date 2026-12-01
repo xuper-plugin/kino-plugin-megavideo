@@ -443,9 +443,12 @@ function gateBar() {
 }
 
 const int = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.trunc(n) : 0; };
-/** The gate's timer event: Retry gives it a new name, as Kino switches a timer off (by name) after 3 failed ticks. */
-const tickEvent = (state) => (int(state.syncGen) > 0 ? `syncTick:${int(state.syncGen)}` : "syncTick");
-const isTick = (name) => /^syncTick(:\d+)?$/.test(String(name));
+/**
+ * The gate's timer event: Retry gives it a new name, as Kino switches a timer off (by name) after 3 failed ticks. A name
+ * is ^[A-Za-z0-9._~-]{1,128}$ (Kino drops any other, and the timer with it): "syncTick", then "syncTick.<n>".
+ */
+const tickEvent = (state) => (int(state.syncGen) > 0 ? `syncTick.${int(state.syncGen)}` : "syncTick");
+const isTick = (name) => /^syncTick([.-]\d+)?$/.test(String(name));
 
 /**
  * The catalog gate: "Preparando el catálogo… N %" with sync's step ticking on a timer, or Retry when a step failed. A
@@ -519,9 +522,10 @@ export async function screenEvent(ev) {
         const gate = (label) => ({ state: { syncing: true, syncFailed: false, catchUp: false, progress: progressNow(), ...(label ? { label } : {}) } });
         if (!status().ready) return gate();
         try {
-          try { await ensureFresh(); } catch (e) { try { kino.log("refresh failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ } }
+          let tried = false; // one index read per tick at most: ensureFresh reads it when stale or owed, then step does not
+          try { await ensureFresh(); tried = true; } catch (e) { try { kino.log("refresh failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ } }
           const seq = kino.storage.get("seq");
-          const r = await step({ budgetMs: CATCHUP_BUDGET_MS });
+          const r = await step({ budgetMs: CATCHUP_BUDGET_MS, indexTried: tried });
           if (!status().ready) return gate(r.label); // the step started a new base: the gate's ticks finish it
           if (!r.done) return { state: { catchUp: true } };
           if (kino.storage.get("seq") === seq) return { state: { catchUp: false } };

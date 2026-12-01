@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
+import { checkScreenTree } from "../sdk/screen.mjs";
 import { key, release } from "./helpers.mjs";
 import { screen, screenEvent, setupStatus, setupRun, settingsStatus, section } from "../src/plugin.js";
 
@@ -289,11 +290,15 @@ test("while preparing the gate keeps a Retry; Retry renames the timer (Kino swit
   const s1 = { ...state, ...again.state };
   assert.equal(s1.syncing, true);
   const t1 = await screen({ state: s1, device: "phone", installed, route: main });
-  assert.deepEqual(t1.every, [{ ms: 1000, event: "syncTick:1" }]);
-  const tick = await screenEvent({ name: "syncTick:1", state: s1, route: main, device: "phone" });
+  // as Kino reads it: an event name is ^[A-Za-z0-9._~-]{1,128}$, a bad one is dropped (no timer at all)
+  const checked = checkScreenTree(t1);
+  assert.deepEqual(checked.every, [{ ms: 1000, event: "syncTick.1" }], checked.dropped.join(" | "));
+  assert.ok(!checked.dropped.some((l) => /every/.test(l)), checked.dropped.join(" | "));
+  assert.deepEqual(checkScreenTree(t0).every, [{ ms: 1000, event: "syncTick" }]);
+  const tick = await screenEvent({ name: "syncTick.1", state: s1, route: main, device: "phone" });
   assert.ok(tick.state && typeof tick.state.progress === "number", "the renamed tick steps");
   const s2 = { ...s1, ...(await screenEvent({ name: "download", state: s1, route: main })).state };
-  assert.deepEqual((await screen({ state: s2, device: "phone", installed, route: main })).every, [{ ms: 1000, event: "syncTick:2" }]);
+  assert.deepEqual(checkScreenTree(await screen({ state: s2, device: "phone", installed, route: main })).every, [{ ms: 1000, event: "syncTick.2" }]);
 });
 
 test("a tab's genre row opens that genre in that kind (browse:genre:m:<name> / browse:genre:s:<name>)", async () => {
@@ -329,4 +334,15 @@ test("the catch-up step is short (3 s): a big chunk takes several ticks and the 
     assert.equal(kino.storage.get("chunkCursor"), "200", "two calls of 100 titles in 3 s (10 s would do five)");
   } finally { Date.now = real; }
   assert.ok(part);
+});
+
+test("a catch-up tick reads the index at most once, even with a read owed and the index not answering", async () => {
+  const { kino, rel } = fresh();
+  const state = (await tickUntilReady((await open()).state)).state;
+  kino.storage.set("refreshDue", "1");
+  let reads = 0;
+  globalThis.kino = { ...kino, fetch: async (u, o) => { if (String(u).endsWith("index.json")) { reads++; throw Object.assign(new Error("timeout"), { code: "timeout" }); } return kino.fetch(u, o); } };
+  await screenEvent({ name: "catchUp", state, route: main, device: "phone" });
+  assert.equal(reads, 1);
+  assert.ok(rel);
 });

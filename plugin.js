@@ -429,7 +429,7 @@ async function upsert(records) {
   try {
     await kino.catalog.upsert(records);
   } catch (e) {
-    if (e && (e.code === "limit" || e.code === "too_large")) throw fail2("no_space", String(e.message || e.code));
+    if (e && e.code === "limit" && /free space/i.test(String(e.message || ""))) throw fail2("no_space", String(e.message));
     throw e;
   }
 }
@@ -720,10 +720,10 @@ async function step(opts = {}) {
     batches: Math.max(1, int(opts.batches) || BATCHES),
     budget: Math.max(1, Math.min(BUDGET_MS, int(opts.budgetMs) || BUDGET_MS))
   };
-  if (sGet(K.refreshDue) != null) await readIndex();
-  const ix = storedIndex() || await readIndex();
-  if (!ix) throw fail2("unavailable", "catalog index unavailable");
   try {
+    if (!opts.indexTried && sGet(K.refreshDue) != null) await readIndex();
+    const ix = storedIndex() || (opts.indexTried ? null : await readIndex());
+    if (!ix) throw fail2("unavailable", "catalog index unavailable");
     const importing = sGet(K.importBase);
     let r;
     if (importing != null ? importing !== String(ix.base.id) : await needsBase(ix)) await startBase(ix);
@@ -740,6 +740,7 @@ async function step(opts = {}) {
       sDel(K.indexAt);
     }
     if (e && e.code === "no_space") sSet(K.noSpace, 1);
+    else if (sGet(K.noSpace) != null) sDel(K.noSpace);
     throw e;
   }
 }
@@ -1992,8 +1993,8 @@ var int2 = (v) => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.trunc(n) : 0;
 };
-var tickEvent = (state) => int2(state.syncGen) > 0 ? `syncTick:${int2(state.syncGen)}` : "syncTick";
-var isTick = (name) => /^syncTick(:\d+)?$/.test(String(name));
+var tickEvent = (state) => int2(state.syncGen) > 0 ? `syncTick.${int2(state.syncGen)}` : "syncTick";
+var isTick = (name) => /^syncTick([.-]\d+)?$/.test(String(name));
 function gateView2(state, device, phase) {
   const children = [
     { type: "Text", text: "MegaVideo", style: "h1" },
@@ -2051,8 +2052,10 @@ async function screenEvent(ev) {
         const gate = (label2) => ({ state: { syncing: true, syncFailed: false, catchUp: false, progress: progressNow(), ...label2 ? { label: label2 } : {} } });
         if (!status().ready) return gate();
         try {
+          let tried = false;
           try {
             await ensureFresh();
+            tried = true;
           } catch (e) {
             try {
               kino.log("refresh failed: " + (e && (e.code || e.message) || e));
@@ -2060,7 +2063,7 @@ async function screenEvent(ev) {
             }
           }
           const seq = kino.storage.get("seq");
-          const r = await step({ budgetMs: CATCHUP_BUDGET_MS });
+          const r = await step({ budgetMs: CATCHUP_BUDGET_MS, indexTried: tried });
           if (!status().ready) return gate(r.label);
           if (!r.done) return { state: { catchUp: true } };
           if (kino.storage.get("seq") === seq) return { state: { catchUp: false } };

@@ -660,3 +660,42 @@ test("shrink: a cut after a write, then the open chunk grows (new sha): the ids 
     assert.deepEqual(lists(k), lists(ck));
   }
 });
+
+test("only Kino's low-space refusal is no_space: too_large and a full catalog are real failures", async () => {
+  const { rel } = published();
+  const k = kinoFor(rel);
+  await step(SMALL); // download only
+  const refuse = (code, message) => { globalThis.kino = { ...k, catalog: { ...k.catalog, upsert: async () => { throw Object.assign(new Error(message), { code }); } } }; };
+  refuse("too_large", "kino.catalog.upsert: an item's data is over 4096 bytes");
+  await assert.rejects(step(SMALL), (e) => e.code === "too_large");
+  refuse("limit", "kino.catalog.upsert: the catalog is full (1000000 items)");
+  await assert.rejects(step(SMALL), (e) => e.code === "limit");
+  assert.equal(status().noSpace, false);
+  refuse("limit", "kino.catalog.upsert: the device is low on free space (catalogLarge needs 500 MiB free)");
+  await assert.rejects(step(SMALL), (e) => e.code === "no_space");
+  assert.equal(status().noSpace, true);
+});
+
+test("noSpace goes when a later step fails for another reason (offline), so setup does not keep saying free up space", async () => {
+  const { rel } = published();
+  const k = kinoFor(rel);
+  await step(SMALL);
+  globalThis.kino = { ...k, catalog: { ...k.catalog, upsert: async () => { throw Object.assign(new Error("kino.catalog.upsert: the device is low on free space (catalogLarge needs 500 MiB free)"), { code: "limit" }); } } };
+  await assert.rejects(step(SMALL), (e) => e.code === "no_space");
+  assert.equal(status().noSpace, true);
+  k.storage.remove("index");
+  globalThis.kino = { ...k, fetch: async () => { throw Object.assign(new Error("offline"), { code: "network" }); } };
+  await assert.rejects(step(SMALL), (e) => e.code === "unavailable");
+  assert.equal(status().noSpace, false);
+});
+
+test("step({ indexTried }) skips the owed read: the caller (catch-up) just tried the index", async () => {
+  const { rel } = published();
+  const k = kinoFor(rel);
+  await untilDone();
+  rel.reset();
+  markRefreshDue();
+  await step({ ...SMALL, indexTried: true });
+  assert.equal(rel.fetches["index.json"], undefined);
+  assert.equal(k.storage.get("refreshDue"), "1");
+});

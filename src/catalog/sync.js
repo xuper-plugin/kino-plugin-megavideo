@@ -146,10 +146,13 @@ async function getAll(ids) {
   for (let a = 0; a < ids.length; a += BATCH) out.push(...(await kino.catalog.get(ids.slice(a, a + BATCH))));
   return out;
 }
-/** kino.catalog.upsert; a refusal for low free space (limit, too_large) is `no_space`. */
+/**
+ * kino.catalog.upsert; Kino's refusal for low free space (code limit, its message naming free space: catalogLarge needs
+ * 500 MiB) is `no_space`. Any other limit (a full catalog) or too_large is a real failure and passes as it is.
+ */
 async function upsert(records) {
   try { await kino.catalog.upsert(records); } catch (e) {
-    if (e && (e.code === "limit" || e.code === "too_large")) throw fail("no_space", String(e.message || e.code));
+    if (e && e.code === "limit" && /free space/i.test(String(e.message || ""))) throw fail("no_space", String(e.message));
     throw e;
   }
 }
@@ -454,9 +457,10 @@ async function chunkStep(ix, c, o) {
  * not the one named (bad_hash) or is gone (404) drops the index, so the next step reads it again. A download that only
  * failed (offline, timeout, a server error) keeps the index: what is already kept is still applied offline.
  * A step refused for low free space throws `no_space` (status().noSpace until a step works again).
- * @param {{key?:string, batch?:number, batches?:number, budgetMs?:number}} [opts] key: hex AES key (tests); batch (≤ 500
- *   records per upsert call) and batches (calls per step) bound the step, besides its time budget; budgetMs: a shorter
- *   budget than the usual 10 s (the screen's catch-up asks 3 s, so the person's taps never wait long).
+ * @param {{key?:string, batch?:number, batches?:number, budgetMs?:number, indexTried?:boolean}} [opts] key: hex AES key
+ *   (tests); batch (≤ 500 records per upsert call) and batches (calls per step) bound the step, besides its time budget;
+ *   budgetMs: a shorter budget than the usual 10 s (the screen's catch-up asks 3 s, so the person's taps never wait long);
+ *   indexTried: the caller has just tried the index (ensureFresh), so this step never reads it again (one read per tick).
  * @returns {Promise<{done:boolean, progress:number, label:string}>}
  */
 export async function step(opts = {}) {
@@ -467,10 +471,10 @@ export async function step(opts = {}) {
     batches: Math.max(1, int(opts.batches) || BATCHES),
     budget: Math.max(1, Math.min(BUDGET_MS, int(opts.budgetMs) || BUDGET_MS)),
   };
-  if (sGet(K.refreshDue) != null) await readIndex(); // owed by resolve; offline, the stored index goes on
-  const ix = storedIndex() || (await readIndex());
-  if (!ix) throw fail("unavailable", "catalog index unavailable");
   try {
+    if (!opts.indexTried && sGet(K.refreshDue) != null) await readIndex(); // owed by resolve; offline, the stored index goes on
+    const ix = storedIndex() || (opts.indexTried ? null : await readIndex());
+    if (!ix) throw fail("unavailable", "catalog index unavailable");
     const importing = sGet(K.importBase);
     let r;
     if (importing != null ? importing !== String(ix.base.id) : await needsBase(ix)) await startBase(ix);
@@ -484,6 +488,7 @@ export async function step(opts = {}) {
   } catch (e) {
     if (e && (e.code === "bad_hash" || (e.code === "download_failed" && e.status === 404))) { sDel(K.index); sDel(K.indexAt); }
     if (e && e.code === "no_space") sSet(K.noSpace, 1);
+    else if (sGet(K.noSpace) != null) sDel(K.noSpace); // failing for another reason now (offline): no longer "free up space"
     throw e;
   }
 }
