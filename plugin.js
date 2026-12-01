@@ -2887,14 +2887,9 @@ var T2 = {
     noStreams: "Este t\xEDtulo no tiene una copia que cargue ahora.",
     needResolver: "Para reproducir, abre MegaVideo desde el men\xFA e instala el motor de reproducci\xF3n que te pedir\xE1.",
     notFound: "No encontramos ese t\xEDtulo.",
-    tabMovies: "Pel\xEDculas",
-    tabSeries: "Series",
-    catMovies: "Pel\xEDculas",
-    catSeries: "Series",
     gateIntro: "Pel\xEDculas y series de muchas fuentes en un solo cat\xE1logo.",
     preparing: (pct) => `Preparando el cat\xE1logo\u2026 ${pct} %`,
     preparingStart: "Preparando el cat\xE1logo\u2026",
-    importing: (pct) => `Importando cat\xE1logo\u2026 ${pct} %`,
     retryLabel: "Reintentar",
     prepareFailed: "No se pudo preparar el cat\xE1logo; reintenta",
     setupMissing: "Cat\xE1logo sin preparar",
@@ -2910,14 +2905,9 @@ var T2 = {
     noStreams: "This title has no copy that loads right now.",
     needResolver: "To play, open MegaVideo from the menu and install the playback engine it asks for.",
     notFound: "We could not find that title.",
-    tabMovies: "Movies",
-    tabSeries: "Series",
-    catMovies: "Movies",
-    catSeries: "Series",
     gateIntro: "Movies and series from many sources in a single catalog.",
     preparing: (pct) => `Preparing the catalog\u2026 ${pct} %`,
     preparingStart: "Preparing the catalog\u2026",
-    importing: (pct) => `Importing catalog\u2026 ${pct} %`,
     retryLabel: "Retry",
     prepareFailed: "The catalog could not be prepared; try again",
     setupMissing: "Catalog not prepared",
@@ -3497,8 +3487,6 @@ async function screenEvent(ev) {
         if (!r.done && !status().usable) return { state: { syncing: true, progress: r.progress, label: r.label } };
         return ready(ev, { syncing: false, syncFailed: false, progress: status().ready ? 1 : progressNow(), catchUp: !r.done, ...importFlags() });
       }
-      case "explore":
-        return { route: { push: "explore" }, state: { ex: exState(ev && ev.state) } };
       case "exLoad":
         return exPatch(exState(ev && ev.state));
       case "exMore": {

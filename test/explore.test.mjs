@@ -53,7 +53,7 @@ const nodes = (t, out = []) => {
 const ev = (name, state, extra = {}) => ({ name, state, route: explore, device: "phone", ...extra });
 /** Opens Explorar from the main screen and returns the state. */
 async function open(plugin) {
-  const r = await plugin.screenEvent({ name: "explore", state: { ready: true }, route: main, device: "phone" });
+  const r = await plugin.screenEvent({ name: "nav.explore", state: { ready: true }, route: main, device: "phone" });
   assert.deepEqual(r.route, { push: "explore" });
   const first = { ready: true, ...r.state };
   assert.ok(!grid(await draw(plugin, first)), "the page opens at once, loading");

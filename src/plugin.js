@@ -5,15 +5,15 @@
 //
 // Refs:  m:<id>  a movie        s:<id>  a series        e:<id>:<season>:<episode>  one episode
 //        c:m:<id>:<h>  or  c:e:<id>:<season>:<episode>:<h>   one copy (h = a short hash of its URL) as an alternative
-//        browse:recent | browse:recentTv | browse:genre:<name> (both kinds) | browse:genre:m:<name> | browse:genre:s:<name>
-//        (one kind: a movies or series tab's row, or a category's Películas / Series) | browse:genre:c:<Category>:<name> (a
-//        genre inside a category tab)
+//        browse:recent | browse:recentTv | browse:h:<m|s|a>:<row> (a curated row) | browse:g:<m|s|a|c<cat>>:<genre code> (one kind,
+//        both, or a genre inside a category); the first refs by name (browse:genre:<name>, browse:genre:m|s:<name>,
+//        browse:genre:c:<Category>:<name>) still answer
 // Docs: https://kinotvapp.github.io/kino-plugins/
 
 import { ensureFresh, step, status, markRefreshDue } from "./catalog/sync.js";
 import { FILE_TIMEOUT_MS } from "./catalog/release.js";
-import { CATS, kindKey, merge, pick } from "./catalog/lists.js";
-import { isCat, isCode, nameOf, codesOf, codeOfName } from "./genres.js";
+import { CATS, kindKey, merge } from "./catalog/lists.js";
+import { isCat, isCode, nameOf, codeOfName } from "./genres.js";
 import { exOf, matches, sorted, exploreTree, EX_MAX, DEFAULT as EX_DEFAULT } from "./explore.js";
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
@@ -35,14 +35,9 @@ const T = {
     noStreams: "Este título no tiene una copia que cargue ahora.",
     needResolver: "Para reproducir, abre MegaVideo desde el menú e instala el motor de reproducción que te pedirá.",
     notFound: "No encontramos ese título.",
-    tabMovies: "Películas",
-    tabSeries: "Series",
-    catMovies: "Películas",
-    catSeries: "Series",
     gateIntro: "Películas y series de muchas fuentes en un solo catálogo.",
     preparing: (pct) => `Preparando el catálogo… ${pct} %`,
     preparingStart: "Preparando el catálogo…",
-    importing: (pct) => `Importando catálogo… ${pct} %`,
     retryLabel: "Reintentar",
     prepareFailed: "No se pudo preparar el catálogo; reintenta",
     setupMissing: "Catálogo sin preparar",
@@ -58,14 +53,9 @@ const T = {
     noStreams: "This title has no copy that loads right now.",
     needResolver: "To play, open MegaVideo from the menu and install the playback engine it asks for.",
     notFound: "We could not find that title.",
-    tabMovies: "Movies",
-    tabSeries: "Series",
-    catMovies: "Movies",
-    catSeries: "Series",
     gateIntro: "Movies and series from many sources in a single catalog.",
     preparing: (pct) => `Preparing the catalog… ${pct} %`,
     preparingStart: "Preparing the catalog…",
-    importing: (pct) => `Importing catalog… ${pct} %`,
     retryLabel: "Retry",
     prepareFailed: "The catalog could not be prepared; try again",
     setupMissing: "Catalog not prepared",
@@ -691,9 +681,6 @@ export async function screenEvent(ev) {
         if (!r.done && !status().usable) return { state: { syncing: true, progress: r.progress, label: r.label } };
         return ready(ev, { syncing: false, syncFailed: false, progress: status().ready ? 1 : progressNow(), catchUp: !r.done, ...importFlags() });
       }
-      case "explore":
-        // the page opens at once (a loading state); its timer reads the results
-        return { route: { push: "explore" }, state: { ex: exState(ev && ev.state) } };
       case "exLoad":
         return exPatch(exState(ev && ev.state));
       case "exMore": {

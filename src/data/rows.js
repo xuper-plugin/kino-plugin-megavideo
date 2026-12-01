@@ -10,7 +10,7 @@ export const MIN_GENRE = 3; // a genre row needs at least this many titles
 export const GET_BATCH = 500; // kino.catalog.get's most ids per call
 export const HOME_ROW = 12; // titles in a row
 export const MIN_OK = 6; // a row with fewer verified titles is completed with the newest of the rest
-export const SLIDES = 8; // slides asked of std (it shows as many as its MAX_SLIDES allows)
+export const SLIDES = 8; // slides kept from the candidates (the hero shows at most 5)
 export const SLIDE_CANDIDATES = 24; // of each kind (ok, then the rest) read to find the slides with a backdrop
 export const FAILED_KEY = "noCopy"; // [[title id, when]] the titles whose copies all failed on this phone
 export const FAILED_DAYS = 7;
@@ -92,9 +92,6 @@ export function card(m) {
 }
 
 export const cards = async (ids) => (await titles(ids)).map(card);
-
-// ---- rows: what the tabs and Kino's home draw ----
-
 
 // ---- the curated rows (index.home, kept by sync): Tendencias, Nuevos capítulos, Estrenos, Las más vistas ----
 

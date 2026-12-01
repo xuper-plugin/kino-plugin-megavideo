@@ -31,10 +31,6 @@ export function exOf(raw, genres = [], now = Date.now()) {
   };
 }
 
-/** What the results depend on (not how many are shown). */
-export const sigOf = (ex) => JSON.stringify([ex.k, ex.c, ex.g, ex.y, ex.l, ex.v, ex.o]);
-/** True when no filter is set (the order does not filter). */
-export const isOpen = (ex) => !ex.c && !ex.g && !ex.y && !ex.l && !ex.v;
 
 /** Does a title record (`m`: k, y, g, l, ok) pass the filters? */
 export function matches(m, ex) {
