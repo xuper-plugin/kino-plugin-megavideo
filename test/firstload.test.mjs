@@ -210,3 +210,14 @@ test("a gate tick whose step fails once the rows can be drawn answers the tabs, 
   assert.ok(!r.state.syncFailed);
   assert.equal(r.state.catchUp, true);
 });
+
+test("a step with little of its event left does not open the part it has kept (the next, whole event does)", async () => {
+  fresh({ parts: 3, per: 6 });
+  await step({ key }); // downloads the first part and keeps it
+  const before = status().cursor;
+  assert.equal(before, 0, "kept, not opened");
+  await step({ key, deadline: Date.now() + 3000 }); // 3 s left: less than opening it needs
+  assert.equal(status().cursor, 0, "still not opened");
+  await step({ key });
+  assert.ok(status().cursor > 0, "opened and imported by a step with its whole event");
+});

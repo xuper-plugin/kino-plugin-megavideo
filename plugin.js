@@ -511,6 +511,7 @@ var BUDGET_MS = 1e4;
 var LISTS_V = 3;
 var SAFETY_MS = 2e3;
 var STEP_LIMIT_MS = 17e3;
+var OPEN_ROOM_MS = 5e3;
 var MIN_FILE_MS = 3e3;
 var SLICE = 100;
 var SAVE_MS = 2e3;
@@ -728,6 +729,7 @@ async function openKept(file, o) {
     held = { sha: file.sha256, doc, stashed };
     return doc;
   };
+  if (o.deadline - Date.now() < OPEN_ROOM_MS && parse(sGet(K.stash), null)?.sha === file.sha256) return null;
   const kept = { body: stashedBody(file.sha256) };
   if (kept.body != null) {
     try {

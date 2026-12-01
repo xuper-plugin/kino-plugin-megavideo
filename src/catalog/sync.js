@@ -57,6 +57,7 @@ const BUDGET_MS = 10000; // the whole step, from its very start, opening the sto
 export const LISTS_V = 3;
 const SAFETY_MS = 2000; // a step's work ends this long before its deadline
 const STEP_LIMIT_MS = 17000; // a download ends (or fails) by this long after the step's start: inside Kino's 20 s
+const OPEN_ROOM_MS = 5000; // opening a kept part (read, decrypt, unzip, parse) is not started with less of the event than this left
 const MIN_FILE_MS = 3000; // the least time a download is given
 const SLICE = 100; // chunk titles read from kino.catalog at a time
 const SAVE_MS = 2000; // the lists and the cursor are written after the first group, then at most this often (and at the step's end)
@@ -300,6 +301,8 @@ async function openKept(file, o) {
   }
   const keep = (doc, stashed) => { held = { sha: file.sha256, doc, stashed }; return doc; };
   // the body goes to openFile in a box, so no variable here keeps it alive while it is decrypted, unzipped and parsed
+  // too little of the event left (a slow index read took it): the part stays kept and the next event opens it
+  if (o.deadline - Date.now() < OPEN_ROOM_MS && parse(sGet(K.stash), null)?.sha === file.sha256) return null;
   const kept = { body: stashedBody(file.sha256) };
   if (kept.body != null) {
     try { return keep(openFile(file, kept, { key: o.key }), true); } catch (e) { if (!e || e.code !== "bad_hash") throw e; }
