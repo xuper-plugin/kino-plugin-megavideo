@@ -8,10 +8,11 @@
 // The body is whatever the section draws; the sections themselves are state.section (see SECTIONS / navSection).
 import { caps } from "./caps.js";
 import { wordmark, WORDMARK_ASPECT } from "./brand.js";
+import { LOGO, LOGO_ASPECT } from "../logo.js";
 import { nameOf } from "../genres.js";
 
 const PILL_TOP = 8; // dp under the status bar
-const PILL_H = 40;
+const PILL_H = 48; // on Kino's size scale; the logo icon (40) and the wordmark (24) fit in it
 const SEARCH_RIGHT = 56; // dp from the edge (past the insets): Kino's 40 dp Close sits at the corner, Search to its left
 const TV_RIGHT = 96; // the nav stops short of Kino's Close
 const SIZES = [16, 24, 32, 40, 48, 64, 80, 96, 120, 160, 200, 240, 320, 400, 480, 560, 640]; // Kino's size scale (a `h` off it is dropped)
@@ -39,6 +40,11 @@ export const isSection = (id) => id === "menu" || (id !== "explore" && SECTIONS.
 
 const SEARCH = { go: { searchScreen: true } }; // Kino's own search screen, as the person's "send me to search"
 const twin = (es, en, k = "labelText") => ({ [k]: es, [k + "En"]: en });
+/** The logo icon and the wordmark side by side (two nodes: the caller spreads them into its row). */
+const lockup = (iconH, h, prefix = "") => [
+  { type: "Image", key: prefix ? prefix + "LogoIcon" : "logoIcon", url: LOGO, aspect: LOGO_ASPECT, fit: "contain", h: iconH, alt: "", altEn: "" },
+  { ...mark(h), key: prefix ? prefix + "Wordmark" : "wordmark" },
+];
 const mark = (h) => ({ type: "Image", key: "wordmark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h, alt: "MegaVideo", altEn: "MegaVideo" });
 const iconButton = (key, icon, es, en, onPressed) => ({ type: "IconButton", key, icon, ...twin(es, en), ...twin(es, en, "tooltip"), onPressed });
 
@@ -47,7 +53,7 @@ function pill(top, left) {
   return { type: "Row", key: "menuPill", gap: 4, crossAxisAlignment: "center", padding: { top: 0, bottom: 0, start: 12, end: 8 }, h: PILL_H,
     radius: "full", background: "surface", onTap: "nav.menu", ...twin("Menú", "Menu", "tooltip"),
     positioned: { top, left },
-    children: [mark(16), { type: "Icon", key: "pillChevron", name: "expand_more" }] };
+    children: [...lockup(40, 24), { type: "Icon", key: "pillChevron", name: "expand_more" }] };
 }
 
 /** The phone's Search: a round 40 dp holder (positioned) around the button, left of Kino's Close. */
@@ -62,7 +68,7 @@ function tvNav(section) {
   const s = (id) => SECTIONS.find((x) => x.id === id);
   const go = (id) => item(id, s(id).label, s(id).labelEn, "nav." + id);
   return { type: "Row", key: "tvNav", gap: 8, crossAxisAlignment: "center", children: [
-    { ...mark(24), key: "tvWordmark" },
+    ...lockup(40, 32, "tv"),
     go("home"), go("kind.m"), go("kind.s"), go("cat.1"), go("cat.2"), go("explore"),
     item("search", "Buscar", "Search", SEARCH),
     item("menu", "Más", "More", "nav.menu"),
@@ -102,7 +108,7 @@ export function shell(ctx, { section = "home", body, root = {}, inset = true, ba
   }
   const appBar = { type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false,
     leading: { type: "IconButton", key: "close", icon: "arrow_back", ...twin("Atrás", "Back"), onPressed: leading || root.onBack || { go: { close: true } } },
-    title: mark(24),
+    title: { type: "Row", key: "barTitle", gap: 8, crossAxisAlignment: "center", children: lockup(32, 32, "bar") },
     actions: [iconButton("menuButton", "list", "Menú", "Menu", "nav.menu"), iconButton("searchButton", "search", "Buscar", "Search", SEARCH),
       iconButton("settingsButton", "settings", "Ajustes", "Settings", "openSettings")] };
   return { type: "Scaffold", ...root, appBar, body: { type: "Column", key: "cine", children: nodes } };

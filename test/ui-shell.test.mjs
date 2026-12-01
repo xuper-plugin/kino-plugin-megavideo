@@ -12,6 +12,7 @@ import { checkScreenTree } from "../sdk/screen.mjs";
 import { key, release } from "./helpers.mjs";
 import { caps } from "../src/ui/caps.js";
 import { wordmark } from "../src/ui/brand.js";
+import { LOGO } from "../src/logo.js";
 import { shell, navSection, SECTIONS } from "../src/ui/shell.js";
 import { menuView } from "../src/ui/menu.js";
 import { screen, screenEvent } from "../src/plugin.js";
@@ -243,4 +244,24 @@ test("the section screens carry no std tab bar of their own", async () => {
   const state = await ready({ section: "kind.m" });
   const tree = await screen({ state, ...phoneCtx(true), installed, route: main });
   assert.ok(!nodes(tree).some((n) => n.type === "TabBar" || n.key === "tabsRow"));
+});
+
+test("the brand lockup: the logo icon (40 dp) and a bigger wordmark (24 dp) in the pill, in the degraded bar and in the TV nav; the pill stays in the top band", () => {
+  const pill = nodes(shell(phoneCtx(true), { section: "home", body: BODY })).find((n) => n.key === "menuPill");
+  assert.equal(pill.h, 48);
+  const [icon, mark] = pill.children;
+  assert.equal(icon.key, "logoIcon");
+  assert.equal(icon.url, LOGO);
+  assert.equal(icon.h, 40);
+  assert.equal(mark.h, 24, "1.5 times the old 16");
+  assert.ok(pill.h <= 56 && icon.h <= pill.h);
+  const holder = nodes(shell(phoneCtx(true), { section: "home", body: BODY })).find((n) => n.key === "searchHolder");
+  assert.equal(pos(holder).top, pos(pill).top, "Search on the pill's line");
+  const bar = nodes(shell(phoneCtx(false), { section: "home", body: BODY }).appBar.title);
+  assert.ok(bar.some((n) => n.url === LOGO) && bar.some((n) => n.url === wordmark()));
+  const tv = nodes(shell(tvCtx(true), { section: "home", body: BODY }));
+  assert.ok(tv.some((n) => n.key === "tvLogoIcon" && n.url === LOGO) && tv.some((n) => n.key === "tvWordmark" && n.h === 32));
+  for (const t of [shell(phoneCtx(true), { body: BODY }), shell(phoneCtx(false), { body: BODY }), shell(tvCtx(true), { body: BODY }), shell(tvCtx(false), { body: BODY })]) {
+    assert.deepEqual(checkScreenTree(t, "es", undefined, { apiVersion: 35 }).dropped, []);
+  }
 });
