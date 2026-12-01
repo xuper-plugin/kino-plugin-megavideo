@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { titleRecords, titleRecord, chunkChanges, applyServers } from "../src/catalog/records.js";
-import { INDEX_URL, fetchIndex, readFile } from "../src/catalog/release.js";
+import { INDEX_URL, fetchIndex, readFile, openFile } from "../src/catalog/release.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const bytes = (o) => Buffer.byteLength(JSON.stringify(o), "utf8");
@@ -231,4 +231,46 @@ test("readFile: verifies, decrypts, unzips; a changed byte is bad_hash without d
     await assert.rejects(readFile(file, { key: key.toString("hex") }), (e) => e.code === "bad_hash" && e.message === "bad_hash");
     assert.equal(decrypts, 1);
   } finally { delete globalThis.kino; }
+});
+
+test("openFile lets go of the sealed body and the gzip before the unzip and the parse (a part's copies never pile up)", async () => {
+  const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
+  const key = randomBytes(32);
+  const s = sealed(base, key);
+  const { kino } = createKino(manifest, {});
+  const box = { body: s.body.toString("base64") };
+  const seen = {};
+  globalThis.kino = { ...kino, crypto: { ...kino.crypto,
+    gunzip: (gz, o) => { seen.bodyAtGunzip = box.body; return kino.crypto.gunzip(gz, o); },
+  } };
+  const realParse = JSON.parse;
+  JSON.parse = (text, ...r) => { if (seen.bodyAtGunzip !== undefined && seen.bodyAtParse === undefined) seen.bodyAtParse = box.body; return realParse(text, ...r); };
+  try {
+    assert.deepEqual(openFile({ sha256: s.sha256, iv: s.iv }, box, { key: key.toString("hex") }), base);
+  } finally { JSON.parse = realParse; delete globalThis.kino; }
+  assert.equal(seen.bodyAtGunzip, null, "the sealed body is dropped once decrypted");
+  assert.equal(seen.bodyAtParse, null);
+  assert.equal(box.body, null);
+  // a plain string body still works (readFile, tests)
+  globalThis.kino = kino;
+  try { assert.deepEqual(openFile({ sha256: s.sha256, iv: s.iv }, s.body.toString("base64"), { key: key.toString("hex") }), base); }
+  finally { delete globalThis.kino; }
+});
+
+test("the index is read with an 8 s timeout and a file with 15 s at most (a step fails cleanly inside Kino's 20 s)", async () => {
+  const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
+  const key = randomBytes(32);
+  const s = sealed(base, key);
+  const fetchImpl = async (url) => String(url).endsWith("index.json")
+    ? new Response(JSON.stringify({ base: { id: 1 } }), { status: 200, headers: { "content-type": "application/json" } })
+    : new Response(s.body, { status: 200, headers: { "content-type": "application/octet-stream" } });
+  const { kino } = createKino(manifest, { fetchImpl });
+  const asked = [];
+  globalThis.kino = { ...kino, fetch: (url, o) => { asked.push([String(url).split("/").pop(), o && o.timeoutMs]); return kino.fetch(url, o); } };
+  try {
+    await fetchIndex();
+    await fetchIndex({ timeoutMs: 4000 });
+    await readFile({ url: "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/f.json.gz.enc", sha256: s.sha256, iv: s.iv }, { key: key.toString("hex") });
+  } finally { delete globalThis.kino; }
+  assert.deepEqual(asked, [["index.json", 8000], ["index.json", 4000], ["f.json.gz.enc", 15000]]);
 });

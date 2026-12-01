@@ -12,8 +12,11 @@ Every file is at `https://github.com/xuper-plugin/kino-plugin-megavideo/releases
 | File | What it is |
 |---|---|
 | `index.json` | What exists. Plain JSON. Always read first; uploaded last, so it only names files already there. |
-| `base-<id>-part-<nn>.json.gz.enc` | The whole catalog as of change `base.seq`: every playable title with its live servers, whole titles per part (≤ 4.5 MB, ≤ 14 MB unpacked). |
-| `chunk-<n>-<from>-<to>.json.gz.enc` | Every change numbered `from`..`to`, each in its current (absolute) state. The last chunk is open: it grows once a day and is uploaded under a new name (the old one is removed) until it passes ~1 MB, then it is sealed and never changes. |
+| `base-<id>-part-<nn>.json.gz.enc` | The whole catalog as of change `base.seq`: every playable title with its live servers, whole titles per part, many parts (each ≤ 3 MB unpacked, ≤ 1.2 MB sealed). |
+| `chunk-<n>-<from>-<to>.json.gz.enc` | Every change numbered `from`..`to`, each in its current (absolute) state (≤ 3 MB unpacked, ≤ 1.2 MB sealed). The last chunk is open: it grows once a day and is uploaded under a new name (the old one is removed) until it passes ~2.5 MB unpacked, then it is sealed and never changes. |
+
+Parts and chunks are kept small because the plugin opens one at a time inside Kino's 64 MB script heap (the unpacked
+text is held about twice while it is parsed). The plugin needs Kino 0.9.94 (`apiVersion` 35, for `catalogLarge`).
 
 `index.json`:
 
@@ -31,11 +34,11 @@ Every data file is its gzip encrypted with AES-256-GCM: a random 12-byte IV per 
 (`use: "cipher-key"`, sealed for this repository): only Kino opens it, and the plugin's code never sees it. Reading a file:
 
 ```js
-const r = await kino.fetch(file.url, { timeoutMs: 60000 });                       // ≤ 5 MB
+const r = await kino.fetch(file.url, { timeoutMs: 15000 });                       // ≤ 1.2 MB
 if (kino.crypto.hash("sha256", r.base64(), { inputEncoding: "base64" }) !== file.sha256) throw …;
 const gz = kino.crypto.decrypt("aes-256-gcm", { key: kino.secret("catalogKey"), iv: file.iv, ivEncoding: "hex",
   data: r.base64(), outputEncoding: "base64" });
-const doc = JSON.parse(kino.crypto.gunzip(gz));                                    // ≤ 15 MB unpacked
+const doc = JSON.parse(kino.crypto.gunzip(gz));                                    // ≤ 3 MB unpacked
 ```
 
 The seal only opens when the plugin is installed from this repository's default branch (not `@branch`, not a manifest
@@ -64,7 +67,8 @@ upstream kit still says 5 MB.
 - A published server is one the catalog believes plays, including one that failed for someone and is waiting for the
   catalog's own check; a reported link appears only after the catalog played it.
 
-Each file has its own `pre` and `img`: a part or a chunk is read alone.
+Each file has its own `pre` and `img`: a part or a chunk is read alone. Every part and chunk, unpacked, is at most ~3 MB
+(≤ 1.2 MB sealed); a big base is many parts.
 
 ### How the plugin keeps it (the same rule for every install)
 
