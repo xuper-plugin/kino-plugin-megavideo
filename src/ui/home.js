@@ -32,9 +32,13 @@ const railSkeleton = (n) => ({ type: "Column", key: "skel" + n, gap: 8, children
 export const sectionRoot = (state, section, waiting = false) => ({ ...loadRoot(state, waiting), ...(section === "home" ? {} : { onBack: "nav.home" }) });
 
 const pctOf = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
-/** "Importando catálogo… N %": the discreet line while the rest of the base is still coming in (`state.importing`); `[]` when not. */
+/**
+ * The discreet line on top: "Importando catálogo… N %" while the rest of the base is still coming in (`state.importing`), else
+ * "Actualizando catálogo…" while the Reload button's changes are being applied (`state.updating`); `[]` when neither.
+ */
 export const importingRows = (state) => (state && state.importing ? [{ type: "Text", key: "importing", style: "caption", color: "muted",
-  text: `Importando catálogo… ${pctOf(state.importPct)} %`, textEn: `Importing catalog… ${pctOf(state.importPct)} %` }] : []);
+  text: `Importando catálogo… ${pctOf(state.importPct)} %`, textEn: `Importing catalog… ${pctOf(state.importPct)} %` }]
+  : state && state.updating ? [{ type: "Text", key: "updating", style: "caption", color: "muted", text: "Actualizando catálogo…", textEn: "Updating catalog…" }] : []);
 
 /** The home screen for [ctx] from [data] (or null while it is not in). `section` / `kind` let the sections reuse it. */
 export function homeView(ctx, data, { section = "home", kind } = {}) {

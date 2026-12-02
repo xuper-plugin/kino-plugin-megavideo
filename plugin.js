@@ -1504,7 +1504,7 @@ var importingRows = (state) => state && state.importing ? [{
   color: "muted",
   text: `Importando cat\xE1logo\u2026 ${pctOf(state.importPct)} %`,
   textEn: `Importing catalog\u2026 ${pctOf(state.importPct)} %`
-}] : [];
+}] : state && state.updating ? [{ type: "Text", key: "updating", style: "caption", color: "muted", text: "Actualizando cat\xE1logo\u2026", textEn: "Updating catalog\u2026" }] : [];
 function homeView(ctx, data, { section: section2 = "home", kind } = {}) {
   const c = caps(ctx);
   const state = ctx && ctx.state || {};
@@ -2863,7 +2863,7 @@ function sectionTree(ctx, data, section2) {
   if (section2 !== "home" && section2 !== "seen" && !KIND[section2] && !CAT_RE.test(section2)) section2 = "home";
   const build = () => section2 === "home" ? (ctx && ctx.device) === "tv" ? tvHomeView(ctx, data) : homeView(ctx, data) : section2 === "seen" ? seenView(ctx, data) : sectionView(ctx, data, section2);
   const state = ctx && ctx.state || {};
-  if (!data || state.homeLoad || state.importing || state.homeFailed) return build();
+  if (!data || state.homeLoad || state.importing || state.updating || state.homeFailed) return build();
   const key = cacheKey(ctx, section2, data);
   const hit = cache.get(key);
   if (hit) return hit;
@@ -3731,10 +3731,10 @@ async function screenEvent(ev) {
           const seq = kino.storage.get("seq");
           const r = await step({ budgetMs: CATCHUP_BUDGET_MS, indexTried: tried, deadline });
           if (!status().usable) return gate(r.label);
-          if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...done(), ...st.refreshing ? { refreshing: true, refreshed: st.refreshed || kino.storage.get("seq") !== seq } : {} } };
+          if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...done(), ...st.refreshing ? { refreshing: true, updating: true, refreshed: st.refreshed || kino.storage.get("seq") !== seq } : {} } };
           const said = (changed) => st.refreshing ? { toast: changed ? { text: "Cat\xE1logo actualizado.", textEn: "Catalog updated.", role: "success" } : { text: "Ya tienes la \xFAltima versi\xF3n del cat\xE1logo.", textEn: "You already have the latest catalog.", role: "info" } } : {};
-          if (kino.storage.get("seq") === seq && !st.refreshed) return { state: { catchUp: false, retry: 0, wait: 0, refreshing: false, ...done() }, ...said(false) };
-          return { state: { catchUp: false, retry: 0, wait: 0, refreshing: false, refreshed: false, ...flags(), homeLoad: true }, ...said(true) };
+          if (kino.storage.get("seq") === seq && !st.refreshed) return { state: { catchUp: false, retry: 0, wait: 0, refreshing: false, updating: false, ...done() }, ...said(false) };
+          return { state: { catchUp: false, retry: 0, wait: 0, refreshing: false, refreshed: false, updating: false, ...flags(), homeLoad: true }, ...said(true) };
         } catch (e) {
           try {
             kino.log("catchUp failed: " + (e && (e.code || e.message) || e));
@@ -3745,7 +3745,7 @@ async function screenEvent(ev) {
             return { state: { catchUp: true, retry, wait: Math.min(RETRY_MAX, 2 ** (retry - 1)), ...flags() } };
           }
           return {
-            state: { catchUp: false, refreshing: false, ...flags() },
+            state: { catchUp: false, refreshing: false, updating: false, ...flags() },
             ...st.refreshing ? { toast: { text: "No se pudo actualizar el cat\xE1logo. Revisa tu conexi\xF3n.", textEn: "Could not update the catalog. Check your connection.", role: "error" } } : {}
           };
         }

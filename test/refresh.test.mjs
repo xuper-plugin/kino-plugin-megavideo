@@ -10,6 +10,7 @@ import { createKino } from "../sdk/kino-shim.mjs";
 import { step, status } from "../src/catalog/sync.js";
 import { key, release } from "./helpers.mjs";
 import { shell } from "../src/ui/shell.js";
+import { importingRows } from "../src/ui/home.js";
 import { screenEvent, search } from "../src/plugin.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -48,7 +49,8 @@ test("Reload takes in a published change and says so; a second one says it is up
   for (let n = 0; n < 20 && !status().ready; n++) await step({ key });
   assert.equal((await search("Nueva")).length, 0);
   const c = rel.put("chunk-1-6-7.json.gz.enc", { v: 1, type: "chunk", n: 1, from: 6, to: 7, pre: PRE, img: IMG, titles: [{ i: "99", k: "m", t: "Peli Nueva 99", y: 2026, g: [15], p: [0, "99.jpg"] }], servers: [["99", null, null, 0, "m99", "L8", 1]] }, { n: 1, from: 6, to: 7, sealed: false });
-  rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 7, at: "2026-12-02T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [c], oldest: 6 });
+  const c2 = rel.put("chunk-2-8-9.json.gz.enc", { v: 1, type: "chunk", n: 2, from: 8, to: 9, pre: PRE, img: IMG, titles: [{ i: "98", k: "m", t: "Peli Nueva 98", y: 2026, g: [15], p: [0, "98.jpg"] }], servers: [["98", null, null, 0, "m98", "L8", 1]] }, { n: 2, from: 8, to: 9, sealed: false });
+  rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 9, at: "2026-12-02T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [c, c2], oldest: 6 });
 
   const run = async () => {
     const ask = await screenEvent({ name: "refreshCatalog", state: {} });
@@ -56,13 +58,22 @@ test("Reload takes in a published change and says so; a second one says it is up
     const first = await screenEvent({ name: "refreshNew", state: {} });
     assert.equal(first.toast.role, "info");
     let state = { ...first.state }, last;
-    for (let n = 0; n < 10 && state.catchUp; n++) { last = await screenEvent({ name: "catchUp", state }); state = { ...state, ...last.state }; }
+    for (let n = 0; n < 10 && state.catchUp; n++) {
+      last = await screenEvent({ name: "catchUp", state }); state = { ...state, ...last.state };
+      if (state.updating) sawUpdating = true;
+    }
     assert.equal(state.catchUp, false);
+    assert.equal(state.updating, false, "the line goes away at the end");
     return last.toast;
   };
+  let sawUpdating = false;
   assert.match((await run()).text, /Catálogo actualizado/);
-  assert.equal((await search("Nueva")).length, 1, "the new title is there");
+  assert.ok(sawUpdating, "two changes to apply: the line said Actualizando catálogo while they came in");
+  assert.match(JSON.stringify(importingRows({ updating: true })), /Actualizando catálogo…/);
+  assert.equal((await search("Nueva")).length, 2, "the new titles are there");
+  sawUpdating = false;
   assert.match((await run()).text, /última versión/);
+  assert.ok(!sawUpdating, "nothing new: no line");
 
   // Recargar todo: the gate imports the base again (the old catalog stays until the first part is in), then the chunk on top
   const all = await screenEvent({ name: "refreshAll", state: {} });
@@ -73,5 +84,5 @@ test("Reload takes in a published change and says so; a second one says it is up
     state = { ...state, ...r.state };
   }
   assert.equal(status().ready, true, "installed again");
-  assert.equal((await search("Peli")).length, 4, "the base's 3 and the chunk's new one, once each");
+  assert.equal((await search("Peli")).length, 5, "the base's 3 and the chunks' 2 new ones, once each");
 });
