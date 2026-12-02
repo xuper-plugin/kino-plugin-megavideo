@@ -3115,6 +3115,7 @@ var T3 = {
     preparing: (pct) => `Preparando el cat\xE1logo\u2026 ${pct} %`,
     preparingStart: "Preparando el cat\xE1logo\u2026",
     retryLabel: "Reintentar",
+    keepOpen: "Solo la primera vez: deja esta pantalla abierta mientras se prepara.",
     prepareFailed: "No se pudo preparar el cat\xE1logo; reintenta",
     setupMissing: "Cat\xE1logo sin preparar",
     setupFailed: "No pudimos preparar el cat\xE1logo. Revisa tu conexi\xF3n e int\xE9ntalo de nuevo.",
@@ -3133,6 +3134,7 @@ var T3 = {
     preparing: (pct) => `Preparing the catalog\u2026 ${pct} %`,
     preparingStart: "Preparing the catalog\u2026",
     retryLabel: "Retry",
+    keepOpen: "Only the first time: keep this screen open while it gets ready.",
     prepareFailed: "The catalog could not be prepared; try again",
     setupMissing: "Catalog not prepared",
     setupFailed: "We could not prepare the catalog. Check your connection and try again.",
@@ -3504,21 +3506,25 @@ var tickEvent = (state) => int2(state.syncGen) > 0 ? `syncTick.${int2(state.sync
 var isTick = (name) => /^syncTick([.-]\d+)?$/.test(String(name));
 function gateView2(state, device, phase) {
   const children = [
-    { type: "Text", text: "MegaVideo", style: "h1" },
-    { type: "Text", text: T3.es.gateIntro, textEn: T3.en.gateIntro, style: "p" }
+    { type: "Image", key: "gateMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 44, alt: "MegaVideo", altEn: "MegaVideo" },
+    { type: "Text", key: "gateIntro", text: T3.es.gateIntro, textEn: T3.en.gateIntro, style: "p", color: "muted", textAlign: "center" }
   ];
   if (phase === "syncing") {
     const p = Math.min(1, Math.max(0, Number(state.progress) || 0));
     const pct = Math.floor(p * 100);
-    children.push(p > 0 ? { type: "LinearProgressIndicator", value: p, labelText: T3.es.preparing(pct), labelTextEn: T3.en.preparing(pct) } : { type: "LinearProgressIndicator", labelText: T3.es.preparingStart, labelTextEn: T3.en.preparingStart });
-    if (state.label) children.push({ type: "Text", text: String(state.label), style: "p" });
-    children.push({ type: "TextButton", labelText: T3.es.retryLabel, labelTextEn: T3.en.retryLabel, onPressed: "download" });
+    const bar2 = p > 0 ? { type: "LinearProgressIndicator", key: "gateBar", value: p, labelText: T3.es.preparing(pct), labelTextEn: T3.en.preparing(pct) } : { type: "LinearProgressIndicator", key: "gateBar", labelText: T3.es.preparingStart, labelTextEn: T3.en.preparingStart };
+    children.push({ type: "Card", key: "gateCard", variant: "filled", children: [{ type: "Column", key: "gateCardIn", padding: 16, gap: 12, children: [
+      bar2,
+      ...state.label ? [{ type: "Text", key: "gateLabel", text: String(state.label), style: "caption", color: "muted", textAlign: "center" }] : []
+    ] }] });
+    children.push({ type: "Text", key: "gateKeep", text: T3.es.keepOpen, textEn: T3.en.keepOpen, style: "caption", color: "muted", textAlign: "center" });
+    children.push({ type: "TextButton", key: "gateRetry", labelText: T3.es.retryLabel, labelTextEn: T3.en.retryLabel, onPressed: "download" });
   } else {
-    if (state.noSpace) children.push({ type: "Text", text: T3.es.noSpace, textEn: T3.en.noSpace, style: "p" });
-    children.push({ type: "ElevatedButton", labelText: T3.es.retryLabel, labelTextEn: T3.en.retryLabel, onPressed: "download" });
+    if (state.noSpace) children.push({ type: "Text", key: "gateNoSpace", text: T3.es.noSpace, textEn: T3.en.noSpace, style: "p", textAlign: "center" });
+    children.push({ type: "ElevatedButton", key: "gateRetry", labelText: T3.es.retryLabel, labelTextEn: T3.en.retryLabel, onPressed: "download" });
     children.push(supportNode(device));
   }
-  const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 24, children } };
+  const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", key: "gate", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 32, gap: 20, children } };
   return phase === "syncing" ? { ...tree, every: [{ ms: 1e3, event: tickEvent(state) }] } : tree;
 }
 async function catalogView(c, settings) {

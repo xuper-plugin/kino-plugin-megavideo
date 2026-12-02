@@ -15,6 +15,7 @@ import { FILE_TIMEOUT_MS } from "./catalog/release.js";
 import { CATS, kindKey, merge } from "./catalog/lists.js";
 import { isCat, isCode, nameOf, codeOfName } from "./genres.js";
 import { exOf, matches, sorted, exploreTree, EX_MAX, DEFAULT as EX_DEFAULT } from "./explore.js";
+import { wordmark, WORDMARK_ASPECT } from "./ui/brand.js";
 import { isSupporter, verify, whoami, paywallView, words, BLOCKED } from "./paywall.js";
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
@@ -40,6 +41,7 @@ const T = {
     preparing: (pct) => `Preparando el catálogo… ${pct} %`,
     preparingStart: "Preparando el catálogo…",
     retryLabel: "Reintentar",
+    keepOpen: "Solo la primera vez: deja esta pantalla abierta mientras se prepara.",
     prepareFailed: "No se pudo preparar el catálogo; reintenta",
     setupMissing: "Catálogo sin preparar",
     setupFailed: "No pudimos preparar el catálogo. Revisa tu conexión e inténtalo de nuevo.",
@@ -58,6 +60,7 @@ const T = {
     preparing: (pct) => `Preparing the catalog… ${pct} %`,
     preparingStart: "Preparing the catalog…",
     retryLabel: "Retry",
+    keepOpen: "Only the first time: keep this screen open while it gets ready.",
     prepareFailed: "The catalog could not be prepared; try again",
     setupMissing: "Catalog not prepared",
     setupFailed: "We could not prepare the catalog. Check your connection and try again.",
@@ -467,24 +470,29 @@ const isTick = (name) => /^syncTick([.-]\d+)?$/.test(String(name));
  */
 function gateView(state, device, phase) {
   const children = [
-    { type: "Text", text: "MegaVideo", style: "h1" },
-    { type: "Text", text: T.es.gateIntro, textEn: T.en.gateIntro, style: "p" },
+    { type: "Image", key: "gateMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 44, alt: "MegaVideo", altEn: "MegaVideo" },
+    { type: "Text", key: "gateIntro", text: T.es.gateIntro, textEn: T.en.gateIntro, style: "p", color: "muted", textAlign: "center" },
   ];
   if (phase === "syncing") {
     const p = Math.min(1, Math.max(0, Number(state.progress) || 0));
     const pct = Math.floor(p * 100);
     // until the first import progress the bar is indeterminate (a download has no percentage), with the step's own line
-    children.push(p > 0
-      ? { type: "LinearProgressIndicator", value: p, labelText: T.es.preparing(pct), labelTextEn: T.en.preparing(pct) }
-      : { type: "LinearProgressIndicator", labelText: T.es.preparingStart, labelTextEn: T.en.preparingStart });
-    if (state.label) children.push({ type: "Text", text: String(state.label), style: "p" });
-    children.push({ type: "TextButton", labelText: T.es.retryLabel, labelTextEn: T.en.retryLabel, onPressed: "download" });
+    const bar = p > 0
+      ? { type: "LinearProgressIndicator", key: "gateBar", value: p, labelText: T.es.preparing(pct), labelTextEn: T.en.preparing(pct) }
+      : { type: "LinearProgressIndicator", key: "gateBar", labelText: T.es.preparingStart, labelTextEn: T.en.preparingStart };
+    children.push({ type: "Card", key: "gateCard", variant: "filled", children: [{ type: "Column", key: "gateCardIn", padding: 16, gap: 12, children: [
+      bar,
+      ...(state.label ? [{ type: "Text", key: "gateLabel", text: String(state.label), style: "caption", color: "muted", textAlign: "center" }] : []),
+    ] }] });
+    children.push({ type: "Text", key: "gateKeep", text: T.es.keepOpen, textEn: T.en.keepOpen, style: "caption", color: "muted", textAlign: "center" });
+    // Retry stays while it prepares (a timer Kino switched off shows no failure), but quiet, at the bottom
+    children.push({ type: "TextButton", key: "gateRetry", labelText: T.es.retryLabel, labelTextEn: T.en.retryLabel, onPressed: "download" });
   } else {
-    if (state.noSpace) children.push({ type: "Text", text: T.es.noSpace, textEn: T.en.noSpace, style: "p" });
-    children.push({ type: "ElevatedButton", labelText: T.es.retryLabel, labelTextEn: T.en.retryLabel, onPressed: "download" });
+    if (state.noSpace) children.push({ type: "Text", key: "gateNoSpace", text: T.es.noSpace, textEn: T.en.noSpace, style: "p", textAlign: "center" });
+    children.push({ type: "ElevatedButton", key: "gateRetry", labelText: T.es.retryLabel, labelTextEn: T.en.retryLabel, onPressed: "download" });
     children.push(supportNode(device));
   }
-  const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 24, children } };
+  const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", key: "gate", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 32, gap: 20, children } };
   return phase === "syncing" ? { ...tree, every: [{ ms: 1000, event: tickEvent(state) }] } : tree;
 }
 
