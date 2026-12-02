@@ -10,7 +10,7 @@
 //        browse:genre:c:<Category>:<name>) still answer
 // Docs: https://kinotvapp.github.io/kino-plugins/
 
-import { ensureFresh, step, status, markRefreshDue } from "./catalog/sync.js";
+import { ensureFresh, step, status, markRefreshDue, requestReinstall } from "./catalog/sync.js";
 import { FILE_TIMEOUT_MS } from "./catalog/release.js";
 import { CATS, kindKey, merge } from "./catalog/lists.js";
 import { isCat, isCode, nameOf, codeOfName } from "./genres.js";
@@ -685,8 +685,22 @@ export async function screenEvent(ev) {
         // timer reads the index, takes in changes and finishes the import.
         return ready(ev, { syncing: false, catchUp: true, ...importFlags() });
       }
-      case "refreshCatalog": { // the Reload button: the index is read on the next tick and the catch-up ticks apply what changed
+      case "refreshCatalog": // the Reload button: the person picks what it does
         if (!status().usable) return { toast: { text: "El catálogo todavía se está preparando.", textEn: "The catalog is still being prepared.", role: "info" } };
+        return { dialog: { title: "Recargar catálogo", titleEn: "Reload catalog",
+          body: "Actualizar trae solo lo nuevo, en segundos.\n\nRecargar todo borra el catálogo de este aparato y lo vuelve a importar completo: tarda unos minutos. Úsalo si algo se ve mal o falta.",
+          bodyEn: "Update brings only what is new, in seconds.\n\nReload all deletes this device's catalog and imports it whole again: it takes a few minutes. Use it when something looks wrong or is missing.",
+          buttons: [
+            { label: "Actualizar", labelEn: "Update", event: "refreshNew", variant: "primary" },
+            { label: "Recargar todo", labelEn: "Reload all", event: "refreshAll", variant: "secondary" },
+            { label: "Cancelar", labelEn: "Cancel", variant: "text" }] } };
+      case "refreshAll": // the gate's ticks install the base again (the catalog on hand stays until its first part is in)
+        if (!status().usable) return {};
+        requestReinstall();
+        return { state: { syncing: true, syncFailed: false, noSpace: false, catchUp: false, syncGen: int(ev && ev.state && ev.state.syncGen) + 1 },
+          toast: { text: "Recargando todo el catálogo…", textEn: "Reloading the whole catalog…", role: "info" } };
+      case "refreshNew": { // only what changed: the index is read on the next tick and the catch-up ticks apply it
+        if (!status().usable) return {};
         try { markRefreshDue(); } catch { /* storage refused: the tick still reads a stale index */ }
         return { state: { catchUp: true, retry: 0, wait: 0, refreshing: true },
           toast: { text: "Buscando cambios del catálogo…", textEn: "Looking for catalog changes…", role: "info" } };

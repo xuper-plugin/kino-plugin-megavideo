@@ -157,6 +157,15 @@ export function markRefreshDue() {
   sSet(K.refreshDue, 1);
 }
 
+/**
+ * "Recargar todo": the catalog is installed again from the current base, through the stale-lists path (the live index is read
+ * first, and the catalog on hand stays until the new base's first part is downloaded: offline nothing is lost).
+ */
+export function requestReinstall() {
+  sDel(K.listsV);
+  sSet(K.refreshDue, 1);
+}
+
 // ---- lists ----
 
 function loadLists() {

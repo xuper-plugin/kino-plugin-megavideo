@@ -604,6 +604,10 @@ async function ensureFresh({ force = false, timeoutMs = 0, key, home: home2 = tr
 function markRefreshDue() {
   sSet(K.refreshDue, 1);
 }
+function requestReinstall() {
+  sDel(K.listsV);
+  sSet(K.refreshDue, 1);
+}
 function loadLists() {
   const g = parse(sGet(K.genres), {});
   const set = (raw) => new Set(Array.isArray(raw) ? raw.map(String) : []);
@@ -3643,8 +3647,28 @@ async function screenEvent(ev) {
         if (!status().usable) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
         return ready(ev, { syncing: false, catchUp: true, ...importFlags() });
       }
-      case "refreshCatalog": {
+      case "refreshCatalog":
         if (!status().usable) return { toast: { text: "El cat\xE1logo todav\xEDa se est\xE1 preparando.", textEn: "The catalog is still being prepared.", role: "info" } };
+        return { dialog: {
+          title: "Recargar cat\xE1logo",
+          titleEn: "Reload catalog",
+          body: "Actualizar trae solo lo nuevo, en segundos.\n\nRecargar todo borra el cat\xE1logo de este aparato y lo vuelve a importar completo: tarda unos minutos. \xDAsalo si algo se ve mal o falta.",
+          bodyEn: "Update brings only what is new, in seconds.\n\nReload all deletes this device's catalog and imports it whole again: it takes a few minutes. Use it when something looks wrong or is missing.",
+          buttons: [
+            { label: "Actualizar", labelEn: "Update", event: "refreshNew", variant: "primary" },
+            { label: "Recargar todo", labelEn: "Reload all", event: "refreshAll", variant: "secondary" },
+            { label: "Cancelar", labelEn: "Cancel", variant: "text" }
+          ]
+        } };
+      case "refreshAll":
+        if (!status().usable) return {};
+        requestReinstall();
+        return {
+          state: { syncing: true, syncFailed: false, noSpace: false, catchUp: false, syncGen: int2(ev && ev.state && ev.state.syncGen) + 1 },
+          toast: { text: "Recargando todo el cat\xE1logo\u2026", textEn: "Reloading the whole catalog\u2026", role: "info" }
+        };
+      case "refreshNew": {
+        if (!status().usable) return {};
         try {
           markRefreshDue();
         } catch {

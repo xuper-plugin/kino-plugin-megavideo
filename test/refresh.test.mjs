@@ -51,7 +51,9 @@ test("Reload takes in a published change and says so; a second one says it is up
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 7, at: "2026-12-02T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [c], oldest: 6 });
 
   const run = async () => {
-    const first = await screenEvent({ name: "refreshCatalog", state: {} });
+    const ask = await screenEvent({ name: "refreshCatalog", state: {} });
+    assert.deepEqual(ask.dialog.buttons.map((b) => b.event || null), ["refreshNew", "refreshAll", null], "Actualizar, Recargar todo, Cancelar");
+    const first = await screenEvent({ name: "refreshNew", state: {} });
     assert.equal(first.toast.role, "info");
     let state = { ...first.state }, last;
     for (let n = 0; n < 10 && state.catchUp; n++) { last = await screenEvent({ name: "catchUp", state }); state = { ...state, ...last.state }; }
@@ -61,4 +63,15 @@ test("Reload takes in a published change and says so; a second one says it is up
   assert.match((await run()).text, /Catálogo actualizado/);
   assert.equal((await search("Nueva")).length, 1, "the new title is there");
   assert.match((await run()).text, /última versión/);
+
+  // Recargar todo: the gate imports the base again (the old catalog stays until the first part is in), then the chunk on top
+  const all = await screenEvent({ name: "refreshAll", state: {} });
+  assert.equal(all.state.syncing, true);
+  let state = { ...all.state };
+  for (let n = 0; n < 30 && (state.syncing || state.catchUp); n++) {
+    const r = await screenEvent({ name: state.syncing ? "syncTick" : "catchUp", state });
+    state = { ...state, ...r.state };
+  }
+  assert.equal(status().ready, true, "installed again");
+  assert.equal((await search("Peli")).length, 4, "the base's 3 and the chunk's new one, once each");
 });
