@@ -128,5 +128,9 @@
       "use": "cipher-key",
       "encoding": "hex"
     }
+  },
+  "signature": {
+    "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
+    "value": "a3c7179ed8c2148991c7df00327a6e4f90c481f3da4240c59355aaa1b33026704036be83519873612cbdf6d63df99197b12477fbdb410b562030948ee3015603"
   }
 }
