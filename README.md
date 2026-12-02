@@ -1,8 +1,7 @@
 # MegaVideo
 
 A [Kino](https://github.com/kinotvapp/kino-plugin-archive) plugin: movies and series from many sources in one catalog that
-updates itself, from this repository's [`catalog` release](../../releases/tag/catalog). **In testing**: not listed in
-Kino's plugin store yet (`discoverable: false`). **Paid**: a one-time Ko-fi contribution unlocks it forever (see
+updates itself, from this repository's [`catalog` release](../../releases/tag/catalog). Listed in Kino's plugin store. **Paid**: a one-time Ko-fi contribution unlocks it forever (see
 "Paywall"). It plays through
 [Kino Resolver](https://github.com/xuper-plugin/kino-plugin-kino-resolver), which the plugin asks to install.
 

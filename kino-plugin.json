@@ -1,14 +1,14 @@
 {
   "id": "megavideo",
   "name": "MegaVideo",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "telemetry": true,
   "apiVersion": 35,
   "entry": "plugin.js",
   "icon": "icon.png",
   "description": "Películas y series de muchas fuentes en un solo catálogo que se actualiza solo. En preparación.",
   "author": "xuper-plugin",
-  "discoverable": false,
+  "discoverable": true,
   "categories": [
     "movies",
     "series"
@@ -131,6 +131,6 @@
   },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "52c4858bc02978ca1fd24518d815005131aa574140f6ddd18a2c3c98d9f053bb3b329b1d49c7ac476bd408afeeea90441483ebb3e94edde1f30db3ec4ffbbd0f"
+    "value": "7ca3412a9ac655ed820a5c069a224b0f3381d92c47396b5898273547b979bbe61856541fc2ec9a6e89c3a4c97ab77721562e6e6826e73b4a58a5685cafd7d806"
   }
 }
