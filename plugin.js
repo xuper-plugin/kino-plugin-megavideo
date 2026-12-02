@@ -1643,6 +1643,153 @@ function exploreTree({ ex, genres, items, total, now = Date.now(), ctx }) {
   };
 }
 
+// src/bytes.js
+var KEEP = 20;
+var INDEX = "bf:index";
+var READ_TIMEOUT_MS = 2e4;
+var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+var isHttp = (u) => typeof u === "string" && /^https?:\/\/\S+$/i.test(u);
+function cleanBytes(b) {
+  if (!b || typeof b !== "object") return null;
+  const { parts, partSize, size, mime, head } = b;
+  if (!Array.isArray(parts) || !parts.length || !parts.every(isHttp)) return null;
+  if (!Number.isInteger(partSize) || partSize <= 0 || !Number.isInteger(size) || size <= 0) return null;
+  if (typeof mime !== "string" || !/^[a-z]+\/[A-Za-z0-9.+-]{1,100}$/.test(mime)) return null;
+  if (size > partSize * parts.length || size <= partSize * (parts.length - 1)) return null;
+  let h = null;
+  if (head !== void 0 && head !== null) {
+    if (typeof head !== "object" || !Number.isInteger(head.length) || head.length <= 0 || head.length > size) return null;
+    if (typeof head.alg !== "string" || typeof head.key !== "string" || typeof head.iv !== "string") return null;
+    h = { length: head.length, alg: head.alg, key: head.key, iv: head.iv };
+  }
+  return { parts: parts.slice(), partSize, size, mime, head: h };
+}
+function fnv(s) {
+  let h = 2166136261, g = 2166136261 ^ 1540483477;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h ^= c;
+    h = Math.imul(h, 16777619) >>> 0;
+    g ^= c;
+    g = Math.imul(g, 16777619) >>> 0;
+    g = g + i >>> 0;
+  }
+  return h.toString(16).padStart(8, "0") + g.toString(16).padStart(8, "0");
+}
+function saveDescriptor(d) {
+  const json = JSON.stringify(d);
+  const key = "bf:" + fnv(json);
+  let list = [];
+  try {
+    list = JSON.parse(kino.storage.get(INDEX) || "[]");
+  } catch {
+    list = [];
+  }
+  if (!Array.isArray(list)) list = [];
+  list = list.filter((k) => k !== key);
+  kino.storage.set(key, json);
+  list.push(key);
+  while (list.length > KEEP) {
+    try {
+      kino.storage.remove(list.shift());
+    } catch {
+    }
+  }
+  kino.storage.set(INDEX, JSON.stringify(list));
+  return key;
+}
+function loadDescriptor(handle) {
+  const h = String(handle || "");
+  if (!/^bf:[0-9a-f]{16}$/.test(h)) return null;
+  try {
+    const raw = kino.storage.get(h);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+function fromB64(s) {
+  const clean = String(s).replace(/[^A-Za-z0-9+/]/g, "");
+  const out = new Uint8Array(Math.floor(clean.length * 3 / 4));
+  let o = 0, acc = 0, bits = 0;
+  for (let i = 0; i < clean.length; i++) {
+    acc = acc << 6 | B64.indexOf(clean[i]);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out[o++] = acc >> bits & 255;
+      acc &= (1 << bits) - 1;
+    }
+  }
+  return out.subarray(0, o);
+}
+function toB64(u) {
+  let s = "";
+  const n = u.length;
+  for (let i = 0; i < n; i += 3) {
+    const a = u[i], b = i + 1 < n ? u[i + 1] : 0, c = i + 2 < n ? u[i + 2] : 0;
+    s += B64[a >> 2] + B64[(a & 3) << 4 | b >> 4] + (i + 1 < n ? B64[(b & 15) << 2 | c >> 6] : "=") + (i + 2 < n ? B64[c & 63] : "=");
+  }
+  return s;
+}
+async function partRange(d, i, a, b) {
+  const base = i * d.partSize;
+  let res;
+  try {
+    res = await kino.fetch(d.parts[i], { headers: { ...d.headers, Range: `bytes=${a - base}-${b - base - 1}` }, timeoutMs: READ_TIMEOUT_MS });
+  } catch {
+    throw kino.error("unavailable", "part " + i + " not reachable");
+  }
+  if (!res || !res.ok) throw kino.error("unavailable", "part " + i + " answered " + (res && res.status));
+  return res.base64();
+}
+async function fileRange(d, a, b) {
+  const P = d.partSize;
+  const pieces = [];
+  for (let i = Math.floor(a / P); i <= Math.floor((b - 1) / P); i++) pieces.push(fromB64(await partRange(d, i, Math.max(a, i * P), Math.min(b, (i + 1) * P))));
+  if (pieces.length === 1) return pieces[0];
+  const out = new Uint8Array(pieces.reduce((s, p) => s + p.length, 0));
+  let o = 0;
+  for (const p of pieces) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+async function readBytes({ handle, offset, length } = {}) {
+  const d = loadDescriptor(handle);
+  if (!d) throw kino.error("not_found", "unknown byte handle");
+  const start = Number(offset) || 0;
+  const end = Math.min(start + (Number(length) || 0), d.size);
+  if (start >= end) return { bytes: "" };
+  const P = d.partSize;
+  const hl = d.head ? d.head.length : 0;
+  if (Math.floor(start / P) === Math.floor((end - 1) / P) && start >= hl) return { bytes: await partRange(d, Math.floor(start / P), start, end) };
+  const segs = [];
+  let from = start;
+  if (start < hl) {
+    const he = Math.min(hl, end);
+    const enc = await fileRange(d, 0, he);
+    let plain;
+    try {
+      plain = fromB64(kino.crypto.decrypt(d.head.alg, { key: d.head.key, keyEncoding: "hex", iv: d.head.iv, ivEncoding: "hex", data: toB64(enc), inputEncoding: "base64", outputEncoding: "base64" }));
+    } catch {
+      throw kino.error("unavailable", "head not decryptable");
+    }
+    segs.push(plain.subarray(start));
+    from = he;
+  }
+  if (from < end) segs.push(await fileRange(d, from, end));
+  const out = new Uint8Array(segs.reduce((s, p) => s + p.length, 0));
+  let o = 0;
+  for (const s of segs) {
+    out.set(s, o);
+    o += s.length;
+  }
+  if (out.length !== end - start) throw kino.error("unavailable", "short read");
+  return { bytes: toB64(out) };
+}
+
 // src/data/rows.js
 var isEs = () => !/^en/i.test(String(kino.lang || ""));
 var MIN_GENRE = 3;
@@ -2257,7 +2404,7 @@ function makeMetaCache({ kino: kino2, titleOf: titleOf3 = (c) => c.title, typeOf
     }
   };
   let book = null;
-  function read() {
+  function read2() {
     if (book) return book;
     try {
       const o = JSON.parse(kino2.storage.get(KEY) || "null");
@@ -2276,7 +2423,7 @@ function makeMetaCache({ kino: kino2, titleOf: titleOf3 = (c) => c.title, typeOf
     }
   }
   function known(id) {
-    const e = read()[id];
+    const e = read2()[id];
     if (!e) return {};
     return {
       ...e.t > 0 ? { tmdb: e.t } : {},
@@ -2286,7 +2433,7 @@ function makeMetaCache({ kino: kino2, titleOf: titleOf3 = (c) => c.title, typeOf
       ...typeof e.o === "string" && e.o ? { overview: e.o } : {}
     };
   }
-  const asked = (id) => Object.hasOwn(read(), id);
+  const asked = (id) => Object.hasOwn(read2(), id);
   function dress2(cards2) {
     return cards2.map((c) => {
       const k = known(c.id);
@@ -2297,7 +2444,7 @@ function makeMetaCache({ kino: kino2, titleOf: titleOf3 = (c) => c.title, typeOf
   }
   async function fill2(cards2, budgetMs) {
     if (!usable()) return 0;
-    const b = read();
+    const b = read2();
     const end = clock.now() + budgetMs;
     let count = 0;
     let stop = false;
@@ -3114,6 +3261,7 @@ var MAX_HOME_ROWS = 20;
 var TRIED_MAX = 12;
 var GENRE_SCAN = 60;
 var GENRE_SCANS = 10;
+var read = (arg) => readBytes(arg);
 var HOME_STEP_MS = 3e3;
 var HOME_STEP_EVERY_MS = 60 * 1e3;
 async function homeStep(now = Date.now()) {
@@ -3375,13 +3523,21 @@ async function tryCopy(sv) {
     if (e && e.code === "provider_missing") throw resolverMissingError();
     return { state: e && e.code === "timeout" ? "timeout" : "failed" };
   }
-  const s = (res && Array.isArray(res.streams) ? res.streams : []).find((x) => x && x.url);
+  const s = (res && Array.isArray(res.streams) ? res.streams : []).find((x) => x && x.url && (x.kind !== "bytes" || cleanBytes(x.bytes)));
   if (!s) return { state: res && res.error === "dead" ? "dead" : "failed" };
   const headers = {};
   if (s.referer) headers.Referer = s.referer;
   if (Array.isArray(s.headers)) {
     for (const h of s.headers) if (h && h.name) headers[h.name] = String(h.value);
   } else if (s.headers && typeof s.headers === "object") Object.assign(headers, s.headers);
+  if (s.kind === "bytes") {
+    try {
+      const b = cleanBytes(s.bytes);
+      return { stream: { source: "plugin", handle: saveDescriptor({ ...b, headers }), size: b.size, mime: b.mime } };
+    } catch {
+      return { state: "failed" };
+    }
+  }
   return { stream: { url: s.url, mime: s.kind === "hls" ? "application/x-mpegURL" : "video/mp4", headers, expiresInSeconds: 3600 } };
 }
 function withQualities(list) {
@@ -3418,15 +3574,15 @@ function parsePlay(ref) {
 }
 var copyRef = (p, sv) => p.kind === "m" ? `c:m:${p.id}:${hash(sv[0])}` : `c:e:${p.id}:${p.key.replace(".", ":")}:${hash(sv[0])}`;
 async function noCopy(s, t0, tried, online) {
-  let read = false;
+  let read2 = false;
   if (Date.now() - t0 < REFRESH_BEFORE_MS) {
     try {
-      read = await ensureFresh({ force: true, timeoutMs: REFRESH_INDEX_MS, home: false });
+      read2 = await ensureFresh({ force: true, timeoutMs: REFRESH_INDEX_MS, home: false });
     } catch {
     }
   }
-  if (typeof online === "function") online(read);
-  if (!read) {
+  if (typeof online === "function") online(read2);
+  if (!read2) {
     try {
       markRefreshDue();
     } catch {
@@ -3841,6 +3997,7 @@ export {
   episodes,
   home,
   homeStep,
+  read,
   resolve,
   screen,
   screenEvent,

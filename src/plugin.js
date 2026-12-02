@@ -16,6 +16,7 @@ import { CATS, kindKey, merge } from "./catalog/lists.js";
 import { isCat, isCode, nameOf, codeOfName } from "./genres.js";
 import { exOf, matches, sorted, exploreTree, EX_MAX, DEFAULT as EX_DEFAULT } from "./explore.js";
 import { wordmark, WORDMARK_ASPECT } from "./ui/brand.js";
+import { cleanBytes, saveDescriptor, readBytes } from "./bytes.js";
 import { isSupporter, enter, paywallView, BLOCKED, KOFI, CAFECITO } from "./paywall.js";
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
@@ -95,6 +96,8 @@ const GENRE_SCANS = 10; // reads at most per page (a page may come short; its cu
 
 /** Kino's home: recent movies and series, a row per category, a row per genre (both kinds mixed), all ok first. */
 export { widget } from "./widget.js";
+/** Kino's byteSource: the parts of a file the resolver gave as bytes (src/bytes.js). */
+export const read = (arg) => readBytes(arg);
 
 const HOME_STEP_MS = 3000; // the catalog's own step inside Kino's home call (Kino gives it 20 s; the person's Home waits for it)
 const HOME_STEP_EVERY_MS = 60 * 1000; // at most once a minute: Kino's Home asks again on every visit
@@ -380,13 +383,20 @@ async function tryCopy(sv) {
     // the call did not get an answer (the resolver itself never throws for a link): timeout, or failed (offline, busy, limited)
     return { state: e && e.code === "timeout" ? "timeout" : "failed" };
   }
-  const s = (res && Array.isArray(res.streams) ? res.streams : []).find((x) => x && x.url);
+  const s = (res && Array.isArray(res.streams) ? res.streams : []).find((x) => x && x.url && (x.kind !== "bytes" || cleanBytes(x.bytes)));
   // dead only when the resolver says so (res.error "dead"); any other empty answer (needs_browser, an unknown failure) is just failed
   if (!s) return { state: res && res.error === "dead" ? "dead" : "failed" };
   const headers = {};
   if (s.referer) headers.Referer = s.referer;
   if (Array.isArray(s.headers)) { for (const h of s.headers) if (h && h.name) headers[h.name] = String(h.value); }
   else if (s.headers && typeof s.headers === "object") Object.assign(headers, s.headers);
+  if (s.kind === "bytes") {
+    // the file plays through Kino's byteSource: the plugin's `read` serves it from the parts (the descriptor waits in storage)
+    try {
+      const b = cleanBytes(s.bytes);
+      return { stream: { source: "plugin", handle: saveDescriptor({ ...b, headers }), size: b.size, mime: b.mime } };
+    } catch { return { state: "failed" }; }
+  }
   return { stream: { url: s.url, mime: s.kind === "hls" ? "application/x-mpegURL" : "video/mp4", headers, expiresInSeconds: 3600 } };
 }
 
