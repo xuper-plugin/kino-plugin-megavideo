@@ -685,6 +685,12 @@ export async function screenEvent(ev) {
         // timer reads the index, takes in changes and finishes the import.
         return ready(ev, { syncing: false, catchUp: true, ...importFlags() });
       }
+      case "refreshCatalog": { // the Reload button: the index is read on the next tick and the catch-up ticks apply what changed
+        if (!status().usable) return { toast: { text: "El catálogo todavía se está preparando.", textEn: "The catalog is still being prepared.", role: "info" } };
+        try { markRefreshDue(); } catch { /* storage refused: the tick still reads a stale index */ }
+        return { state: { catchUp: true, retry: 0, wait: 0, refreshing: true },
+          toast: { text: "Buscando cambios del catálogo…", textEn: "Looking for catalog changes…", role: "info" } };
+      }
       case "catchUp": {
         // Only a catalog that went away (a new base cleared it) sends the person back to the gate.
         const gate = (label) => ({ state: { syncing: true, syncFailed: false, catchUp: false, progress: progressNow(), ...(label ? { label } : {}) } });
@@ -704,17 +710,22 @@ export async function screenEvent(ev) {
           // once the rows are on show a step is short (3 s) and alone: the person's taps wait behind it
           const r = await step({ budgetMs: CATCHUP_BUDGET_MS, indexTried: tried, deadline });
           if (!status().usable) return gate(r.label); // the step started a new base: the gate's ticks finish it
-          if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...done() } };
-          if (kino.storage.get("seq") === seq) return { state: { catchUp: false, retry: 0, wait: 0, ...done() } };
+          if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...done(), ...(st.refreshing ? { refreshing: true, refreshed: st.refreshed || kino.storage.get("seq") !== seq } : {}) } };
+          // the Reload button's answer, once the catch-up is over
+          const said = (changed) => (st.refreshing ? { toast: changed
+            ? { text: "Catálogo actualizado.", textEn: "Catalog updated.", role: "success" }
+            : { text: "Ya tienes la última versión del catálogo.", textEn: "You already have the latest catalog.", role: "info" } } : {});
+          if (kino.storage.get("seq") === seq && !st.refreshed) return { state: { catchUp: false, retry: 0, wait: 0, refreshing: false, ...done() }, ...said(false) };
           // changes were applied: the loaded rows are read again, so the new titles show without reopening
-          return { state: { catchUp: false, retry: 0, wait: 0, ...flags(), homeLoad: true } };
+          return { state: { catchUp: false, retry: 0, wait: 0, refreshing: false, refreshed: false, ...flags(), homeLoad: true }, ...said(true) };
         } catch (e) {
           try { kino.log("catchUp failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
           if (status().importing) {
             const retry = int(st.retry) + 1;
             return { state: { catchUp: true, retry, wait: Math.min(RETRY_MAX, 2 ** (retry - 1)), ...flags() } };
           }
-          return { state: { catchUp: false, ...flags() } };
+          return { state: { catchUp: false, refreshing: false, ...flags() },
+            ...(st.refreshing ? { toast: { text: "No se pudo actualizar el catálogo. Revisa tu conexión.", textEn: "Could not update the catalog. Check your connection.", role: "error" } } : {}) };
         }
       }
       case "download": // Retry: a new timer name, so a timer Kino switched off ticks again

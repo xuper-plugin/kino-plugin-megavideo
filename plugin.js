@@ -1200,6 +1200,19 @@ function searchHolder(top, right, SEARCH) {
     children: [iconButton("searchButton", "search", "Buscar", "Search", SEARCH)]
   };
 }
+var refreshButton = () => iconButton("refreshButton", "refresh", "Recargar", "Reload", "refreshCatalog");
+function refreshHolder(top, right) {
+  return {
+    type: "Stack",
+    key: "refreshHolder",
+    w: PILL_H,
+    h: PILL_H,
+    radius: "full",
+    background: "surface",
+    positioned: { top, right },
+    children: [refreshButton()]
+  };
+}
 function tvNav(section2, SEARCH) {
   const item = (id, label2, labelEn, onPressed) => ({ type: "TextButton", key: "nav-" + id, ...twin(label2, labelEn), onPressed, ...id === section2 ? { selected: true } : {} });
   const s = (id) => SECTIONS.find((x) => x.id === id);
@@ -1213,6 +1226,7 @@ function tvNav(section2, SEARCH) {
     go("cat.2"),
     go("explore"),
     item("search", "Buscar", "Search", SEARCH),
+    item("refresh", "Recargar", "Reload", "refreshCatalog"),
     item("menu", "M\xE1s", "More", "nav.menu")
   ] };
 }
@@ -1230,7 +1244,7 @@ function shell(ctx, { section: section2 = "home", body, root = {}, inset = true,
       { type: "Spacer", key: "cineTop", h: snap(head) },
       { type: "Column", key: "cineContent", flex: 1, padding: { start: sp(insets.left), end: sp(insets.right), bottom: sp(insets.bottom) }, children: nodes }
     ] }] : nodes;
-    const floating = tv ? [{ ...tvNav(section2, SEARCH), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }] : [pill(top, insets.left + 12), searchHolder(top, insets.right + SEARCH_RIGHT, SEARCH)];
+    const floating = tv ? [{ ...tvNav(section2, SEARCH), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }] : [pill(top, insets.left + 12), refreshHolder(top, insets.right + SEARCH_RIGHT + PILL_H + 8), searchHolder(top, insets.right + SEARCH_RIGHT, SEARCH)];
     return { type: "Scaffold", ...c.immersive ? { immersive: true } : {}, ...root, body: { type: "Stack", key: "cine", children: [...back, ...content, ...floating] } };
   }
   if (tv) {
@@ -1245,6 +1259,7 @@ function shell(ctx, { section: section2 = "home", body, root = {}, inset = true,
     title: mark(32),
     actions: [
       iconButton("menuButton", "list", "Men\xFA", "Menu", "nav.menu"),
+      refreshButton(),
       iconButton("searchButton", "search", "Buscar", "Search", SEARCH),
       iconButton("settingsButton", "settings", "Ajustes", "Settings", "openSettings")
     ]
@@ -3628,6 +3643,17 @@ async function screenEvent(ev) {
         if (!status().usable) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
         return ready(ev, { syncing: false, catchUp: true, ...importFlags() });
       }
+      case "refreshCatalog": {
+        if (!status().usable) return { toast: { text: "El cat\xE1logo todav\xEDa se est\xE1 preparando.", textEn: "The catalog is still being prepared.", role: "info" } };
+        try {
+          markRefreshDue();
+        } catch {
+        }
+        return {
+          state: { catchUp: true, retry: 0, wait: 0, refreshing: true },
+          toast: { text: "Buscando cambios del cat\xE1logo\u2026", textEn: "Looking for catalog changes\u2026", role: "info" }
+        };
+      }
       case "catchUp": {
         const gate = (label2) => ({ state: { syncing: true, syncFailed: false, catchUp: false, progress: progressNow(), ...label2 ? { label: label2 } : {} } });
         if (!status().usable) return gate();
@@ -3653,9 +3679,10 @@ async function screenEvent(ev) {
           const seq = kino.storage.get("seq");
           const r = await step({ budgetMs: CATCHUP_BUDGET_MS, indexTried: tried, deadline });
           if (!status().usable) return gate(r.label);
-          if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...done() } };
-          if (kino.storage.get("seq") === seq) return { state: { catchUp: false, retry: 0, wait: 0, ...done() } };
-          return { state: { catchUp: false, retry: 0, wait: 0, ...flags(), homeLoad: true } };
+          if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...done(), ...st.refreshing ? { refreshing: true, refreshed: st.refreshed || kino.storage.get("seq") !== seq } : {} } };
+          const said = (changed) => st.refreshing ? { toast: changed ? { text: "Cat\xE1logo actualizado.", textEn: "Catalog updated.", role: "success" } : { text: "Ya tienes la \xFAltima versi\xF3n del cat\xE1logo.", textEn: "You already have the latest catalog.", role: "info" } } : {};
+          if (kino.storage.get("seq") === seq && !st.refreshed) return { state: { catchUp: false, retry: 0, wait: 0, refreshing: false, ...done() }, ...said(false) };
+          return { state: { catchUp: false, retry: 0, wait: 0, refreshing: false, refreshed: false, ...flags(), homeLoad: true }, ...said(true) };
         } catch (e) {
           try {
             kino.log("catchUp failed: " + (e && (e.code || e.message) || e));
@@ -3665,7 +3692,10 @@ async function screenEvent(ev) {
             const retry = int2(st.retry) + 1;
             return { state: { catchUp: true, retry, wait: Math.min(RETRY_MAX, 2 ** (retry - 1)), ...flags() } };
           }
-          return { state: { catchUp: false, ...flags() } };
+          return {
+            state: { catchUp: false, refreshing: false, ...flags() },
+            ...st.refreshing ? { toast: { text: "No se pudo actualizar el cat\xE1logo. Revisa tu conexi\xF3n.", textEn: "Could not update the catalog. Check your connection.", role: "error" } } : {}
+          };
         }
       }
       case "download":

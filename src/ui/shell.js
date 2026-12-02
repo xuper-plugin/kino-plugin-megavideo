@@ -66,6 +66,13 @@ function searchHolder(top, right, SEARCH) {
     children: [iconButton("searchButton", "search", "Buscar", "Search", SEARCH)] };
 }
 
+/** Reload: asks for the catalog's changes now (instead of in up to 6 h) and applies them with the screen's catch-up ticks. */
+const refreshButton = () => iconButton("refreshButton", "refresh", "Recargar", "Reload", "refreshCatalog");
+function refreshHolder(top, right) {
+  return { type: "Stack", key: "refreshHolder", w: PILL_H, h: PILL_H, radius: "full", background: "surface", positioned: { top, right },
+    children: [refreshButton()] };
+}
+
 /** The TV's top text nav; the active section is `selected`. "Más" opens the menu with the rest. */
 function tvNav(section, SEARCH) {
   const item = (id, label, labelEn, onPressed) => ({ type: "TextButton", key: "nav-" + id, ...twin(label, labelEn), onPressed, ...(id === section ? { selected: true } : {}) });
@@ -75,6 +82,7 @@ function tvNav(section, SEARCH) {
     { ...mark(32), key: "tvWordmark" },
     go("home"), go("kind.m"), go("kind.s"), go("cat.1"), go("cat.2"), go("explore"),
     item("search", "Buscar", "Search", SEARCH),
+    item("refresh", "Recargar", "Reload", "refreshCatalog"),
     item("menu", "Más", "More", "nav.menu"),
   ] };
 }
@@ -104,7 +112,7 @@ export function shell(ctx, { section = "home", body, root = {}, inset = true, ba
       { type: "Column", key: "cineContent", flex: 1, padding: { start: sp(insets.left), end: sp(insets.right), bottom: sp(insets.bottom) }, children: nodes }] }] : nodes;
     const floating = tv
       ? [{ ...tvNav(section, SEARCH), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }]
-      : [pill(top, insets.left + 12), searchHolder(top, insets.right + SEARCH_RIGHT, SEARCH)];
+      : [pill(top, insets.left + 12), refreshHolder(top, insets.right + SEARCH_RIGHT + PILL_H + 8), searchHolder(top, insets.right + SEARCH_RIGHT, SEARCH)];
     return { type: "Scaffold", ...(c.immersive ? { immersive: true } : {}), ...root, body: { type: "Stack", key: "cine", children: [...back, ...content, ...floating] } };
   }
 
@@ -114,7 +122,7 @@ export function shell(ctx, { section = "home", body, root = {}, inset = true, ba
   const appBar = { type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false,
     leading: { type: "IconButton", key: "close", icon: "arrow_back", ...twin("Atrás", "Back"), onPressed: leading || root.onBack || { go: { close: true } } },
     title: mark(32),
-    actions: [iconButton("menuButton", "list", "Menú", "Menu", "nav.menu"), iconButton("searchButton", "search", "Buscar", "Search", SEARCH),
+    actions: [iconButton("menuButton", "list", "Menú", "Menu", "nav.menu"), refreshButton(), iconButton("searchButton", "search", "Buscar", "Search", SEARCH),
       iconButton("settingsButton", "settings", "Ajustes", "Settings", "openSettings")] };
   return { type: "Scaffold", ...root, appBar, body: { type: "Column", key: "cine", children: nodes } };
 }
