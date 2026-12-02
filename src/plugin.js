@@ -668,6 +668,8 @@ export async function screenEvent(ev) {
     switch (name) {
       case "pwVerify": {
         if (isSupporter()) return screenEvent({ ...ev, name: "open" });
+        // Owner's choice (2026-12-02): the first tap of a screen visit only asks to confirm again; the second one verifies.
+        if (!(ev && ev.state && ev.state.pwAsked)) return { state: { pwAsked: true, pwMsg: "confirmAgain" } };
         try {
           const r = await verify();
           if (!r.supporter) {

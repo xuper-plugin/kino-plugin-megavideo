@@ -1894,6 +1894,7 @@ var T2 = {
     relink: "Volver a entrar con Telegram",
     scan: "O escanea el c\xF3digo con tu celular:",
     ok: "\xA1Gracias por apoyar MegaVideo!",
+    confirmAgain: "Confirma tu pago de nuevo: toca \xABVerificar aporte\xBB otra vez.",
     notYet: (w) => `A\xFAn no vemos tu aporte con ${w}. Ko-fi puede tardar unos minutos; revisa que escribiste tu usuario en el mensaje.`,
     not_available: "Este aparato no ha entrado con Telegram. Vuelve a entrar y reintenta.",
     permission_denied: 'Activa "Dejar que sepa mi usuario de Telegram" en Ajustes del plugin y reintenta.',
@@ -1913,6 +1914,7 @@ var T2 = {
     relink: "Sign in with Telegram again",
     scan: "Or scan the code with your phone:",
     ok: "Thank you for supporting MegaVideo!",
+    confirmAgain: "Confirm your payment again: tap \xABVerify my contribution\xBB once more.",
     notYet: (w) => `We do not see your contribution with ${w} yet. Ko-fi can take a few minutes; check that you wrote your username in the message.`,
     not_available: "This device has not signed in with Telegram. Sign in again and retry.",
     permission_denied: `Turn on "Let it know my Telegram user" in the plugin's Settings and retry.`,
@@ -3687,6 +3689,7 @@ async function screenEvent(ev) {
     switch (name) {
       case "pwVerify": {
         if (isSupporter()) return screenEvent({ ...ev, name: "open" });
+        if (!(ev && ev.state && ev.state.pwAsked)) return { state: { pwAsked: true, pwMsg: "confirmAgain" } };
         try {
           const r = await verify();
           if (!r.supporter) {
