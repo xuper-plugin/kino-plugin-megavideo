@@ -272,10 +272,10 @@ function titleRecord(meta, { vb = 0, eb = 0, keys = [], pages = 0 } = {}) {
     if (fits()) break;
     delete data[f];
   }
-  const words = [data.t, meta.o && meta.o !== meta.t ? meta.o : null, data.y].filter(has).map(String);
+  const words2 = [data.t, meta.o && meta.o !== meta.t ? meta.o : null, data.y].filter(has).map(String);
   const remove = [];
   for (let j = data.n || 0; j < pages; j++) remove.push(`t:${id}:k${j}`);
-  return { records: [{ id: `t:${id}`, title: cut(words.join(" "), MAX_TITLE), sort, data }, ...extra], remove };
+  return { records: [{ id: `t:${id}`, title: cut(words2.join(" "), MAX_TITLE), sort, data }, ...extra], remove };
 }
 function titleRecords(doc, t2, stats) {
   if (!t2 || typeof t2 !== "object" || !idOf(t2.i)) {
@@ -1612,6 +1612,348 @@ function exploreTree({ ex, genres, items, total, now = Date.now(), ctx }) {
   };
 }
 
+// src/data/rows.js
+var isEs = () => !/^en/i.test(String(kino.lang || ""));
+var MIN_GENRE = 3;
+var GET_BATCH = 500;
+var HOME_ROW = 12;
+var MIN_OK = 6;
+var SLIDES = 8;
+var SLIDE_CANDIDATES = 24;
+var FAILED_KEY = "noCopy";
+var FAILED_DAYS = 7;
+var FAILED_MAX = 500;
+function stored(name, fallback) {
+  try {
+    const v = kino.storage.get(name);
+    return v ? JSON.parse(v) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function failedList() {
+  const l = stored(FAILED_KEY, []);
+  const from = Date.now() - FAILED_DAYS * 864e5;
+  return Array.isArray(l) ? l.filter((x) => Array.isArray(x) && Number(x[1]) > from) : [];
+}
+var hiddenSet = () => new Set(failedList().map((x) => String(x[0])));
+function noteFailed(id) {
+  try {
+    const l = failedList().filter((x) => String(x[0]) !== id);
+    l.push([id, Date.now()]);
+    l.sort((a, b) => Number(b[1]) - Number(a[1]));
+    kino.storage.set(FAILED_KEY, JSON.stringify(l.slice(0, FAILED_MAX)));
+  } catch {
+  }
+}
+function forgetFailed(id) {
+  try {
+    const l = failedList();
+    if (l.some((x) => String(x[0]) === id)) kino.storage.set(FAILED_KEY, JSON.stringify(l.filter((x) => String(x[0]) !== id)));
+  } catch {
+  }
+}
+var bucketOf = (B, key) => Array.isArray(B[key]) && B[key].length === 2 ? B[key] : [[], []];
+function recentBucket(B, kind) {
+  if (Array.isArray(B[kind])) return bucketOf(B, kind);
+  return [[], stored(kind === "s" ? "recentS" : "recentM", []).slice(0, 300)];
+}
+var unique = (ids) => [...new Set(ids)];
+async function getAll2(ids) {
+  const out = [];
+  for (let at = 0; at < ids.length; at += GET_BATCH) out.push(...await kino.catalog.get(ids.slice(at, at + GET_BATCH)));
+  return out;
+}
+async function titles(ids) {
+  const out = /* @__PURE__ */ new Map();
+  for (const it of await getAll2(ids.map((i) => "t:" + i))) if (it && it.data && /^t:[^:]+$/.test(it.id)) out.set(it.id.slice(2), { ...it.data, i: it.id.slice(2) });
+  return ids.map((i) => out.get(String(i))).filter(Boolean);
+}
+var num2 = (x) => {
+  const n = Number(x);
+  return Number.isFinite(n) ? n : void 0;
+};
+var yearOf = (y) => {
+  const n = num2(y);
+  return n !== void 0 && n > 0 ? Math.trunc(n) : void 0;
+};
+var idsOf = (m) => {
+  const ids = {};
+  const tm = num2(m.tm);
+  if (tm !== void 0 && tm > 0) ids.tmdb = tm;
+  if (/^tt\d{5,10}$/.test(String(m.im || ""))) ids.imdb = m.im;
+  return ids;
+};
+var genresOf2 = (m) => codesOf(m.g).map((c) => nameOf(c, isEs()));
+function card(m) {
+  const tv = m.k === "s";
+  return {
+    id: (tv ? "s" : "m") + m.i,
+    ref: (tv ? "s:" : "m:") + m.i,
+    title: m.t,
+    kind: (
+      /** @type {"movie" | "series"} */
+      tv ? "series" : "movie"
+    ),
+    year: yearOf(m.y),
+    poster: m.p,
+    backdrop: m.b,
+    ids: idsOf(m)
+  };
+}
+var cards = async (ids) => (await titles(ids)).map(card);
+var HOME_ROW_NAMES = {
+  1: ["Tendencias", "Trending"],
+  2: ["Pel\xEDculas en tendencia", "Trending movies"],
+  3: ["Series en tendencia", "Trending series"],
+  4: ["Nuevos cap\xEDtulos este mes", "New episodes this month"],
+  5: ["Estrenos", "New releases"],
+  6: ["Series estrenadas este mes", "Series premiering this month"],
+  7: ["Las m\xE1s vistas: pel\xEDculas", "Most watched: movies"],
+  8: ["Las m\xE1s vistas: series", "Most watched: series"]
+};
+var HOME_ROW_KIND = { 2: "m", 5: "m", 7: "m", 3: "s", 4: "s", 6: "s", 8: "s" };
+var MIN_CURATED = 4;
+var curatedRows = () => {
+  const h = stored("home", null);
+  return h && Array.isArray(h.rows) ? h.rows.filter((x) => x && HOME_ROW_NAMES[x.r] && Array.isArray(x.ids)) : [];
+};
+function curatedSpecs(hidden, kind) {
+  const specs = [];
+  for (const { r, ids } of curatedRows()) {
+    if (kind && HOME_ROW_KIND[r] && HOME_ROW_KIND[r] !== kind) continue;
+    const [es, en] = HOME_ROW_NAMES[r];
+    specs.push({ id: "home." + r, title: es, titleEn: en, ref: `browse:h:${kind || "a"}:${r}`, ids: ids.map(String).filter((i) => !hidden.has(i)), only: kind || "", min: MIN_CURATED });
+  }
+  return specs;
+}
+var SEEN_KEY = "seen1";
+var SEEN_MAX = 40;
+var seenList = () => {
+  const l = stored(SEEN_KEY, []);
+  return Array.isArray(l) ? l.filter((x) => x && typeof x.id === "string") : [];
+};
+function noteSeen(p) {
+  try {
+    const [s, e] = p.kind === "s" ? p.key.split(".").map(Number) : [];
+    const entry = { id: p.id, kind: p.kind, ...p.kind === "s" && Number.isFinite(s) && Number.isFinite(e) ? { s, e } : {}, at: Date.now() };
+    kino.storage.set(SEEN_KEY, JSON.stringify([entry, ...seenList().filter((x) => x.id !== p.id)].slice(0, SEEN_MAX)));
+  } catch {
+  }
+}
+function seenSpec(hidden, kind, cats) {
+  const list = seenList().filter((x) => !hidden.has(x.id));
+  const badges = {};
+  for (const x of list) if (x.kind === "s" && x.s != null && x.e != null) badges[x.id] = (isEs() ? "T" : "S") + `${x.s} \xB7 E${x.e}`;
+  return { id: "seen", title: "Seguir viendo", titleEn: "Continue watching", ids: list.map((x) => x.id), only: kind || "", has: cats || null, min: 1, badges };
+}
+function latestBadge(m) {
+  if (!m || m.k !== "s" || typeof m.e !== "string") return "";
+  let best = null;
+  for (const k of m.e.split(",")) {
+    const [a, b] = k.split(".").map(Number);
+    if (Number.isFinite(a) && Number.isFinite(b) && (!best || a > best[0] || a === best[0] && b > best[1])) best = [a, b];
+  }
+  return best ? (isEs() ? "T" : "S") + `${best[0]} \xB7 E${best[1]}` : "";
+}
+var rowIds = (bucket, hidden) => pick(bucket, hidden, HOME_ROW, MIN_OK);
+function genreNames(B, prefix, min = MIN_GENRE) {
+  const size = (code) => {
+    const [o, r] = bucketOf(B, prefix + code);
+    return o.length + r.length;
+  };
+  const codes = [];
+  for (const k of Object.keys(B)) if (k.startsWith(prefix) && isCode(Number(k.slice(prefix.length)))) codes.push(Number(k.slice(prefix.length)));
+  return [...new Set(codes)].map((code) => ({ code, n: size(code) })).filter((x) => x.n >= min).sort((x, y) => y.n - x.n || x.code - y.code).map((x) => x.code);
+}
+var genreSpec = (code, ref, ids) => ({ id: "genre." + code, title: nameOf(code, true), titleEn: nameOf(code, false), ref, ids });
+async function dress(specs, candidates = []) {
+  const all = unique([...specs.flatMap((r) => r.ids), ...candidates]);
+  const byId = new Map((await titles(all)).map((m) => [m.i, m]));
+  const cardsOf = (ids) => ids.map((i) => byId.get(i)).filter(Boolean).map(card);
+  const fits = (spec, i) => {
+    const m = byId.get(i);
+    return !!m && (!spec.only || m.k === spec.only) && (!spec.has || codesOf(m.g).some((c) => spec.has.includes(c)));
+  };
+  const rows = specs.map(({ ids, only, has: has2, min, badges, badge: badge2, max, ...r }) => {
+    const spec = { only, has: has2 };
+    const items = ids.filter((i) => fits(spec, i)).slice(0, max || HOME_ROW).map((i) => {
+      const m = byId.get(i);
+      const b = badges && badges[i] ? badges[i] : badge2 ? badge2(m) : "";
+      return b ? { ...card(m), badges: [b] } : card(m);
+    });
+    return { ...r, items, need: min || 1 };
+  }).filter((r) => r.items.length >= r.need).map(({ need, ...r }) => r);
+  if (status().ready && byId.size > 0 && specs.some((s) => s.id === "seen")) {
+    const seen = seenList();
+    const kept = seen.filter((x) => byId.has(x.id) || !specs.find((s) => s.id === "seen").ids.includes(x.id));
+    if (kept.length !== seen.length) {
+      try {
+        kino.storage.set(SEEN_KEY, JSON.stringify(kept));
+      } catch {
+      }
+    }
+  }
+  const slides = candidates.map((i) => byId.get(i)).filter((m) => m && m.b).slice(0, SLIDES).map(card);
+  return { rows, slides, byId };
+}
+function slideIds(bucket, hidden) {
+  const [o, r] = bucket;
+  const keep = (l) => (hidden ? l.filter((i) => !hidden.has(i)) : l).slice(0, SLIDE_CANDIDATES);
+  return [...keep(o), ...keep(r)];
+}
+
+// src/paywall.js
+var FLOW = "https://flow.xkplugins.site";
+var KOFI = "https://ko-fi.com/xuperplugins";
+var BLOCKED = { es: "Apoya MegaVideo para ver este t\xEDtulo: \xE1brelo desde el men\xFA de Kino.", en: "Support MegaVideo to watch this title: open it from Kino's menu." };
+var isSupporter = () => {
+  try {
+    return !!kino.storage.get("supporter");
+  } catch {
+    return false;
+  }
+};
+var err = (code) => Object.assign(new Error(code), { code });
+async function post(path, body) {
+  let r;
+  try {
+    r = await kino.fetch(FLOW + path, { method: "POST", body: { json: body }, timeoutMs: 15e3 });
+  } catch {
+    throw err("network");
+  }
+  let j = null;
+  try {
+    j = r.json();
+  } catch {
+  }
+  if (r.status === 429 || j && j.error === "rate_limited") throw err("rate_limited");
+  if (!r.ok || !j) throw err("server");
+  return j;
+}
+async function verify() {
+  const { challenge } = await post("/megavideo/challenge", {});
+  let id;
+  try {
+    id = await kino.identity.telegram({ challenge });
+  } catch (e) {
+    throw err(e && ["not_available", "permission_denied", "rate_limited"].includes(e.code) ? e.code : "server");
+  }
+  const { token, deviceKey, signature, author, codeHash } = id;
+  const j = await post("/megavideo/verify", { token, challenge, deviceKey, signature, author, codeHash });
+  if (j.supporter === true) {
+    kino.storage.set("supporter", JSON.stringify({ at: Date.now() }));
+    return { supporter: true };
+  }
+  return { supporter: false, username: j.username || null, code: j.code || null };
+}
+var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+async function whoami() {
+  try {
+    const id = await kino.identity.telegram();
+    let bits = 0, n = 0, s = "";
+    for (const ch of String(id.token || "").split(".")[0].replace(/-/g, "+").replace(/_/g, "/")) {
+      const v = B64.indexOf(ch);
+      if (v < 0) continue;
+      bits = bits << 6 | v;
+      n += 6;
+      if (n >= 8) {
+        n -= 8;
+        s += String.fromCharCode(bits >> n & 255);
+        bits &= (1 << n) - 1;
+      }
+    }
+    let u = "";
+    try {
+      u = JSON.parse(s).u;
+    } catch {
+    }
+    return { ...typeof u === "string" && u ? { u: u.replace(/^@/, "") } : {}, code: "MV-" + String(id.id).slice(0, 6).toUpperCase() };
+  } catch {
+    return {};
+  }
+}
+var T2 = {
+  es: {
+    title: "MegaVideo es especial",
+    body: "A diferencia de otros plugins, MegaVideo funciona con un servidor propio que busca, revisa y mantiene al d\xEDa miles de pel\xEDculas y series para que siempre encuentres una copia que cargue. Ese servidor cuesta dinero cada mes.",
+    pitch: "Con un aporte desde 1 d\xF3lar mantienes MegaVideo vivo para ti y para todos los que lo usan. Es un solo aporte y es para siempre.",
+    askU: "Al aportar, escribe tu usuario de Telegram en el mensaje:",
+    askCode: "Al aportar, escribe tu c\xF3digo en el mensaje:",
+    askNone: "Al aportar, escribe tu usuario de Telegram en el mensaje.",
+    kofi: "\u2615 Apoyar en Ko-fi",
+    check: "Verificar aporte",
+    relink: "Volver a entrar con Telegram",
+    scan: "O escanea el c\xF3digo con tu celular:",
+    ok: "\xA1Gracias por apoyar MegaVideo!",
+    notYet: (w) => `A\xFAn no vemos tu aporte con ${w}. Ko-fi puede tardar unos minutos; revisa que escribiste tu usuario en el mensaje.`,
+    not_available: "Este aparato no ha entrado con Telegram. Vuelve a entrar y reintenta.",
+    permission_denied: 'Activa "Dejar que sepa mi usuario de Telegram" en Ajustes del plugin y reintenta.',
+    rate_limited: "Demasiados intentos. Espera un minuto y vuelve a intentar.",
+    network: "No pudimos conectar con el servidor. Revisa tu conexi\xF3n e int\xE9ntalo de nuevo.",
+    server: "El servidor no pudo verificar tu aporte ahora. Int\xE9ntalo en unos minutos."
+  },
+  en: {
+    title: "MegaVideo is special",
+    body: "Unlike other plugins, MegaVideo runs on its own server that searches, checks and keeps thousands of movies and series up to date so you can always find a copy that loads. That server costs money every month.",
+    pitch: "A contribution from 1 dollar keeps MegaVideo alive for you and everyone who uses it. It is a single contribution and it is forever.",
+    askU: "When you contribute, write your Telegram username in the message:",
+    askCode: "When you contribute, write your code in the message:",
+    askNone: "When you contribute, write your Telegram username in the message.",
+    kofi: "\u2615 Support on Ko-fi",
+    check: "Verify my contribution",
+    relink: "Sign in with Telegram again",
+    scan: "Or scan the code with your phone:",
+    ok: "Thank you for supporting MegaVideo!",
+    notYet: (w) => `We do not see your contribution with ${w} yet. Ko-fi can take a few minutes; check that you wrote your username in the message.`,
+    not_available: "This device has not signed in with Telegram. Sign in again and retry.",
+    permission_denied: `Turn on "Let it know my Telegram user" in the plugin's Settings and retry.`,
+    rate_limited: "Too many attempts. Wait a minute and try again.",
+    network: "We could not reach the server. Check your connection and try again.",
+    server: "The server could not verify your contribution right now. Try again in a few minutes."
+  }
+};
+var words = () => isEs() ? T2.es : T2.en;
+var messageFor = (code, who) => code === "notYet" ? words().notYet(who || (isEs() ? "tu usuario" : "your username")) : words()[code] || "";
+function paywallView(ctx) {
+  const state = ctx && ctx.state || {};
+  const tv = ctx && ctx.device === "tv";
+  const w = words();
+  const who = state.pwU ? "@" + state.pwU : state.pwCode || "";
+  const ask = state.pwU ? w.askU : state.pwCode ? w.askCode : w.askNone;
+  const msg = messageFor(state.pwMsg, who);
+  const children = [
+    { type: "Image", key: "pwMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 48, alt: "MegaVideo", altEn: "MegaVideo" },
+    { type: "Text", key: "pwTitle", style: "h2", bold: true, textAlign: "center", text: T2.es.title, textEn: T2.en.title },
+    { type: "Text", key: "pwBody", style: "p", textAlign: "center", text: T2.es.body, textEn: T2.en.body },
+    { type: "Card", key: "pwPitch", variant: "filled", children: [{ type: "Column", key: "pwPitchIn", padding: 16, children: [
+      { type: "Text", key: "pwPitchText", style: "h5", bold: true, textAlign: "center", text: T2.es.pitch, textEn: T2.en.pitch }
+    ] }] },
+    { type: "Text", key: "pwAsk", style: "p", textAlign: "center", text: ask },
+    ...who ? [{ type: "Text", key: "pwWho", style: "h4", bold: true, textAlign: "center", text: who }] : [],
+    { type: "ElevatedButton", key: "pwKofi", labelText: T2.es.kofi, labelTextEn: T2.en.kofi, onPressed: { go: { url: { href: KOFI } } } },
+    ...tv ? [
+      { type: "Text", key: "pwScan", style: "caption", color: "muted", textAlign: "center", text: w.scan },
+      { type: "QrImage", key: "pwQr", value: KOFI, size: 160 },
+      { type: "Text", key: "pwUrl", style: "caption", color: "muted", textAlign: "center", text: KOFI }
+    ] : [],
+    { type: "ElevatedButton", key: "pwCheck", labelText: T2.es.check, labelTextEn: T2.en.check, onPressed: "pwVerify" },
+    ...state.pwMsg === "not_available" ? [{ type: "TextButton", key: "pwRelink", labelText: T2.es.relink, labelTextEn: T2.en.relink, onPressed: { go: { relinkTelegram: true } } }] : [],
+    ...msg ? [{ type: "Text", key: "pwMsg", style: "p", textAlign: "center", text: msg }] : []
+  ];
+  return {
+    type: "Scaffold",
+    appBar: {
+      type: "AppBar",
+      title: "MegaVideo",
+      mergeWithKinoBar: true,
+      dense: true,
+      leading: { type: "IconButton", icon: "close", onPressed: "close_screen", labelText: "Cerrar", labelTextEn: "Close" }
+    },
+    body: { type: "SingleChildScrollView", key: "paywall", children: [{ type: "Column", key: "pwCol", crossAxisAlignment: "center", padding: 24, gap: 16, children }] }
+  };
+}
+
 // src/std/model.js
 var MAX_SLIDES = 5;
 var MAX_RAILS = 8;
@@ -1816,10 +2158,10 @@ var hero = (slides, headers) => slides.length === 1 ? slideNode(slides[0], heade
   autoPlayMs: 6e3,
   children: slides.map((s) => slideNode(s, headers))
 };
-var rail = (r, key, words, headers) => ({
+var rail = (r, key, words2, headers) => ({
   type: "titleRail",
   key,
-  ...words || { title: r.title, titleEn: r.titleEn || r.title },
+  ...words2 || { title: r.title, titleEn: r.titleEn || r.title },
   ...r.ref ? { ref: r.ref } : {},
   items: r.items,
   ...withHeaders(headers)
@@ -2607,197 +2949,6 @@ function menuView(ctx) {
   return shell(ctx, { section: "menu", body, root: { onBack: "nav." + from } });
 }
 
-// src/data/rows.js
-var isEs = () => !/^en/i.test(String(kino.lang || ""));
-var MIN_GENRE = 3;
-var GET_BATCH = 500;
-var HOME_ROW = 12;
-var MIN_OK = 6;
-var SLIDES = 8;
-var SLIDE_CANDIDATES = 24;
-var FAILED_KEY = "noCopy";
-var FAILED_DAYS = 7;
-var FAILED_MAX = 500;
-function stored(name, fallback) {
-  try {
-    const v = kino.storage.get(name);
-    return v ? JSON.parse(v) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-function failedList() {
-  const l = stored(FAILED_KEY, []);
-  const from = Date.now() - FAILED_DAYS * 864e5;
-  return Array.isArray(l) ? l.filter((x) => Array.isArray(x) && Number(x[1]) > from) : [];
-}
-var hiddenSet = () => new Set(failedList().map((x) => String(x[0])));
-function noteFailed(id) {
-  try {
-    const l = failedList().filter((x) => String(x[0]) !== id);
-    l.push([id, Date.now()]);
-    l.sort((a, b) => Number(b[1]) - Number(a[1]));
-    kino.storage.set(FAILED_KEY, JSON.stringify(l.slice(0, FAILED_MAX)));
-  } catch {
-  }
-}
-function forgetFailed(id) {
-  try {
-    const l = failedList();
-    if (l.some((x) => String(x[0]) === id)) kino.storage.set(FAILED_KEY, JSON.stringify(l.filter((x) => String(x[0]) !== id)));
-  } catch {
-  }
-}
-var bucketOf = (B, key) => Array.isArray(B[key]) && B[key].length === 2 ? B[key] : [[], []];
-function recentBucket(B, kind) {
-  if (Array.isArray(B[kind])) return bucketOf(B, kind);
-  return [[], stored(kind === "s" ? "recentS" : "recentM", []).slice(0, 300)];
-}
-var unique = (ids) => [...new Set(ids)];
-async function getAll2(ids) {
-  const out = [];
-  for (let at = 0; at < ids.length; at += GET_BATCH) out.push(...await kino.catalog.get(ids.slice(at, at + GET_BATCH)));
-  return out;
-}
-async function titles(ids) {
-  const out = /* @__PURE__ */ new Map();
-  for (const it of await getAll2(ids.map((i) => "t:" + i))) if (it && it.data && /^t:[^:]+$/.test(it.id)) out.set(it.id.slice(2), { ...it.data, i: it.id.slice(2) });
-  return ids.map((i) => out.get(String(i))).filter(Boolean);
-}
-var num2 = (x) => {
-  const n = Number(x);
-  return Number.isFinite(n) ? n : void 0;
-};
-var yearOf = (y) => {
-  const n = num2(y);
-  return n !== void 0 && n > 0 ? Math.trunc(n) : void 0;
-};
-var idsOf = (m) => {
-  const ids = {};
-  const tm = num2(m.tm);
-  if (tm !== void 0 && tm > 0) ids.tmdb = tm;
-  if (/^tt\d{5,10}$/.test(String(m.im || ""))) ids.imdb = m.im;
-  return ids;
-};
-var genresOf2 = (m) => codesOf(m.g).map((c) => nameOf(c, isEs()));
-function card(m) {
-  const tv = m.k === "s";
-  return {
-    id: (tv ? "s" : "m") + m.i,
-    ref: (tv ? "s:" : "m:") + m.i,
-    title: m.t,
-    kind: (
-      /** @type {"movie" | "series"} */
-      tv ? "series" : "movie"
-    ),
-    year: yearOf(m.y),
-    poster: m.p,
-    backdrop: m.b,
-    ids: idsOf(m)
-  };
-}
-var cards = async (ids) => (await titles(ids)).map(card);
-var HOME_ROW_NAMES = {
-  1: ["Tendencias", "Trending"],
-  2: ["Pel\xEDculas en tendencia", "Trending movies"],
-  3: ["Series en tendencia", "Trending series"],
-  4: ["Nuevos cap\xEDtulos este mes", "New episodes this month"],
-  5: ["Estrenos", "New releases"],
-  6: ["Series estrenadas este mes", "Series premiering this month"],
-  7: ["Las m\xE1s vistas: pel\xEDculas", "Most watched: movies"],
-  8: ["Las m\xE1s vistas: series", "Most watched: series"]
-};
-var HOME_ROW_KIND = { 2: "m", 5: "m", 7: "m", 3: "s", 4: "s", 6: "s", 8: "s" };
-var MIN_CURATED = 4;
-var curatedRows = () => {
-  const h = stored("home", null);
-  return h && Array.isArray(h.rows) ? h.rows.filter((x) => x && HOME_ROW_NAMES[x.r] && Array.isArray(x.ids)) : [];
-};
-function curatedSpecs(hidden, kind) {
-  const specs = [];
-  for (const { r, ids } of curatedRows()) {
-    if (kind && HOME_ROW_KIND[r] && HOME_ROW_KIND[r] !== kind) continue;
-    const [es, en] = HOME_ROW_NAMES[r];
-    specs.push({ id: "home." + r, title: es, titleEn: en, ref: `browse:h:${kind || "a"}:${r}`, ids: ids.map(String).filter((i) => !hidden.has(i)), only: kind || "", min: MIN_CURATED });
-  }
-  return specs;
-}
-var SEEN_KEY = "seen1";
-var SEEN_MAX = 40;
-var seenList = () => {
-  const l = stored(SEEN_KEY, []);
-  return Array.isArray(l) ? l.filter((x) => x && typeof x.id === "string") : [];
-};
-function noteSeen(p) {
-  try {
-    const [s, e] = p.kind === "s" ? p.key.split(".").map(Number) : [];
-    const entry = { id: p.id, kind: p.kind, ...p.kind === "s" && Number.isFinite(s) && Number.isFinite(e) ? { s, e } : {}, at: Date.now() };
-    kino.storage.set(SEEN_KEY, JSON.stringify([entry, ...seenList().filter((x) => x.id !== p.id)].slice(0, SEEN_MAX)));
-  } catch {
-  }
-}
-function seenSpec(hidden, kind, cats) {
-  const list = seenList().filter((x) => !hidden.has(x.id));
-  const badges = {};
-  for (const x of list) if (x.kind === "s" && x.s != null && x.e != null) badges[x.id] = (isEs() ? "T" : "S") + `${x.s} \xB7 E${x.e}`;
-  return { id: "seen", title: "Seguir viendo", titleEn: "Continue watching", ids: list.map((x) => x.id), only: kind || "", has: cats || null, min: 1, badges };
-}
-function latestBadge(m) {
-  if (!m || m.k !== "s" || typeof m.e !== "string") return "";
-  let best = null;
-  for (const k of m.e.split(",")) {
-    const [a, b] = k.split(".").map(Number);
-    if (Number.isFinite(a) && Number.isFinite(b) && (!best || a > best[0] || a === best[0] && b > best[1])) best = [a, b];
-  }
-  return best ? (isEs() ? "T" : "S") + `${best[0]} \xB7 E${best[1]}` : "";
-}
-var rowIds = (bucket, hidden) => pick(bucket, hidden, HOME_ROW, MIN_OK);
-function genreNames(B, prefix, min = MIN_GENRE) {
-  const size = (code) => {
-    const [o, r] = bucketOf(B, prefix + code);
-    return o.length + r.length;
-  };
-  const codes = [];
-  for (const k of Object.keys(B)) if (k.startsWith(prefix) && isCode(Number(k.slice(prefix.length)))) codes.push(Number(k.slice(prefix.length)));
-  return [...new Set(codes)].map((code) => ({ code, n: size(code) })).filter((x) => x.n >= min).sort((x, y) => y.n - x.n || x.code - y.code).map((x) => x.code);
-}
-var genreSpec = (code, ref, ids) => ({ id: "genre." + code, title: nameOf(code, true), titleEn: nameOf(code, false), ref, ids });
-async function dress(specs, candidates = []) {
-  const all = unique([...specs.flatMap((r) => r.ids), ...candidates]);
-  const byId = new Map((await titles(all)).map((m) => [m.i, m]));
-  const cardsOf = (ids) => ids.map((i) => byId.get(i)).filter(Boolean).map(card);
-  const fits = (spec, i) => {
-    const m = byId.get(i);
-    return !!m && (!spec.only || m.k === spec.only) && (!spec.has || codesOf(m.g).some((c) => spec.has.includes(c)));
-  };
-  const rows = specs.map(({ ids, only, has: has2, min, badges, badge: badge2, max, ...r }) => {
-    const spec = { only, has: has2 };
-    const items = ids.filter((i) => fits(spec, i)).slice(0, max || HOME_ROW).map((i) => {
-      const m = byId.get(i);
-      const b = badges && badges[i] ? badges[i] : badge2 ? badge2(m) : "";
-      return b ? { ...card(m), badges: [b] } : card(m);
-    });
-    return { ...r, items, need: min || 1 };
-  }).filter((r) => r.items.length >= r.need).map(({ need, ...r }) => r);
-  if (status().ready && byId.size > 0 && specs.some((s) => s.id === "seen")) {
-    const seen = seenList();
-    const kept = seen.filter((x) => byId.has(x.id) || !specs.find((s) => s.id === "seen").ids.includes(x.id));
-    if (kept.length !== seen.length) {
-      try {
-        kino.storage.set(SEEN_KEY, JSON.stringify(kept));
-      } catch {
-      }
-    }
-  }
-  const slides = candidates.map((i) => byId.get(i)).filter((m) => m && m.b).slice(0, SLIDES).map(card);
-  return { rows, slides, byId };
-}
-function slideIds(bucket, hidden) {
-  const [o, r] = bucket;
-  const keep = (l) => (hidden ? l.filter((i) => !hidden.has(i)) : l).slice(0, SLIDE_CANDIDATES);
-  return [...keep(o), ...keep(r)];
-}
-
 // src/data/home.js
 var KEY2 = "ui1:home";
 var MAX_AGE_MS = 10 * 60 * 1e3;
@@ -2902,7 +3053,7 @@ function trimmed(data, rows) {
 
 // src/widget.js
 var WIDGET_MAX = 6;
-var WIDGET_HOSTS = ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "image.tmdb.org"];
+var WIDGET_HOSTS = ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "image.tmdb.org", "flow.xkplugins.site"];
 var cut2 = (s, n) => String(s).length > n ? String(s).slice(0, n) : String(s);
 var hostOk = (url) => {
   const m = /^https:\/\/([^/:?#]+)[/:?#]?/i.exec(String(url));
@@ -2944,7 +3095,7 @@ async function widget() {
 }
 
 // src/plugin.js
-var T2 = {
+var T3 = {
   es: {
     recent: "Pel\xEDculas agregadas a MegaVideo",
     recentTv: "Series agregadas a MegaVideo",
@@ -2982,7 +3133,7 @@ var T2 = {
     lang: { E: "Spanish (Spain)", L: "Latin American Spanish", S: "Subtitled", O: "Original", "?": "Unknown" }
   }
 };
-var t = (k) => (isEs() ? T2.es : T2.en)[k];
+var t = (k) => (isEs() ? T3.es : T3.en)[k];
 function cfg(key, fallback) {
   try {
     const v = kino.config.get(key);
@@ -3004,6 +3155,7 @@ var TRIED_MAX = 12;
 var GENRE_SCAN = 60;
 var GENRE_SCANS = 10;
 async function home() {
+  if (!isSupporter()) return [];
   const B = stored("buckets", {});
   const M = recentBucket(B, "m"), S = recentBucket(B, "s");
   if (!M[0].length && !M[1].length && !S[0].length && !S[1].length) return [];
@@ -3011,11 +3163,11 @@ async function home() {
   const specs = [
     seenSpec(hidden, "", null),
     ...curatedSpecs(hidden, null),
-    { id: "recent", title: T2.es.recent, titleEn: T2.en.recent, ref: "browse:recent", ids: rowIds(M, hidden), genre: (
+    { id: "recent", title: T3.es.recent, titleEn: T3.en.recent, ref: "browse:recent", ids: rowIds(M, hidden), genre: (
       /** @type {"peliculas"} */
       "peliculas"
     ) },
-    { id: "recentTv", title: T2.es.recentTv, titleEn: T2.en.recentTv, ref: "browse:recentTv", ids: rowIds(S, hidden), genre: (
+    { id: "recentTv", title: T3.es.recentTv, titleEn: T3.en.recentTv, ref: "browse:recentTv", ids: rowIds(S, hidden), genre: (
       /** @type {"series"} */
       "series"
     ) }
@@ -3107,6 +3259,7 @@ async function browse(ref, cursor) {
   return { items, next: from + PAGE < list.length ? String(from + PAGE) : void 0 };
 }
 async function search(query) {
+  if (!isSupporter()) return [];
   const q = (typeof query === "string" ? query : query && query.q || "").trim();
   if (!q) return [];
   const ids = [];
@@ -3179,7 +3332,7 @@ var qualityOf = (mask) => {
   return q ? q[1] : "";
 };
 var label = (sv) => {
-  const L2 = (isEs() ? T2.es : T2.en).lang;
+  const L2 = (isEs() ? T3.es : T3.en).lang;
   return [L2[sv[1]] || L2["?"], hostName(sv[5]), qualityOf(sv[2])].filter(Boolean).join(" \xB7 ");
 };
 function hash(url) {
@@ -3271,6 +3424,7 @@ async function noCopy(s, t0, tried, online) {
   return kino.error("not_found", "no copy loaded for " + s, { userMessage: t("noStreams"), ...tried && tried.length ? { tried } : {} });
 }
 async function resolve(ref) {
+  if (!isSupporter()) throw kino.error("permission_denied", "MegaVideo is for supporters", { userMessage: isEs() ? BLOCKED.es : BLOCKED.en });
   const t0 = Date.now();
   const s = String(ref || "");
   const p = parsePlay(s);
@@ -3342,17 +3496,17 @@ var isTick = (name) => /^syncTick([.-]\d+)?$/.test(String(name));
 function gateView2(state, device, phase) {
   const children = [
     { type: "Text", text: "MegaVideo", style: "h1" },
-    { type: "Text", text: T2.es.gateIntro, textEn: T2.en.gateIntro, style: "p" }
+    { type: "Text", text: T3.es.gateIntro, textEn: T3.en.gateIntro, style: "p" }
   ];
   if (phase === "syncing") {
     const p = Math.min(1, Math.max(0, Number(state.progress) || 0));
     const pct = Math.floor(p * 100);
-    children.push(p > 0 ? { type: "LinearProgressIndicator", value: p, labelText: T2.es.preparing(pct), labelTextEn: T2.en.preparing(pct) } : { type: "LinearProgressIndicator", labelText: T2.es.preparingStart, labelTextEn: T2.en.preparingStart });
+    children.push(p > 0 ? { type: "LinearProgressIndicator", value: p, labelText: T3.es.preparing(pct), labelTextEn: T3.en.preparing(pct) } : { type: "LinearProgressIndicator", labelText: T3.es.preparingStart, labelTextEn: T3.en.preparingStart });
     if (state.label) children.push({ type: "Text", text: String(state.label), style: "p" });
-    children.push({ type: "TextButton", labelText: T2.es.retryLabel, labelTextEn: T2.en.retryLabel, onPressed: "download" });
+    children.push({ type: "TextButton", labelText: T3.es.retryLabel, labelTextEn: T3.en.retryLabel, onPressed: "download" });
   } else {
-    if (state.noSpace) children.push({ type: "Text", text: T2.es.noSpace, textEn: T2.en.noSpace, style: "p" });
-    children.push({ type: "ElevatedButton", labelText: T2.es.retryLabel, labelTextEn: T2.en.retryLabel, onPressed: "download" });
+    if (state.noSpace) children.push({ type: "Text", text: T3.es.noSpace, textEn: T3.en.noSpace, style: "p" });
+    children.push({ type: "ElevatedButton", labelText: T3.es.retryLabel, labelTextEn: T3.en.retryLabel, onPressed: "download" });
     children.push(supportNode(device));
   }
   const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 24, children } };
@@ -3381,6 +3535,7 @@ async function screen(arg) {
   const device = c.device || "phone";
   const state = c.state || {};
   const settings = c.route && c.route.name === "settings";
+  if (!settings && !isSupporter()) return paywallView(c);
   if (c.installed && c.installed[RESOLVER_REPO] && !settings) {
     if (state.syncing) return gateView2(state, device, "syncing");
     if (state.syncFailed) return gateView2(state, device, "failed");
@@ -3489,7 +3644,25 @@ async function screenEvent(ev) {
   const name = isTick(raw) ? "syncTick" : isHomeTick(raw) ? HOME_TICK : raw;
   try {
     switch (name) {
+      case "pwVerify": {
+        if (isSupporter()) return screenEvent({ ...ev, name: "open" });
+        try {
+          const r = await verify();
+          if (!r.supporter) {
+            return { state: { pwMsg: "notYet", ...r.username ? { pwU: r.username } : {}, ...r.code ? { pwCode: r.code } : {} } };
+          }
+        } catch (e) {
+          const code = e && e.code ? e.code : "server";
+          return { state: { pwMsg: code } };
+        }
+        const opened = await screenEvent({ ...ev, name: "open" });
+        return { ...opened, toast: { text: words().ok, role: "success" } };
+      }
       case "open": {
+        if (!isSupporter()) {
+          const w = await whoami();
+          return { state: { ready: true, pwMsg: "", pwU: w.u || "", pwCode: w.code || "" } };
+        }
         if (!status().usable) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
         return ready(ev, { syncing: false, catchUp: true, ...importFlags() });
       }
@@ -3546,7 +3719,7 @@ async function screenEvent(ev) {
           }
           if (status().usable && !(e && e.code === "no_space")) return ready(ev, { syncing: false, syncFailed: false, progress: progressNow(), catchUp: true, ...importFlags() });
           const noSpace = !!(e && e.code === "no_space");
-          const toast = noSpace ? { text: T2.es.noSpace, textEn: T2.en.noSpace, role: "error" } : { text: T2.es.prepareFailed, textEn: T2.en.prepareFailed, role: "error" };
+          const toast = noSpace ? { text: T3.es.noSpace, textEn: T3.en.noSpace, role: "error" } : { text: T3.es.prepareFailed, textEn: T3.en.prepareFailed, role: "error" };
           return { state: { syncing: false, syncFailed: true, noSpace }, toast };
         }
         if (!r.done && !status().usable) return { state: { syncing: true, progress: r.progress, label: r.label } };
@@ -3595,7 +3768,7 @@ async function setupStatus() {
   await null;
   const s = status();
   if (s.usable) return { ready: true };
-  const T22 = isEs() ? T2.es : T2.en;
+  const T22 = isEs() ? T3.es : T3.en;
   const out = { ready: false, label: s.noSpace ? T22.noSpace : s.importing ? T22.preparing(Math.floor(progressNow() * 100)) : T22.setupMissing };
   if (s.importing && s.total) out.progress = progressNow();
   return out;
@@ -3615,7 +3788,7 @@ async function settingsStatus(key) {
   if (key !== "indexStatus") return { text: "?", textEn: "?" };
   const m = stored("recentM", []).length;
   const s = stored("recentS", []).length;
-  return { text: T2.es.status(m, s), textEn: T2.en.status(m, s) };
+  return { text: T3.es.status(m, s), textEn: T3.en.status(m, s) };
 }
 export {
   browse,

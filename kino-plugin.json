@@ -1,7 +1,7 @@
 {
   "id": "megavideo",
   "name": "MegaVideo",
-  "version": "0.4.13",
+  "version": "0.5.0",
   "telemetry": true,
   "apiVersion": 35,
   "entry": "plugin.js",
@@ -23,14 +23,16 @@
     "screen",
     "catalog",
     "storageLarge",
-    "homeWidget"
+    "homeWidget",
+    "identity"
   ],
   "catalogLarge": true,
   "hosts": [
     "github.com",
     "release-assets.githubusercontent.com",
     "objects.githubusercontent.com",
-    "image.tmdb.org"
+    "image.tmdb.org",
+    "flow.xkplugins.site"
   ],
   "streamHosts": "any",
   "fetchHosts": "any",

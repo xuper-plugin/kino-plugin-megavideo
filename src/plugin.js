@@ -15,6 +15,7 @@ import { FILE_TIMEOUT_MS } from "./catalog/release.js";
 import { CATS, kindKey, merge } from "./catalog/lists.js";
 import { isCat, isCode, nameOf, codeOfName } from "./genres.js";
 import { exOf, matches, sorted, exploreTree, EX_MAX, DEFAULT as EX_DEFAULT } from "./explore.js";
+import { isSupporter, verify, whoami, paywallView, words, BLOCKED } from "./paywall.js";
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
@@ -93,6 +94,7 @@ const GENRE_SCANS = 10; // reads at most per page (a page may come short; its cu
 export { widget } from "./widget.js";
 
 export async function home() {
+  if (!isSupporter()) return [];
   const B = stored("buckets", {});
   const M = recentBucket(B, "m"), S = recentBucket(B, "s");
   if (!M[0].length && !M[1].length && !S[0].length && !S[1].length) return [];
@@ -194,6 +196,7 @@ export async function browse(ref, cursor) {
 }
 
 export async function search(query) {
+  if (!isSupporter()) return [];
   const q = (typeof query === "string" ? query : (query && query.q) || "").trim();
   if (!q) return [];
   const ids = [];
@@ -387,6 +390,7 @@ async function noCopy(s, t0, tried, online) {
 }
 
 export async function resolve(ref) {
+  if (!isSupporter()) throw kino.error("permission_denied", "MegaVideo is for supporters", { userMessage: isEs() ? BLOCKED.es : BLOCKED.en });
   const t0 = Date.now();
   const s = String(ref || "");
   const p = parsePlay(s);
@@ -523,6 +527,7 @@ export async function screen(arg) {
   const device = c.device || "phone";
   const state = c.state || {};
   const settings = c.route && c.route.name === "settings";
+  if (!settings && !isSupporter()) return paywallView(c);
   // Once the resolver is there, the catalog has to be prepared before anything can be listed.
   if (c.installed && c.installed[RESOLVER_REPO] && !settings) {
     if (state.syncing) return gateView(state, device, "syncing");
@@ -626,7 +631,22 @@ export async function screenEvent(ev) {
   const name = isTick(raw) ? "syncTick" : isHomeTick(raw) ? HOME_TICK : raw;
   try {
     switch (name) {
+      case "pwVerify": {
+        if (isSupporter()) return screenEvent({ ...ev, name: "open" });
+        try {
+          const r = await verify();
+          if (!r.supporter) {
+            return { state: { pwMsg: "notYet", ...(r.username ? { pwU: r.username } : {}), ...(r.code ? { pwCode: r.code } : {}) } };
+          }
+        } catch (e) {
+          const code = e && e.code ? e.code : "server";
+          return { state: { pwMsg: code } };
+        }
+        const opened = await screenEvent({ ...ev, name: "open" });
+        return { ...opened, toast: { text: words().ok, role: "success" } };
+      }
       case "open": {
+        if (!isSupporter()) { const w = await whoami(); return { state: { ready: true, pwMsg: "", pwU: w.u || "", pwCode: w.code || "" } }; }
         // No catalog (or an import in flight): the gate prepares it, with no tap needed.
         if (!status().usable) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
         // A catalog the person can already use (even with the base still coming in): its rows at once, all local; the catchUp
