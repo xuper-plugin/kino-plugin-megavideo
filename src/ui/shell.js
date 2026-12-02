@@ -42,15 +42,12 @@ export const isSection = (id) => id === "menu" || (id !== "explore" && SECTIONS.
  * Kino's search: with `searchHere` (additive in apiVersion 35) `go.search` with an empty `q` opens it narrowed to this plugin with an
  * empty box; an older Kino drops an empty `q`, so it gets Kino's plain search screen.
  */
-const searchGo = (c) => (c.searchHere ? { go: { search: { q: "" } } } : { go: { searchScreen: true } });
-/** While the catalog is not whole, the search button gives way to this notice (search() answers nothing until `ready`). */
-function preparing(_c, key) {
-  let s = null;
-  try { s = status(); } catch { return null; } // no kino (a bare unit test of the frame): the button stays
-  if (s.ready) return null;
-  const pct = Math.min(99, s.total ? Math.floor((s.cursor / s.total) * 100) : 0);
-  return { type: "Text", key, style: "caption", maxLines: 2, ...twin(`Preparando catálogo ${pct} % · la búsqueda se activa al terminar`, `Preparing the catalog ${pct} % · search turns on when it finishes`, "text") };
-}
+const searchGo = (c) => {
+  let ready = true;
+  try { ready = status().ready; } catch { /* no kino (a bare unit test of the frame): search as usual */ }
+  if (!ready) return "searchWait"; // the catalog is not whole: search() answers nothing, the event says so in a toast
+  return c.searchHere ? { go: { search: { q: "" } } } : { go: { searchScreen: true } };
+};
 const twin = (es, en, k = "labelText") => ({ [k]: es, [k + "En"]: en });
 const mark = (h) => ({ type: "Image", key: "wordmark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h, alt: "MegaVideo", altEn: "MegaVideo" });
 const iconButton = (key, icon, es, en, onPressed) => ({ type: "IconButton", key, icon, ...twin(es, en), ...twin(es, en, "tooltip"), onPressed });
@@ -65,8 +62,6 @@ function pill(top, left) {
 
 /** The phone's Search: a round 40 dp holder (positioned) around the button, left of Kino's Close. */
 function searchHolder(top, right, SEARCH) {
-  const n = preparing(null, "searchPreparing");
-  if (n) return { ...n, positioned: { top: top + 8, right: right - 8 } };
   return { type: "Stack", key: "searchHolder", w: PILL_H, h: PILL_H, radius: "full", background: "surface", positioned: { top, right },
     children: [iconButton("searchButton", "search", "Buscar", "Search", SEARCH)] };
 }
@@ -79,7 +74,7 @@ function tvNav(section, SEARCH) {
   return { type: "Row", key: "tvNav", gap: 8, crossAxisAlignment: "center", children: [
     { ...mark(32), key: "tvWordmark" },
     go("home"), go("kind.m"), go("kind.s"), go("cat.1"), go("cat.2"), go("explore"),
-    preparing(null, "nav-search") || item("search", "Buscar", "Search", SEARCH),
+    item("search", "Buscar", "Search", SEARCH),
     item("menu", "Más", "More", "nav.menu"),
   ] };
 }
@@ -119,7 +114,7 @@ export function shell(ctx, { section = "home", body, root = {}, inset = true, ba
   const appBar = { type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false,
     leading: { type: "IconButton", key: "close", icon: "arrow_back", ...twin("Atrás", "Back"), onPressed: leading || root.onBack || { go: { close: true } } },
     title: mark(32),
-    actions: [iconButton("menuButton", "list", "Menú", "Menu", "nav.menu"), preparing(null, "searchPreparing") || iconButton("searchButton", "search", "Buscar", "Search", SEARCH),
+    actions: [iconButton("menuButton", "list", "Menú", "Menu", "nav.menu"), iconButton("searchButton", "search", "Buscar", "Search", SEARCH),
       iconButton("settingsButton", "settings", "Ajustes", "Settings", "openSettings")] };
   return { type: "Scaffold", ...root, appBar, body: { type: "Column", key: "cine", children: nodes } };
 }

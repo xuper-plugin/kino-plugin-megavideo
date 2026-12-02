@@ -646,6 +646,11 @@ export async function screenEvent(ev) {
         const opened = await screenEvent({ ...ev, name: "open" });
         return { ...opened, toast: { text: words().ok, role: "success" } };
       }
+      case "searchWait": {
+        const s = status();
+        const pct = Math.min(99, s.total ? Math.floor((s.cursor / s.total) * 100) : 0);
+        return { toast: { text: `Espera a que termine de importarse el catálogo (${pct} %). La búsqueda se activa al terminar.`, textEn: `Wait for the catalog to finish importing (${pct} %). Search turns on when it finishes.`, role: "info" } };
+      }
       case "open": {
         if (!isSupporter()) { const w = await whoami(); return { state: { ready: true, pwMsg: "", pwU: w.u || "", pwCode: w.code || "" } }; }
         // No catalog (or an import in flight): the gate prepares it, with no tap needed.

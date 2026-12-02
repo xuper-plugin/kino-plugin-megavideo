@@ -1160,18 +1160,15 @@ var navSection = (name) => {
   return m ? m[1] : null;
 };
 var isSection = (id) => id === "menu" || id !== "explore" && SECTIONS.some((s) => s.id === id);
-var searchGo = (c) => c.searchHere ? { go: { search: { q: "" } } } : { go: { searchScreen: true } };
-function preparing(_c, key) {
-  let s = null;
+var searchGo = (c) => {
+  let ready2 = true;
   try {
-    s = status();
+    ready2 = status().ready;
   } catch {
-    return null;
   }
-  if (s.ready) return null;
-  const pct = Math.min(99, s.total ? Math.floor(s.cursor / s.total * 100) : 0);
-  return { type: "Text", key, style: "caption", maxLines: 2, ...twin(`Preparando cat\xE1logo ${pct} % \xB7 la b\xFAsqueda se activa al terminar`, `Preparing the catalog ${pct} % \xB7 search turns on when it finishes`, "text") };
-}
+  if (!ready2) return "searchWait";
+  return c.searchHere ? { go: { search: { q: "" } } } : { go: { searchScreen: true } };
+};
 var twin = (es, en, k = "labelText") => ({ [k]: es, [k + "En"]: en });
 var mark = (h) => ({ type: "Image", key: "wordmark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h, alt: "MegaVideo", altEn: "MegaVideo" });
 var iconButton = (key, icon, es, en, onPressed) => ({ type: "IconButton", key, icon, ...twin(es, en), ...twin(es, en, "tooltip"), onPressed });
@@ -1192,8 +1189,6 @@ function pill(top, left) {
   };
 }
 function searchHolder(top, right, SEARCH) {
-  const n = preparing(null, "searchPreparing");
-  if (n) return { ...n, positioned: { top: top + 8, right: right - 8 } };
   return {
     type: "Stack",
     key: "searchHolder",
@@ -1217,7 +1212,7 @@ function tvNav(section2, SEARCH) {
     go("cat.1"),
     go("cat.2"),
     go("explore"),
-    preparing(null, "nav-search") || item("search", "Buscar", "Search", SEARCH),
+    item("search", "Buscar", "Search", SEARCH),
     item("menu", "M\xE1s", "More", "nav.menu")
   ] };
 }
@@ -1250,7 +1245,7 @@ function shell(ctx, { section: section2 = "home", body, root = {}, inset = true,
     title: mark(32),
     actions: [
       iconButton("menuButton", "list", "Men\xFA", "Menu", "nav.menu"),
-      preparing(null, "searchPreparing") || iconButton("searchButton", "search", "Buscar", "Search", SEARCH),
+      iconButton("searchButton", "search", "Buscar", "Search", SEARCH),
       iconButton("settingsButton", "settings", "Ajustes", "Settings", "openSettings")
     ]
   };
@@ -3671,6 +3666,11 @@ async function screenEvent(ev) {
         }
         const opened = await screenEvent({ ...ev, name: "open" });
         return { ...opened, toast: { text: words().ok, role: "success" } };
+      }
+      case "searchWait": {
+        const s = status();
+        const pct = Math.min(99, s.total ? Math.floor(s.cursor / s.total * 100) : 0);
+        return { toast: { text: `Espera a que termine de importarse el cat\xE1logo (${pct} %). La b\xFAsqueda se activa al terminar.`, textEn: `Wait for the catalog to finish importing (${pct} %). Search turns on when it finishes.`, role: "info" } };
       }
       case "open": {
         if (!isSupporter()) {
