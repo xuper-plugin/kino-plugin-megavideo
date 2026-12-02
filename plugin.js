@@ -3318,9 +3318,10 @@ var qualityOf = (mask) => {
   const q = QUALITY.find(([bit]) => (Number(mask) || 0) & bit);
   return q ? q[1] : "";
 };
+var OWN_HOSTS = /* @__PURE__ */ new Set(["zapptv"]);
 var label = (sv) => {
   const L2 = (isEs() ? T3.es : T3.en).lang;
-  return [L2[sv[1]] || L2["?"], hostName(sv[5]), qualityOf(sv[2])].filter(Boolean).join(" \xB7 ");
+  return [L2[sv[1]] || L2["?"], OWN_HOSTS.has(sv[5]) ? "MegaVideo" : hostName(sv[5]), qualityOf(sv[2])].filter(Boolean).join(" \xB7 ");
 };
 function hash(url) {
   let h = 2166136261;

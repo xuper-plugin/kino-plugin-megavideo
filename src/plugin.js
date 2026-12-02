@@ -309,10 +309,12 @@ function hostName(host) {
 const QUALITY = [[16, "2160p"], [8, "1080p"], [4, "720p"], [2, "480p"], [1, "360p"]];
 /** The best quality of a mask (1 = 360 ... 16 = 2160), "" when unknown. */
 const qualityOf = (mask) => { const q = QUALITY.find(([bit]) => (Number(mask) || 0) & bit); return q ? q[1] : ""; };
+/** Copies named after this plugin instead of their host (owner, 2026-12-02: ZappTV's direct copies read "MegaVideo"). */
+const OWN_HOSTS = new Set(["zapptv"]);
 /** "Latino · Voe · 1080p": the language ("?" unknown), the site, the quality when known. */
 const label = (sv) => {
   const L = (isEs() ? T.es : T.en).lang;
-  return [L[sv[1]] || L["?"], hostName(sv[5]), qualityOf(sv[2])].filter(Boolean).join(" · ");
+  return [L[sv[1]] || L["?"], OWN_HOSTS.has(sv[5]) ? "MegaVideo" : hostName(sv[5]), qualityOf(sv[2])].filter(Boolean).join(" · ");
 };
 
 /** A short stable hash of a URL (FNV-1a, 32 bits, hex): names a copy inside its title or episode. */

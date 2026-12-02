@@ -317,8 +317,8 @@ test("zapptv: plays direct without the resolver, other qualities as alternatives
   assert.equal(calls.length, 0);
   assert.equal(r.url, "https://gb.aiphotoalbum1.com/movie/3b5d1c50/1080p/index.m3u8");
   assert.equal(r.mime, "application/vnd.apple.mpegurl");
-  assert.equal(r.label, "Latino · Zapptv · 1080p", "the copy that plays is named, not Kino's Opción 1");
-  assert.deepEqual(r.alternatives.map((a) => a.label), ["Latino · Zapptv · 720p"]);
+  assert.equal(r.label, "Latino · MegaVideo · 1080p", "the copy that plays is named (and ZappTV's copies read MegaVideo)");
+  assert.deepEqual(r.alternatives.map((a) => a.label), ["Latino · MegaVideo · 720p"]);
   const alt = await resolve(r.alternatives[0].ref);
   assert.equal(alt.url, "https://gb.aiphotoalbum1.com/movie/3b5d1c50/720p/index.m3u8");
 });
