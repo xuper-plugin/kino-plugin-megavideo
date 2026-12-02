@@ -272,10 +272,10 @@ function titleRecord(meta, { vb = 0, eb = 0, keys = [], pages = 0 } = {}) {
     if (fits()) break;
     delete data[f];
   }
-  const words2 = [data.t, meta.o && meta.o !== meta.t ? meta.o : null, data.y].filter(has).map(String);
+  const words = [data.t, meta.o && meta.o !== meta.t ? meta.o : null, data.y].filter(has).map(String);
   const remove = [];
   for (let j = data.n || 0; j < pages; j++) remove.push(`t:${id}:k${j}`);
-  return { records: [{ id: `t:${id}`, title: cut(words2.join(" "), MAX_TITLE), sort, data }, ...extra], remove };
+  return { records: [{ id: `t:${id}`, title: cut(words.join(" "), MAX_TITLE), sort, data }, ...extra], remove };
 }
 function titleRecords(doc, t2, stats) {
   if (!t2 || typeof t2 !== "object" || !idOf(t2.i)) {
@@ -1812,10 +1812,9 @@ function slideIds(bucket, hidden) {
 }
 
 // src/paywall.js
-var FLOW = "https://flow.xkplugins.site";
 var KOFI = "https://ko-fi.com/xuperplugins";
 var CAFECITO = "https://cafecito.app/xuperpluginx";
-var BLOCKED = { es: "Apoya MegaVideo para ver este t\xEDtulo: \xE1brelo desde el men\xFA de Kino.", en: "Support MegaVideo to watch this title: open it from Kino's menu." };
+var BLOCKED = { es: "Abre MegaVideo desde el men\xFA de Kino para empezar.", en: "Open MegaVideo from Kino's menu to start." };
 var isSupporter = () => {
   try {
     return !!kino.storage.get("supporter");
@@ -1823,136 +1822,41 @@ var isSupporter = () => {
     return false;
   }
 };
-var err = (code) => Object.assign(new Error(code), { code });
-async function post(path, body) {
-  let r;
-  try {
-    r = await kino.fetch(FLOW + path, { method: "POST", body: { json: body }, timeoutMs: 15e3 });
-  } catch {
-    throw err("network");
-  }
-  let j = null;
-  try {
-    j = r.json();
-  } catch {
-  }
-  if (r.status === 429 || j && j.error === "rate_limited") throw err("rate_limited");
-  if (!r.ok || !j) throw err("server");
-  return j;
-}
-async function verify() {
-  const { challenge } = await post("/megavideo/challenge", {});
-  let id;
-  try {
-    id = await kino.identity.telegram({ challenge });
-  } catch (e) {
-    throw err(e && ["not_available", "permission_denied", "rate_limited"].includes(e.code) ? e.code : "server");
-  }
-  const { token, deviceKey, signature, author, codeHash } = id;
-  const j = await post("/megavideo/verify", { token, challenge, deviceKey, signature, author, codeHash });
-  if (j.supporter === true) {
-    kino.storage.set("supporter", JSON.stringify({ at: Date.now() }));
-    return { supporter: true };
-  }
-  return { supporter: false, username: j.username || null, code: j.code || null };
-}
-var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-async function whoami() {
-  try {
-    const id = await kino.identity.telegram();
-    let bits = 0, n = 0, s = "";
-    for (const ch of String(id.token || "").split(".")[0].replace(/-/g, "+").replace(/_/g, "/")) {
-      const v = B64.indexOf(ch);
-      if (v < 0) continue;
-      bits = bits << 6 | v;
-      n += 6;
-      if (n >= 8) {
-        n -= 8;
-        s += String.fromCharCode(bits >> n & 255);
-        bits &= (1 << n) - 1;
-      }
-    }
-    let u = "";
-    try {
-      u = JSON.parse(s).u;
-    } catch {
-    }
-    return { ...typeof u === "string" && u ? { u: u.replace(/^@/, "") } : {}, code: "MV-" + String(id.id).slice(0, 6).toUpperCase() };
-  } catch {
-    return {};
-  }
-}
+var enter = () => kino.storage.set("supporter", JSON.stringify({ at: Date.now() }));
 var T2 = {
   es: {
     title: "MegaVideo es especial",
     body: "A diferencia de otros plugins, MegaVideo funciona con un servidor propio que busca, revisa y mantiene al d\xEDa miles de pel\xEDculas y series para que siempre encuentres una copia que cargue. Ese servidor cuesta dinero cada mes.",
-    pitch: "Con un aporte desde 1 d\xF3lar mantienes MegaVideo vivo para ti y para todos los que lo usan. Es un solo aporte y es para siempre.",
-    askU: "Al aportar, escribe tu usuario de Telegram en el mensaje:",
-    askCode: "Al aportar, escribe tu c\xF3digo en el mensaje:",
-    askNone: "Al aportar, escribe tu usuario de Telegram en el mensaje.",
-    step1: "Paso 1 \xB7 Apoya MegaVideo",
-    step2: "Paso 2 \xB7 Verifica tu aporte",
-    step2Hint: "Se activa cuando apoyes en el paso 1.",
-    cafecito: "\u2615 Apoyar en Cafecito",
+    pitch: "Apoyar es voluntario: si MegaVideo te sirve, con lo que quieras, desde 1 d\xF3lar, nos ayudas a mantenerlo vivo para ti y para todos.",
+    support: "\xBFQuieres apoyar?",
     kofi: "\u2615 Apoyar en Ko-fi",
-    check: "Verificar aporte",
-    relink: "Volver a entrar con Telegram",
+    cafecito: "\u2615 Apoyar en Cafecito",
     scan: "O escanea el c\xF3digo con tu celular:",
-    ok: "\xA1Gracias por apoyar MegaVideo!",
-    confirmAgain: "Confirma tu pago de nuevo: toca \xABVerificar aporte\xBB otra vez.",
-    notYet: (w) => `A\xFAn no vemos tu aporte con ${w}. Ko-fi puede tardar unos minutos; revisa que escribiste tu usuario en el mensaje.`,
-    not_available: "Este aparato no ha entrado con Telegram. Vuelve a entrar y reintenta.",
-    permission_denied: 'Activa "Dejar que sepa mi usuario de Telegram" en Ajustes del plugin y reintenta.',
-    rate_limited: "Demasiados intentos. Espera un minuto y vuelve a intentar.",
-    network: "No pudimos conectar con el servidor. Revisa tu conexi\xF3n e int\xE9ntalo de nuevo.",
-    server: "El servidor no pudo verificar tu aporte ahora. Int\xE9ntalo en unos minutos."
+    enter: "Ingresar",
+    enterHint: "Puedes entrar ahora, apoyes o no."
   },
   en: {
     title: "MegaVideo is special",
     body: "Unlike other plugins, MegaVideo runs on its own server that searches, checks and keeps thousands of movies and series up to date so you can always find a copy that loads. That server costs money every month.",
-    pitch: "A contribution from 1 dollar keeps MegaVideo alive for you and everyone who uses it. It is a single contribution and it is forever.",
-    askU: "When you contribute, write your Telegram username in the message:",
-    askCode: "When you contribute, write your code in the message:",
-    askNone: "When you contribute, write your Telegram username in the message.",
-    step1: "Step 1 \xB7 Support MegaVideo",
-    step2: "Step 2 \xB7 Verify your contribution",
-    step2Hint: "It turns on once you support in step 1.",
-    cafecito: "\u2615 Support on Cafecito",
+    pitch: "Support is voluntary: if MegaVideo is useful to you, any amount from 1 dollar helps keep it alive for you and everyone.",
+    support: "Want to support?",
     kofi: "\u2615 Support on Ko-fi",
-    check: "Verify my contribution",
-    relink: "Sign in with Telegram again",
+    cafecito: "\u2615 Support on Cafecito",
     scan: "Or scan the code with your phone:",
-    ok: "Thank you for supporting MegaVideo!",
-    confirmAgain: "Confirm your payment again: tap \xABVerify my contribution\xBB once more.",
-    notYet: (w) => `We do not see your contribution with ${w} yet. Ko-fi can take a few minutes; check that you wrote your username in the message.`,
-    not_available: "This device has not signed in with Telegram. Sign in again and retry.",
-    permission_denied: `Turn on "Let it know my Telegram user" in the plugin's Settings and retry.`,
-    rate_limited: "Too many attempts. Wait a minute and try again.",
-    network: "We could not reach the server. Check your connection and try again.",
-    server: "The server could not verify your contribution right now. Try again in a few minutes."
+    enter: "Enter",
+    enterHint: "You can come in now, whether you support or not."
   }
 };
-var words = () => isEs() ? T2.es : T2.en;
-var messageFor = (code, who) => code === "notYet" ? words().notYet(who || (isEs() ? "tu usuario" : "your username")) : words()[code] || "";
 function paywallView(ctx) {
-  const state = ctx && ctx.state || {};
   const tv = ctx && ctx.device === "tv";
-  const w = words();
-  const who = state.pwU ? "@" + state.pwU : state.pwCode || "";
-  const ask = state.pwU ? w.askU : state.pwCode ? w.askCode : w.askNone;
-  const msg = messageFor(state.pwMsg, who);
+  const w = isEs() ? T2.es : T2.en;
   const children = [
     { type: "Image", key: "pwMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 48, alt: "MegaVideo", altEn: "MegaVideo" },
     { type: "Text", key: "pwTitle", style: "h2", bold: true, textAlign: "center", text: T2.es.title, textEn: T2.en.title },
     { type: "Text", key: "pwBody", style: "p", textAlign: "center", text: T2.es.body, textEn: T2.en.body },
-    { type: "Card", key: "pwPitch", variant: "filled", children: [{ type: "Column", key: "pwPitchIn", padding: 16, children: [
-      { type: "Text", key: "pwPitchText", style: "h5", bold: true, textAlign: "center", text: T2.es.pitch, textEn: T2.en.pitch }
-    ] }] },
-    // Step 1, its own card: either site (the tap opens it through Kino's own link sheet and turns step 2 on)
-    { type: "Card", key: "pwStep1Card", variant: "outlined", children: [{ type: "Column", key: "pwStep1In", padding: 16, gap: 12, crossAxisAlignment: "center", children: [
-      { type: "Text", key: "pwStep1", style: "h4", bold: true, textAlign: "center", text: T2.es.step1, textEn: T2.en.step1 },
-      { type: "Text", key: "pwAsk", style: "p", textAlign: "center", text: ask },
-      ...who ? [{ type: "Text", key: "pwWho", style: "h4", bold: true, textAlign: "center", text: who }] : [],
+    { type: "Card", key: "pwSupportCard", variant: "outlined", children: [{ type: "Column", key: "pwSupportIn", padding: 16, gap: 12, crossAxisAlignment: "center", children: [
+      { type: "Text", key: "pwSupport", style: "h4", bold: true, textAlign: "center", text: T2.es.support, textEn: T2.en.support },
+      { type: "Text", key: "pwPitch", style: "p", textAlign: "center", text: T2.es.pitch, textEn: T2.en.pitch },
       { type: "ElevatedButton", key: "pwKofi", labelText: T2.es.kofi, labelTextEn: T2.en.kofi, onPressed: "pwKofi" },
       { type: "ElevatedButton", key: "pwCafecito", labelText: T2.es.cafecito, labelTextEn: T2.en.cafecito, onPressed: "pwCafecito" },
       ...tv ? [
@@ -1969,14 +1873,8 @@ function paywallView(ctx) {
         ] }
       ] : []
     ] }] },
-    // Step 2, its own card: off until a step-1 button was tapped on this visit
-    { type: "Card", key: "pwStep2Card", variant: state.pwClicked ? "filled" : "outlined", children: [{ type: "Column", key: "pwStep2In", padding: 16, gap: 12, crossAxisAlignment: "center", children: [
-      { type: "Text", key: "pwStep2", style: "h4", bold: true, textAlign: "center", text: T2.es.step2, textEn: T2.en.step2, ...state.pwClicked ? {} : { color: "muted" } },
-      ...state.pwClicked ? [] : [{ type: "Text", key: "pwStep2Hint", style: "caption", color: "muted", textAlign: "center", text: T2.es.step2Hint, textEn: T2.en.step2Hint }],
-      { type: "ElevatedButton", key: "pwCheck", labelText: T2.es.check, labelTextEn: T2.en.check, onPressed: "pwVerify", enabled: !!state.pwClicked },
-      ...state.pwMsg === "not_available" ? [{ type: "TextButton", key: "pwRelink", labelText: T2.es.relink, labelTextEn: T2.en.relink, onPressed: { go: { relinkTelegram: true } } }] : [],
-      ...msg ? [{ type: "Text", key: "pwMsg", style: "p", textAlign: "center", text: msg }] : []
-    ] }] }
+    { type: "ElevatedButton", key: "pwEnter", labelText: T2.es.enter, labelTextEn: T2.en.enter, onPressed: "pwEnter" },
+    { type: "Text", key: "pwEnterHint", style: "caption", color: "muted", textAlign: "center", text: T2.es.enterHint, textEn: T2.en.enterHint }
   ];
   return {
     type: "Scaffold",
@@ -2195,10 +2093,10 @@ var hero = (slides, headers) => slides.length === 1 ? slideNode(slides[0], heade
   autoPlayMs: 6e3,
   children: slides.map((s) => slideNode(s, headers))
 };
-var rail = (r, key, words2, headers) => ({
+var rail = (r, key, words, headers) => ({
   type: "titleRail",
   key,
-  ...words2 || { title: r.title, titleEn: r.titleEn || r.title },
+  ...words || { title: r.title, titleEn: r.titleEn || r.title },
   ...r.ref ? { ref: r.ref } : {},
   items: r.items,
   ...withHeaders(headers)
@@ -3090,7 +2988,7 @@ function trimmed(data, rows) {
 
 // src/widget.js
 var WIDGET_MAX = 6;
-var WIDGET_HOSTS = ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "image.tmdb.org", "flow.xkplugins.site"];
+var WIDGET_HOSTS = ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "image.tmdb.org"];
 var cut2 = (s, n) => String(s).length > n ? String(s).slice(0, n) : String(s);
 var hostOk = (url) => {
   const m = /^https:\/\/([^/:?#]+)[/:?#]?/i.exec(String(url));
@@ -3490,7 +3388,7 @@ async function noCopy(s, t0, tried, online) {
   return kino.error("not_found", "no copy loaded for " + s, { userMessage: t("noStreams"), ...tried && tried.length ? { tried } : {} });
 }
 async function resolve(ref) {
-  if (!isSupporter()) throw kino.error("permission_denied", "MegaVideo is for supporters", { userMessage: isEs() ? BLOCKED.es : BLOCKED.en });
+  if (!isSupporter()) throw kino.error("permission_denied", "MegaVideo opens from its screen first", { userMessage: isEs() ? BLOCKED.es : BLOCKED.en });
   const t0 = Date.now();
   const s = String(ref || "");
   const p = parsePlay(s);
@@ -3716,33 +3614,17 @@ async function screenEvent(ev) {
     switch (name) {
       case "pwKofi":
       case "pwCafecito":
-        return { state: { pwClicked: true }, go: { url: { href: name === "pwKofi" ? KOFI : CAFECITO, title: "MegaVideo" } } };
-      case "pwVerify": {
-        if (isSupporter()) return screenEvent({ ...ev, name: "open" });
-        if (!(ev && ev.state && ev.state.pwClicked)) return {};
-        if (!(ev && ev.state && ev.state.pwAsked)) return { state: { pwAsked: true, pwMsg: "confirmAgain" } };
-        try {
-          const r = await verify();
-          if (!r.supporter) {
-            return { state: { pwMsg: "notYet", ...r.username ? { pwU: r.username } : {}, ...r.code ? { pwCode: r.code } : {} } };
-          }
-        } catch (e) {
-          const code = e && e.code ? e.code : "server";
-          return { state: { pwMsg: code } };
-        }
-        const opened = await screenEvent({ ...ev, name: "open" });
-        return { ...opened, toast: { text: words().ok, role: "success" } };
-      }
+        return { go: { url: { href: name === "pwKofi" ? KOFI : CAFECITO, title: "MegaVideo" } } };
+      case "pwEnter":
+        if (!isSupporter()) enter();
+        return screenEvent({ ...ev, name: "open" });
       case "searchWait": {
         const s = status();
         const pct = Math.min(99, s.total ? Math.floor(s.cursor / s.total * 100) : 0);
         return { toast: { text: `Espera a que termine de importarse el cat\xE1logo (${pct} %). La b\xFAsqueda se activa al terminar.`, textEn: `Wait for the catalog to finish importing (${pct} %). Search turns on when it finishes.`, role: "info" } };
       }
       case "open": {
-        if (!isSupporter()) {
-          const w = await whoami();
-          return { state: { ready: true, pwMsg: "", pwU: w.u || "", pwCode: w.code || "" } };
-        }
+        if (!isSupporter()) return { state: { ready: true } };
         if (!status().usable) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
         return ready(ev, { syncing: false, catchUp: true, ...importFlags() });
       }

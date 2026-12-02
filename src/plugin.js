@@ -16,7 +16,7 @@ import { CATS, kindKey, merge } from "./catalog/lists.js";
 import { isCat, isCode, nameOf, codeOfName } from "./genres.js";
 import { exOf, matches, sorted, exploreTree, EX_MAX, DEFAULT as EX_DEFAULT } from "./explore.js";
 import { wordmark, WORDMARK_ASPECT } from "./ui/brand.js";
-import { isSupporter, verify, whoami, paywallView, words, BLOCKED, KOFI, CAFECITO } from "./paywall.js";
+import { isSupporter, enter, paywallView, BLOCKED, KOFI, CAFECITO } from "./paywall.js";
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
@@ -420,7 +420,7 @@ async function noCopy(s, t0, tried, online) {
 }
 
 export async function resolve(ref) {
-  if (!isSupporter()) throw kino.error("permission_denied", "MegaVideo is for supporters", { userMessage: isEs() ? BLOCKED.es : BLOCKED.en });
+  if (!isSupporter()) throw kino.error("permission_denied", "MegaVideo opens from its screen first", { userMessage: isEs() ? BLOCKED.es : BLOCKED.en });
   const t0 = Date.now();
   const s = String(ref || "");
   const p = parsePlay(s);
@@ -667,32 +667,18 @@ export async function screenEvent(ev) {
   try {
     switch (name) {
       case "pwKofi":
-      case "pwCafecito": // step 1: the site opens (Kino's link sheet) and step 2's button turns on
-        return { state: { pwClicked: true }, go: { url: { href: name === "pwKofi" ? KOFI : CAFECITO, title: "MegaVideo" } } };
-      case "pwVerify": {
-        if (isSupporter()) return screenEvent({ ...ev, name: "open" });
-        if (!(ev && ev.state && ev.state.pwClicked)) return {}; // step 2 is off until step 1 was tapped
-        // Owner's choice (2026-12-02): the first tap of a screen visit only asks to confirm again; the second one verifies.
-        if (!(ev && ev.state && ev.state.pwAsked)) return { state: { pwAsked: true, pwMsg: "confirmAgain" } };
-        try {
-          const r = await verify();
-          if (!r.supporter) {
-            return { state: { pwMsg: "notYet", ...(r.username ? { pwU: r.username } : {}), ...(r.code ? { pwCode: r.code } : {}) } };
-          }
-        } catch (e) {
-          const code = e && e.code ? e.code : "server";
-          return { state: { pwMsg: code } };
-        }
-        const opened = await screenEvent({ ...ev, name: "open" });
-        return { ...opened, toast: { text: words().ok, role: "success" } };
-      }
+      case "pwCafecito": // voluntary support: the site opens through Kino's link sheet
+        return { go: { url: { href: name === "pwKofi" ? KOFI : CAFECITO, title: "MegaVideo" } } };
+      case "pwEnter": // no payment required (owner's decision, 2026-12-02): the welcome is only an invitation
+        if (!isSupporter()) enter();
+        return screenEvent({ ...ev, name: "open" });
       case "searchWait": {
         const s = status();
         const pct = Math.min(99, s.total ? Math.floor((s.cursor / s.total) * 100) : 0);
         return { toast: { text: `Espera a que termine de importarse el catálogo (${pct} %). La búsqueda se activa al terminar.`, textEn: `Wait for the catalog to finish importing (${pct} %). Search turns on when it finishes.`, role: "info" } };
       }
       case "open": {
-        if (!isSupporter()) { const w = await whoami(); return { state: { ready: true, pwMsg: "", pwU: w.u || "", pwCode: w.code || "" } }; }
+        if (!isSupporter()) return { state: { ready: true } };
         // No catalog (or an import in flight): the gate prepares it, with no tap needed.
         if (!status().usable) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
         // A catalog the person can already use (even with the base still coming in): its rows at once, all local; the catchUp

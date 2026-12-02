@@ -1,7 +1,7 @@
 {
   "id": "megavideo",
   "name": "MegaVideo",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "telemetry": true,
   "apiVersion": 35,
   "entry": "plugin.js",
@@ -23,16 +23,14 @@
     "screen",
     "catalog",
     "storageLarge",
-    "homeWidget",
-    "identity"
+    "homeWidget"
   ],
   "catalogLarge": true,
   "hosts": [
     "github.com",
     "release-assets.githubusercontent.com",
     "objects.githubusercontent.com",
-    "image.tmdb.org",
-    "flow.xkplugins.site"
+    "image.tmdb.org"
   ],
   "streamHosts": "any",
   "fetchHosts": "any",
@@ -131,6 +129,6 @@
   },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "9029504a510942c90f74013688c693b3f8e7fc9d982904a400c275bf6003caa25dd2335f8b2a6c70ac49ac64edabeed2bd781d1484c305da338fb34440490a05"
+    "value": "f807d731843897d734e6dd21ce73635d6dc258bac13306541da1d804a3dfd137d81ba8609dc9c9a0200623d35c5c701faac0c957c314505530ef715d5d9a5b09"
   }
 }

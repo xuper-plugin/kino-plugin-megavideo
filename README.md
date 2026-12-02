@@ -174,13 +174,13 @@ offered only on a host the manifest declares (`image.tmdb.org`, the posters' CDN
 **It is not active yet**: the capability is not in `kino-plugin.json` until the SDK copy knows `homeWidget` (it ships with Kino 0.9.94); then
 it is added to `capabilities` and the widget starts to be fed.
 
-## Paywall (`src/paywall.js`)
+## Welcome (`src/paywall.js`)
 
-Without a verified contribution the screen shows the paywall and `home`, `search` and `resolve` are closed. "Verificar
-aporte" asks `https://flow.xkplugins.site` (`/megavideo/challenge`, then `/megavideo/verify` with `kino.identity.telegram`'s
-token and signature); the server matches the person's Telegram username (or their `MV-XXXXXX` code) against the Ko-fi
-payments it received at `/kofi`. Kino hands the token only to a plugin signed with a key of its `tokenAuthors`, so
-**MegaVideo must stay signed with the xuper-plugin author key** (`E04E-EA25-1A34-290E`).
+Support is voluntary (owner's decision, 2026-12-02). The first time, the screen shows an invitation to support the server
+on Ko-fi or Cafecito, and "Ingresar" lets the person in with no payment and no check (it stores `supporter` in
+`kino.storage`). Until then `home`, `search` and `resolve` stay closed, so everyone sees the invitation once.
+`https://flow.xkplugins.site` still receives the Ko-fi notices at `/kofi`; the plugin no longer calls it.
+**MegaVideo stays signed with the xuper-plugin author key** (`E04E-EA25-1A34-290E`), or Kino refuses its updates.
 
 ## Develop
 
@@ -197,7 +197,7 @@ node sdk/seal.mjs --sign --repo xuper-plugin/kino-plugin-megavideo --manifest ki
 
 **Sign after every build, as the last step before committing** (any change to `plugin.js` or the version): the signature
 covers `plugin.js` byte for byte. An unsigned or stale signature makes Kino refuse the update, and a plugin signed with any
-other key loses the Telegram token, so the paywall cannot verify anyone. The author key never enters the repository.
+other key is refused as an update. The author key never enters the repository.
 
 `test/catalog.test.mjs` reads the live release and runs only where `.kino-secrets.json` holds the plain catalog key (see
 "Sealed files"); every other test uses sealed fixtures built in the test.
