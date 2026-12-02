@@ -36,7 +36,7 @@ const tok = (payload) => Buffer.from(JSON.stringify(payload)).toString("base64ur
 test("the manifest declares identity and the flow host", () => {
   assert.ok(manifest.capabilities.includes("identity"));
   assert.ok(manifest.hosts.includes("flow.xkplugins.site"));
-  assert.equal(manifest.version, "0.5.3");
+  assert.equal(manifest.version, "0.5.4");
 });
 
 test("a supporter answer is stored; the POST carries the attestation", async () => {

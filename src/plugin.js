@@ -96,8 +96,34 @@ const GENRE_SCANS = 10; // reads at most per page (a page may come short; its cu
 /** Kino's home: recent movies and series, a row per category, a row per genre (both kinds mixed), all ok first. */
 export { widget } from "./widget.js";
 
+const HOME_STEP_MS = 3000; // the catalog's own step inside Kino's home call (Kino gives it 20 s; the person's Home waits for it)
+const HOME_STEP_EVERY_MS = 60 * 1000; // at most once a minute: Kino's Home asks again on every visit
+
+/**
+ * Interim (until Kino lets a job write kino.catalog): every time Kino loads its Home, a short step applies what famili published
+ * since (the daily changes are a few KB to a few hundred), so the catalog keeps up without the person opening MegaVideo. Only on a
+ * usable catalog: the first install's base still needs the screen (or setup). Never throws: the rows come anyway.
+ */
+export async function homeStep(now = Date.now()) {
+  try {
+    if (!status().usable) return false;
+    const last = Number(kino.storage.get("homeStepAt")) || 0;
+    if (now - last < HOME_STEP_EVERY_MS && now >= last) return false;
+    kino.storage.set("homeStepAt", now);
+    const deadline = Date.now() + 12000; // downloads end by this (Kino cuts the home call at 20 s); the step's work stops at HOME_STEP_MS
+    let tried = false;
+    try { await ensureFresh({ deadline }); tried = true; } catch { /* offline: the stored index goes on */ }
+    await step({ budgetMs: HOME_STEP_MS, indexTried: tried, deadline });
+    return true;
+  } catch (e) {
+    try { kino.log("home step failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
+    return false;
+  }
+}
+
 export async function home() {
   if (!isSupporter()) return [];
+  await homeStep();
   const B = stored("buckets", {});
   const M = recentBucket(B, "m"), S = recentBucket(B, "s");
   if (!M[0].length && !M[1].length && !S[0].length && !S[1].length) return [];

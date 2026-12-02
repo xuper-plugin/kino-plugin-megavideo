@@ -35,7 +35,8 @@
 // that chunk's metadata.
 //
 // Who runs the steps: Kino's setup (setupRun) and the screen (the gate's ticks, then the catch-up timer behind the rows).
-// There is no background job (owner's decision): a chunk published while the screen is closed is applied the next time
+// There is no background job (Kino does not let a job write kino.catalog yet): besides the screen and setup, Kino's Home call
+// (home(), homeStep in plugin.js) applies a short step at most once a minute; a chunk published while all of them are idle is applied the next time
 // the screen is open (its catch-up) or setup runs; resolve only reads the index again (or marks the read due).
 
 import { fetchIndex, fetchFile, checkFile, openFile, FILE_TIMEOUT_MS } from "./release.js";

@@ -1,7 +1,7 @@
 {
   "id": "megavideo",
   "name": "MegaVideo",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "telemetry": true,
   "apiVersion": 35,
   "entry": "plugin.js",
@@ -131,6 +131,6 @@
   },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "0b89e35c0a23213f340381e52c5a1b8ce0a6f77981852c35ecf7fb4a4c483210eeb5da9dd661fe4b4a1b3584ceadd03b15a62f2d28652d16dfa1ddb6501fc502"
+    "value": "1c4edc43bf2b1f5d2070eb5ab7483637f63af7afe07599af43bb2ecdb259bbc3231b21349ad7782d582a3e31c5c838155c83a1c029f68eefda8200d60a34e204"
   }
 }

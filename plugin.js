@@ -3164,8 +3164,34 @@ var MAX_HOME_ROWS = 20;
 var TRIED_MAX = 12;
 var GENRE_SCAN = 60;
 var GENRE_SCANS = 10;
+var HOME_STEP_MS = 3e3;
+var HOME_STEP_EVERY_MS = 60 * 1e3;
+async function homeStep(now = Date.now()) {
+  try {
+    if (!status().usable) return false;
+    const last = Number(kino.storage.get("homeStepAt")) || 0;
+    if (now - last < HOME_STEP_EVERY_MS && now >= last) return false;
+    kino.storage.set("homeStepAt", now);
+    const deadline = Date.now() + 12e3;
+    let tried = false;
+    try {
+      await ensureFresh({ deadline });
+      tried = true;
+    } catch {
+    }
+    await step({ budgetMs: HOME_STEP_MS, indexTried: tried, deadline });
+    return true;
+  } catch (e) {
+    try {
+      kino.log("home step failed: " + (e && (e.code || e.message) || e));
+    } catch {
+    }
+    return false;
+  }
+}
 async function home() {
   if (!isSupporter()) return [];
+  await homeStep();
   const B = stored("buckets", {});
   const M = recentBucket(B, "m"), S = recentBucket(B, "s");
   if (!M[0].length && !M[1].length && !S[0].length && !S[1].length) return [];
@@ -3815,6 +3841,7 @@ export {
   details,
   episodes,
   home,
+  homeStep,
   resolve,
   screen,
   screenEvent,
