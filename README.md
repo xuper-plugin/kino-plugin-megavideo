@@ -2,7 +2,8 @@
 
 A [Kino](https://github.com/kinotvapp/kino-plugin-archive) plugin: movies and series from many sources in one catalog that
 updates itself, from this repository's [`catalog` release](../../releases/tag/catalog). **In testing**: not listed in
-Kino's plugin store yet (`discoverable: false`). It plays through
+Kino's plugin store yet (`discoverable: false`). **Paid**: a one-time Ko-fi contribution unlocks it forever (see
+"Paywall"). It plays through
 [Kino Resolver](https://github.com/xuper-plugin/kino-plugin-kino-resolver), which the plugin asks to install.
 
 ## The catalog (release `catalog`)
@@ -174,6 +175,14 @@ offered only on a host the manifest declares (`image.tmdb.org`, the posters' CDN
 **It is not active yet**: the capability is not in `kino-plugin.json` until the SDK copy knows `homeWidget` (it ships with Kino 0.9.94); then
 it is added to `capabilities` and the widget starts to be fed.
 
+## Paywall (`src/paywall.js`)
+
+Without a verified contribution the screen shows the paywall and `home`, `search` and `resolve` are closed. "Verificar
+aporte" asks `https://flow.xkplugins.site` (`/megavideo/challenge`, then `/megavideo/verify` with `kino.identity.telegram`'s
+token and signature); the server matches the person's Telegram username (or their `MV-XXXXXX` code) against the Ko-fi
+payments it received at `/kofi`. Kino hands the token only to a plugin signed with a key of its `tokenAuthors`, so
+**MegaVideo must stay signed with the xuper-plugin author key** (`E04E-EA25-1A34-290E`).
+
 ## Develop
 
 The code lives in `src/` (`src/catalog/`: `release.js` reads and opens the sealed files, `records.js` turns them into
@@ -184,7 +193,12 @@ npm install
 npm run build        # src/ -> plugin.js
 npm test             # node --test test/*.test.mjs
 npm run validate     # build + node sdk/validate.mjs . --repo xuper-plugin/kino-plugin-megavideo
+node sdk/seal.mjs --sign --repo xuper-plugin/kino-plugin-megavideo --manifest kino-plugin.json --key <xuper-plugin author key>
 ```
+
+**Sign after every build, as the last step before committing** (any change to `plugin.js` or the version): the signature
+covers `plugin.js` byte for byte. An unsigned or stale signature makes Kino refuse the update, and a plugin signed with any
+other key loses the Telegram token, so the paywall cannot verify anyone. The author key never enters the repository.
 
 `test/catalog.test.mjs` reads the live release and runs only where `.kino-secrets.json` holds the plain catalog key (see
 "Sealed files"); every other test uses sealed fixtures built in the test.
