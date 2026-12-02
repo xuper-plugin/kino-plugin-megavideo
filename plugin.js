@@ -3472,7 +3472,7 @@ async function resolve(ref) {
     noteSeen(p);
     const rest = list.filter((_, j) => j !== i);
     const order = [...rest.filter((sv) => !failed.has(sv)), ...rest.filter((sv) => failed.has(sv))];
-    return { ...r.stream, alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
+    return { ...r.stream, label: r.stream.label || label(list[i]), alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
   }
   const allDead = tried.length === list.length && tried.every((x) => x.state === "dead") && p.kind === "m";
   throw await noCopy(s, t0, tried.slice(0, TRIED_MAX), (online) => {

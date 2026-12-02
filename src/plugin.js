@@ -476,7 +476,8 @@ export async function resolve(ref) {
     // the copies that failed here go last, so Kino does not try known-dead ones first
     const rest = list.filter((_, j) => j !== i);
     const order = [...rest.filter((sv) => !failed.has(sv)), ...rest.filter((sv) => failed.has(sv))];
-    return { ...r.stream, alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
+    // the copy that plays gets its name too: without it Kino shows "Opción 1" next to the named alternatives
+    return { ...r.stream, label: r.stream.label || label(list[i]), alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
   }
   // every copy of the title was tried and each one answered dead (never a timeout, the network, a limit), and this resolve
   // proved the phone is online (the index read worked): only then it hides the movie for a week. Offline, the resolver too
