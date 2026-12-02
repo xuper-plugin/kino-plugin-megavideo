@@ -10,7 +10,7 @@
 //        browse:genre:c:<Category>:<name>) still answer
 // Docs: https://kinotvapp.github.io/kino-plugins/
 
-import { ensureFresh, step, status, markRefreshDue, requestReinstall } from "./catalog/sync.js";
+import { ensureFresh, step, status, markRefreshDue, requestReinstall, hostScores } from "./catalog/sync.js";
 import { FILE_TIMEOUT_MS } from "./catalog/release.js";
 import { CATS, kindKey, merge } from "./catalog/lists.js";
 import { isCat, isCode, nameOf, codeOfName } from "./genres.js";
@@ -322,13 +322,19 @@ function hash(url) {
   return h.toString(16).padStart(8, "0");
 }
 
-/** The preferred language first, then the faster (kbps), then the better quality; the catalog's order breaks ties. */
+/**
+ * The preferred language first, then the faster (kbps), then the host that played more often lately (the index's `hosts`, famili's
+ * share of plays that worked: most copies have no measured speed), then the better quality; the catalog's order breaks ties.
+ */
 function ranked(list) {
   const pref = String(cfg("audio", "L"));
   const speed = (sv) => (typeof sv[3] === "number" ? sv[3] : -1);
+  let hs = {};
+  try { hs = hostScores(); } catch { /* no index: the old order */ }
+  const host = (sv) => (typeof hs[sv[5]] === "number" ? hs[sv[5]] : 0.5);
   return list
     .map((sv, at) => ({ sv, at }))
-    .sort((a, b) => Number(b.sv[1] === pref) - Number(a.sv[1] === pref) || speed(b.sv) - speed(a.sv) || (b.sv[2] || 0) - (a.sv[2] || 0) || a.at - b.at)
+    .sort((a, b) => Number(b.sv[1] === pref) - Number(a.sv[1] === pref) || speed(b.sv) - speed(a.sv) || host(b.sv) - host(a.sv) || (b.sv[2] || 0) - (a.sv[2] || 0) || a.at - b.at)
     .map((x) => x.sv);
 }
 

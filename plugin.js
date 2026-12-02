@@ -552,6 +552,10 @@ function storedIndex() {
   const ix = parse(sGet(K.index), null);
   return ix && ix.base && Array.isArray(ix.base.parts) ? ix : null;
 }
+function hostScores() {
+  const h = storedIndex() && storedIndex().hosts;
+  return h && typeof h === "object" && !Array.isArray(h) ? h : {};
+}
 async function readIndex(timeoutMs, key, { home: home2 = true, deadline = 0 } = {}) {
   const ix = await fetchIndex(timeoutMs ? { timeoutMs } : void 0);
   if (!ix || !Array.isArray(ix.base.parts)) return null;
@@ -3329,7 +3333,13 @@ function hash(url) {
 function ranked(list) {
   const pref = String(cfg("audio", "L"));
   const speed = (sv) => typeof sv[3] === "number" ? sv[3] : -1;
-  return list.map((sv, at) => ({ sv, at })).sort((a, b) => Number(b.sv[1] === pref) - Number(a.sv[1] === pref) || speed(b.sv) - speed(a.sv) || (b.sv[2] || 0) - (a.sv[2] || 0) || a.at - b.at).map((x) => x.sv);
+  let hs = {};
+  try {
+    hs = hostScores();
+  } catch {
+  }
+  const host = (sv) => typeof hs[sv[5]] === "number" ? hs[sv[5]] : 0.5;
+  return list.map((sv, at) => ({ sv, at })).sort((a, b) => Number(b.sv[1] === pref) - Number(a.sv[1] === pref) || speed(b.sv) - speed(a.sv) || host(b.sv) - host(a.sv) || (b.sv[2] || 0) - (a.sv[2] || 0) || a.at - b.at).map((x) => x.sv);
 }
 async function serversOf(id, kind, key) {
   const m = await titleOf2(id, kind);

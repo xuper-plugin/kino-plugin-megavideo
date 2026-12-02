@@ -89,6 +89,12 @@ function storedIndex() {
   return ix && ix.base && Array.isArray(ix.base.parts) ? ix : null;
 }
 
+/** famili's share of plays that worked per host in the last 14 days, `{ host: 0..1 }`; {} until an index names them. */
+export function hostScores() {
+  const h = storedIndex() && storedIndex().hosts;
+  return h && typeof h === "object" && !Array.isArray(h) ? h : {};
+}
+
 async function readIndex(timeoutMs, key, { home = true, deadline = 0 } = {}) {
   const ix = await fetchIndex(timeoutMs ? { timeoutMs } : undefined);
   if (!ix || !Array.isArray(ix.base.parts)) return null;

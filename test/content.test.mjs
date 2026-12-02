@@ -38,10 +38,10 @@ test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-content-")); });
 test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
 
 /** A loaded catalog. `answers`: url -> resolver answer or Error; `resolver: false` = no resolver installed. */
-async function setup({ answers = {}, resolver = true, config = {}, lang, titles = TITLES, pre = PRE } = {}) {
+async function setup({ answers = {}, resolver = true, config = {}, lang, titles = TITLES, pre = PRE, hosts } = {}) {
   const rel = release();
   const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre, img: IMG, titles }, { titles: titles.length });
-  rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5 });
+  rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5, ...(hosts ? { hosts } : {}) });
   const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`), config, ...(lang ? { lang } : {}) });
   const calls = [];
   const plugins = { call: async (alias, call, arg) => {
@@ -159,6 +159,17 @@ test("resolve: the preferred language (setting audio) goes first", async () => {
   const r = await resolve("m:1");
   assert.equal(calls[0].arg.url, "https://voe.test/e/aaa");
   assert.equal(r.alternatives[0].label, "Latino · Mix · 1080p");
+});
+
+test("resolve: among copies with no measured speed, the host famili saw play more often goes first (index `hosts`)", async () => {
+  const unmeasured = { ...MATRIX, s: [[2, "ccc", "L8"], [1, "bbb", "L4"]] }; // mix 1080p and dood 720p, neither measured
+  const titles = TITLES.map((t) => (t === MATRIX ? unmeasured : t));
+  let { calls } = await setup({ titles });
+  await resolve("m:1");
+  assert.equal(calls[0].arg.url, "https://mix.test/ccc", "without scores the better quality goes first");
+  ({ calls } = await setup({ titles, hosts: { "mix.test": 0.04, "dood.test": 0.9 } }));
+  await resolve("m:1");
+  assert.equal(calls[0].arg.url, "https://dood.test/d/bbb", "dood (0.9) before mix (0.04), though mix says 1080p");
 });
 
 test("resolve: a copy that fails leaves the next one; the one playing is not an alternative", async () => {
