@@ -36,23 +36,23 @@ const tok = (payload) => Buffer.from(JSON.stringify(payload)).toString("base64ur
 test("the manifest declares identity and the flow host", () => {
   assert.ok(manifest.capabilities.includes("identity"));
   assert.ok(manifest.hosts.includes("flow.xkplugins.site"));
-  assert.equal(manifest.version, "0.5.5");
+  assert.equal(manifest.version, "0.5.6");
 });
 
 test("the first tap only asks to confirm again (no request); the second one verifies", async () => {
   const { kino, calls } = setup();
-  const first = await screenEvent({ name: "pwVerify", state: {} });
+  const first = await screenEvent({ name: "pwVerify", state: { pwClicked: true } });
   assert.deepEqual(first.state, { pwAsked: true, pwMsg: "confirmAgain" });
   assert.equal(calls.length, 0, "nothing is sent on the first tap");
   assert.equal(kino.storage.get("supporter"), null);
-  const second = await screenEvent({ name: "pwVerify", state: first.state });
+  const second = await screenEvent({ name: "pwVerify", state: { pwClicked: true, ...first.state } });
   assert.ok(JSON.parse(kino.storage.get("supporter")).at > 0);
   assert.ok(second.toast);
 });
 
 test("a supporter answer is stored; the POST carries the attestation", async () => {
   const { kino, calls } = setup();
-  const ev = await screenEvent({ name: "pwVerify", state: { pwAsked: true } });
+  const ev = await screenEvent({ name: "pwVerify", state: { pwAsked: true, pwClicked: true } });
   assert.ok(JSON.parse(kino.storage.get("supporter")).at > 0);
   assert.equal(calls[0][0], "https://flow.xkplugins.site/megavideo/challenge");
   const [, body] = calls[1];
@@ -63,7 +63,7 @@ test("a supporter answer is stored; the POST carries the attestation", async () 
 
 test("supporter:false keeps the paywall and names the username", async () => {
   const { kino } = setup({ verifyAnswer: json(200, { supporter: false, username: "juan", code: "MV-1A2B3C" }) });
-  const ev = await screenEvent({ name: "pwVerify", state: { pwAsked: true } });
+  const ev = await screenEvent({ name: "pwVerify", state: { pwAsked: true, pwClicked: true } });
   assert.equal(kino.storage.get("supporter"), null);
   assert.equal(ev.state.pwMsg, "notYet");
   const tree = await screen({ state: { ...ev.state }, device: "phone" });
@@ -72,21 +72,21 @@ test("supporter:false keeps the paywall and names the username", async () => {
 
 test("server and network failures give a clear message", async () => {
   setup({ verifyAnswer: json(429, { error: "rate_limited" }) });
-  assert.equal((await screenEvent({ name: "pwVerify", state: { pwAsked: true } })).state.pwMsg, "rate_limited");
+  assert.equal((await screenEvent({ name: "pwVerify", state: { pwAsked: true, pwClicked: true } })).state.pwMsg, "rate_limited");
   setup({ verifyAnswer: json(401, { error: "bad_token" }) });
-  assert.equal((await screenEvent({ name: "pwVerify", state: { pwAsked: true } })).state.pwMsg, "server");
+  assert.equal((await screenEvent({ name: "pwVerify", state: { pwAsked: true, pwClicked: true } })).state.pwMsg, "server");
   setup({ verifyAnswer: () => { throw new Error("offline"); } });
-  assert.equal((await screenEvent({ name: "pwVerify", state: { pwAsked: true } })).state.pwMsg, "network");
+  assert.equal((await screenEvent({ name: "pwVerify", state: { pwAsked: true, pwClicked: true } })).state.pwMsg, "network");
 });
 
 test("identity errors: not_available shows the relink button, permission_denied names the switch", async () => {
   setup({ env: { KINO_IDENTITY_TG: "none" } });
-  const ev = await screenEvent({ name: "pwVerify", state: { pwAsked: true } });
+  const ev = await screenEvent({ name: "pwVerify", state: { pwAsked: true, pwClicked: true } });
   assert.equal(ev.state.pwMsg, "not_available");
   const tree = await screen({ state: ev.state, device: "tv" });
   assert.match(JSON.stringify(tree), /"relinkTelegram":true/);
   setup({ env: { KINO_IDENTITY_REVOKED: "1" } });
-  const d = await screenEvent({ name: "pwVerify", state: { pwAsked: true } });
+  const d = await screenEvent({ name: "pwVerify", state: { pwAsked: true, pwClicked: true } });
   assert.equal(d.state.pwMsg, "permission_denied");
   assert.match(JSON.stringify(await screen({ state: d.state })), /Dejar que sepa mi usuario de Telegram/);
 });
@@ -127,7 +127,22 @@ test("the paywall tree passes the SDK check, phone and TV, with the Ko-fi button
     const bad = checkScreenTree(tree, "es");
     assert.ok(bad === undefined || bad === null || bad === true || (Array.isArray(bad) ? bad.length === 0 : !bad.error), JSON.stringify(bad));
     const s = JSON.stringify(tree);
-    assert.match(s, /https:\/\/ko-fi.com\/xuperplugins/);
+    assert.match(s, /"pwKofi"/); assert.match(s, /"pwCafecito"/);
+    assert.match(s, /"key":"pwStep1Card"/); assert.match(s, /"key":"pwStep2Card"/);
+    assert.match(s, /"key":"pwCheck"[^}]*"enabled":false/, "step 2 is off until step 1 is tapped");
     assert.equal(/QrImage/.test(s), device === "tv");
+    if (device === "tv") { assert.match(s, /ko-fi\.com\/xuperplugins/); assert.match(s, /cafecito\.app\/xuperpluginx/); }
   }
+  const on = JSON.stringify(await screen({ device: "phone", state: { pwClicked: true } }));
+  assert.doesNotMatch(on, /"key":"pwCheck"[^}]*"enabled":false/, "after step 1, step 2 is on");
+});
+
+test("step 1 opens Ko-fi or Cafecito and turns step 2 on; step 2 before step 1 does nothing", async () => {
+  const { calls } = setup();
+  const k = await screenEvent({ name: "pwKofi", state: {} });
+  assert.deepEqual(k.state, { pwClicked: true });
+  assert.equal(k.go.url.href, "https://ko-fi.com/xuperplugins");
+  assert.equal((await screenEvent({ name: "pwCafecito", state: {} })).go.url.href, "https://cafecito.app/xuperpluginx");
+  assert.deepEqual(await screenEvent({ name: "pwVerify", state: {} }), {});
+  assert.equal(calls.length, 0);
 });

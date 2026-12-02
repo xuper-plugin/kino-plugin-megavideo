@@ -16,7 +16,7 @@ import { CATS, kindKey, merge } from "./catalog/lists.js";
 import { isCat, isCode, nameOf, codeOfName } from "./genres.js";
 import { exOf, matches, sorted, exploreTree, EX_MAX, DEFAULT as EX_DEFAULT } from "./explore.js";
 import { wordmark, WORDMARK_ASPECT } from "./ui/brand.js";
-import { isSupporter, verify, whoami, paywallView, words, BLOCKED } from "./paywall.js";
+import { isSupporter, verify, whoami, paywallView, words, BLOCKED, KOFI, CAFECITO } from "./paywall.js";
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
@@ -666,8 +666,12 @@ export async function screenEvent(ev) {
   const name = isTick(raw) ? "syncTick" : isHomeTick(raw) ? HOME_TICK : raw;
   try {
     switch (name) {
+      case "pwKofi":
+      case "pwCafecito": // step 1: the site opens (Kino's link sheet) and step 2's button turns on
+        return { state: { pwClicked: true }, go: { url: { href: name === "pwKofi" ? KOFI : CAFECITO, title: "MegaVideo" } } };
       case "pwVerify": {
         if (isSupporter()) return screenEvent({ ...ev, name: "open" });
+        if (!(ev && ev.state && ev.state.pwClicked)) return {}; // step 2 is off until step 1 was tapped
         // Owner's choice (2026-12-02): the first tap of a screen visit only asks to confirm again; the second one verifies.
         if (!(ev && ev.state && ev.state.pwAsked)) return { state: { pwAsked: true, pwMsg: "confirmAgain" } };
         try {

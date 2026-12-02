@@ -1814,6 +1814,7 @@ function slideIds(bucket, hidden) {
 // src/paywall.js
 var FLOW = "https://flow.xkplugins.site";
 var KOFI = "https://ko-fi.com/xuperplugins";
+var CAFECITO = "https://cafecito.app/xuperpluginx";
 var BLOCKED = { es: "Apoya MegaVideo para ver este t\xEDtulo: \xE1brelo desde el men\xFA de Kino.", en: "Support MegaVideo to watch this title: open it from Kino's menu." };
 var isSupporter = () => {
   try {
@@ -1889,6 +1890,10 @@ var T2 = {
     askU: "Al aportar, escribe tu usuario de Telegram en el mensaje:",
     askCode: "Al aportar, escribe tu c\xF3digo en el mensaje:",
     askNone: "Al aportar, escribe tu usuario de Telegram en el mensaje.",
+    step1: "Paso 1 \xB7 Apoya MegaVideo",
+    step2: "Paso 2 \xB7 Verifica tu aporte",
+    step2Hint: "Se activa cuando apoyes en el paso 1.",
+    cafecito: "\u2615 Apoyar en Cafecito",
     kofi: "\u2615 Apoyar en Ko-fi",
     check: "Verificar aporte",
     relink: "Volver a entrar con Telegram",
@@ -1909,6 +1914,10 @@ var T2 = {
     askU: "When you contribute, write your Telegram username in the message:",
     askCode: "When you contribute, write your code in the message:",
     askNone: "When you contribute, write your Telegram username in the message.",
+    step1: "Step 1 \xB7 Support MegaVideo",
+    step2: "Step 2 \xB7 Verify your contribution",
+    step2Hint: "It turns on once you support in step 1.",
+    cafecito: "\u2615 Support on Cafecito",
     kofi: "\u2615 Support on Ko-fi",
     check: "Verify my contribution",
     relink: "Sign in with Telegram again",
@@ -1939,17 +1948,35 @@ function paywallView(ctx) {
     { type: "Card", key: "pwPitch", variant: "filled", children: [{ type: "Column", key: "pwPitchIn", padding: 16, children: [
       { type: "Text", key: "pwPitchText", style: "h5", bold: true, textAlign: "center", text: T2.es.pitch, textEn: T2.en.pitch }
     ] }] },
-    { type: "Text", key: "pwAsk", style: "p", textAlign: "center", text: ask },
-    ...who ? [{ type: "Text", key: "pwWho", style: "h4", bold: true, textAlign: "center", text: who }] : [],
-    { type: "ElevatedButton", key: "pwKofi", labelText: T2.es.kofi, labelTextEn: T2.en.kofi, onPressed: { go: { url: { href: KOFI } } } },
-    ...tv ? [
-      { type: "Text", key: "pwScan", style: "caption", color: "muted", textAlign: "center", text: w.scan },
-      { type: "QrImage", key: "pwQr", value: KOFI, size: 160 },
-      { type: "Text", key: "pwUrl", style: "caption", color: "muted", textAlign: "center", text: KOFI }
-    ] : [],
-    { type: "ElevatedButton", key: "pwCheck", labelText: T2.es.check, labelTextEn: T2.en.check, onPressed: "pwVerify" },
-    ...state.pwMsg === "not_available" ? [{ type: "TextButton", key: "pwRelink", labelText: T2.es.relink, labelTextEn: T2.en.relink, onPressed: { go: { relinkTelegram: true } } }] : [],
-    ...msg ? [{ type: "Text", key: "pwMsg", style: "p", textAlign: "center", text: msg }] : []
+    // Step 1, its own card: either site (the tap opens it through Kino's own link sheet and turns step 2 on)
+    { type: "Card", key: "pwStep1Card", variant: "outlined", children: [{ type: "Column", key: "pwStep1In", padding: 16, gap: 12, crossAxisAlignment: "center", children: [
+      { type: "Text", key: "pwStep1", style: "h4", bold: true, textAlign: "center", text: T2.es.step1, textEn: T2.en.step1 },
+      { type: "Text", key: "pwAsk", style: "p", textAlign: "center", text: ask },
+      ...who ? [{ type: "Text", key: "pwWho", style: "h4", bold: true, textAlign: "center", text: who }] : [],
+      { type: "ElevatedButton", key: "pwKofi", labelText: T2.es.kofi, labelTextEn: T2.en.kofi, onPressed: "pwKofi" },
+      { type: "ElevatedButton", key: "pwCafecito", labelText: T2.es.cafecito, labelTextEn: T2.en.cafecito, onPressed: "pwCafecito" },
+      ...tv ? [
+        { type: "Text", key: "pwScan", style: "caption", color: "muted", textAlign: "center", text: w.scan },
+        { type: "Row", key: "pwQrs", mainAxisAlignment: "center", gap: 24, children: [
+          { type: "Column", key: "pwQrK", crossAxisAlignment: "center", gap: 4, children: [
+            { type: "QrImage", key: "pwQr", value: KOFI, size: 140 },
+            { type: "Text", key: "pwUrl", style: "caption", color: "muted", text: "Ko-fi" }
+          ] },
+          { type: "Column", key: "pwQrC", crossAxisAlignment: "center", gap: 4, children: [
+            { type: "QrImage", key: "pwQr2", value: CAFECITO, size: 140 },
+            { type: "Text", key: "pwUrl2", style: "caption", color: "muted", text: "Cafecito" }
+          ] }
+        ] }
+      ] : []
+    ] }] },
+    // Step 2, its own card: off until a step-1 button was tapped on this visit
+    { type: "Card", key: "pwStep2Card", variant: state.pwClicked ? "filled" : "outlined", children: [{ type: "Column", key: "pwStep2In", padding: 16, gap: 12, crossAxisAlignment: "center", children: [
+      { type: "Text", key: "pwStep2", style: "h4", bold: true, textAlign: "center", text: T2.es.step2, textEn: T2.en.step2, ...state.pwClicked ? {} : { color: "muted" } },
+      ...state.pwClicked ? [] : [{ type: "Text", key: "pwStep2Hint", style: "caption", color: "muted", textAlign: "center", text: T2.es.step2Hint, textEn: T2.en.step2Hint }],
+      { type: "ElevatedButton", key: "pwCheck", labelText: T2.es.check, labelTextEn: T2.en.check, onPressed: "pwVerify", enabled: !!state.pwClicked },
+      ...state.pwMsg === "not_available" ? [{ type: "TextButton", key: "pwRelink", labelText: T2.es.relink, labelTextEn: T2.en.relink, onPressed: { go: { relinkTelegram: true } } }] : [],
+      ...msg ? [{ type: "Text", key: "pwMsg", style: "p", textAlign: "center", text: msg }] : []
+    ] }] }
   ];
   return {
     type: "Scaffold",
@@ -3687,8 +3714,12 @@ async function screenEvent(ev) {
   const name = isTick(raw) ? "syncTick" : isHomeTick(raw) ? HOME_TICK : raw;
   try {
     switch (name) {
+      case "pwKofi":
+      case "pwCafecito":
+        return { state: { pwClicked: true }, go: { url: { href: name === "pwKofi" ? KOFI : CAFECITO, title: "MegaVideo" } } };
       case "pwVerify": {
         if (isSupporter()) return screenEvent({ ...ev, name: "open" });
+        if (!(ev && ev.state && ev.state.pwClicked)) return {};
         if (!(ev && ev.state && ev.state.pwAsked)) return { state: { pwAsked: true, pwMsg: "confirmAgain" } };
         try {
           const r = await verify();
