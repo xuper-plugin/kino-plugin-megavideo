@@ -3366,6 +3366,7 @@ function resolverMissingError() {
   return e;
 }
 async function tryCopy(sv) {
+  if (sv[5] === "zapptv") return { stream: { url: sv[0], mime: "application/vnd.apple.mpegurl", headers: sv[4] ? { Referer: sv[4] } : {}, expiresInSeconds: 3600 } };
   let res;
   try {
     res = await kino.plugins.call("resolver", "resolve", { url: sv[0], referer: sv[4] || null });
@@ -3381,6 +3382,22 @@ async function tryCopy(sv) {
     for (const h of s.headers) if (h && h.name) headers[h.name] = String(h.value);
   } else if (s.headers && typeof s.headers === "object") Object.assign(headers, s.headers);
   return { stream: { url: s.url, mime: s.kind === "hls" ? "application/x-mpegURL" : "video/mp4", headers, expiresInSeconds: 3600 } };
+}
+function withQualities(list) {
+  const out = [...list];
+  const urls = new Set(list.map((sv) => sv[0]));
+  for (const sv of list) {
+    if (sv[5] !== "zapptv") continue;
+    const at = sv[0].search(/\/\d+p\/(?!.*\/\d+p\/)/);
+    if (at < 0) continue;
+    for (const [bit, q] of QUALITY) {
+      const url = sv[0].slice(0, at) + "/" + q + sv[0].slice(at).replace(/^\/\d+p/, "");
+      if (!((Number(sv[2]) || 0) & bit) || urls.has(url)) continue;
+      urls.add(url);
+      out.push([url, sv[1], bit, sv[3], sv[4], sv[5]]);
+    }
+  }
+  return out;
 }
 async function play(sv) {
   const r = await tryCopy(sv);
@@ -3422,7 +3439,8 @@ async function resolve(ref) {
   const s = String(ref || "");
   const p = parsePlay(s);
   if (!p) throw kino.error("not_found", "bad ref: " + s, { userMessage: t("notFound") });
-  const all = await serversOf(p.id, p.kind, p.key);
+  const all0 = await serversOf(p.id, p.kind, p.key);
+  const all = all0 && withQualities(all0);
   if (!all) throw kino.error("not_found", "not in catalog: " + s, { userMessage: t("notFound") });
   if (!all.length) throw await noCopy(s, t0);
   if (p.copy) {

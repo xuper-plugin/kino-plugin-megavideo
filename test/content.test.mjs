@@ -25,6 +25,7 @@ const MATRIX = {
   i: "1", k: "m", t: "Matrix", o: "The Matrix", y: 1999, tm: 603, im: "tt0133093", g: [10], p: [0, "1.jpg"], b: [1, "1.jpg"],
   s: [[0, "aaa", "E8"], [1, "bbb", "L4", 500], [2, "ccc", "L8", 900], [0, "ddd", "S8"]],
 };
+const ZAPP = { i: "90", k: "m", t: "Zapp", y: 2020, g: [10], p: [0, "90.jpg"], s: [[0, "movie/3b5d1c50/1080p/index.m3u8", "LC"]] };
 const DARK = {
   i: "2", k: "s", t: "Dark", y: 2017, g: [15], p: [0, "2.jpg"],
   e: [[2, 1, [[0, "d21", "L8"]]], [1, 2, [[0, "d12a", "L8"], [1, "d12b", "E8"]]], [1, 1, [[0, "d11", "L8"]]]],
@@ -308,4 +309,15 @@ test("a movie with more than 500 server blocks and a series with more than 500 e
   const list = await episodes("s:96");
   assert.equal(list.episodes.length, 1200);
   assert.equal((await resolve("e:96:12:100")).url, "https://cdn.test/ep1199.m3u8");
+});
+
+test("zapptv: plays direct without the resolver, other qualities as alternatives", async () => {
+  const { calls } = await setup({ resolver: false, titles: [ZAPP], pre: [["https://gb.aiphotoalbum1.com/", "zapptv", null]] });
+  const r = await resolve("m:90");
+  assert.equal(calls.length, 0);
+  assert.equal(r.url, "https://gb.aiphotoalbum1.com/movie/3b5d1c50/1080p/index.m3u8");
+  assert.equal(r.mime, "application/vnd.apple.mpegurl");
+  assert.deepEqual(r.alternatives.map((a) => a.label), ["Latino · Zapptv · 720p"]);
+  const alt = await resolve(r.alternatives[0].ref);
+  assert.equal(alt.url, "https://gb.aiphotoalbum1.com/movie/3b5d1c50/720p/index.m3u8");
 });
