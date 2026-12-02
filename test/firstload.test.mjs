@@ -123,7 +123,16 @@ test("the gate ends once part 1 is in; the rest imports behind the rows with a d
   assert.equal(label.text, `Importando catálogo… ${state.importPct} %`);
   assert.equal(label.textEn, `Importing catalog… ${state.importPct} %`);
   assert.ok(JSON.stringify(tree).includes('"event":"catchUp"'));
-  assert.equal((await search("Peli 301")).length, 1, "search finds a title of part 1");
+  assert.deepEqual(await search("Peli 301"), [], "search answers nothing until the catalog is whole");
+  const pct = state.importPct;
+  for (const device of ["phone", "tv"]) {
+    const t = nodes(await screen({ state, device, installed, route: main }));
+    assert.ok(!t.some((n) => n.key === "searchButton" || n.key === "nav-search" && n.type === "TextButton"), device + ": no search button");
+    const note = t.find((n) => n.key === "searchPreparing" || n.key === "nav-search");
+    assert.ok(note && /^Preparando catálogo \d+ % · la búsqueda se activa al terminar$/.test(note.text), device + ": the notice " + note?.text);
+    assert.ok(/^Preparing the catalog \d+ % · search turns on when it finishes$/.test(note.textEn));
+  }
+  assert.ok(pct > 0);
   // the catch-up ticks finish the import; the label goes, and the home data (read from the partial catalog) is read again
   for (let n = 0; n < 50 && state.catchUp; n++) state = { ...state, ...(await screenEvent(ev("catchUp", state))).state };
   // a tick that finds the import over with nothing new to apply (the branch with no changes) asks for the home data again too

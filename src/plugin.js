@@ -197,6 +197,7 @@ export async function browse(ref, cursor) {
 
 export async function search(query) {
   if (!isSupporter()) return [];
+  if (!status().ready) return []; // searched only once the whole catalog is in (the screen shows "Preparando catálogo")
   const q = (typeof query === "string" ? query : (query && query.q) || "").trim();
   if (!q) return [];
   const ids = [];

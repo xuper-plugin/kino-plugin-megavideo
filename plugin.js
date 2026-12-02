@@ -1161,6 +1161,17 @@ var navSection = (name) => {
 };
 var isSection = (id) => id === "menu" || id !== "explore" && SECTIONS.some((s) => s.id === id);
 var searchGo = (c) => c.searchHere ? { go: { search: { q: "" } } } : { go: { searchScreen: true } };
+function preparing(_c, key) {
+  let s = null;
+  try {
+    s = status();
+  } catch {
+    return null;
+  }
+  if (s.ready) return null;
+  const pct = Math.min(99, s.total ? Math.floor(s.cursor / s.total * 100) : 0);
+  return { type: "Text", key, style: "caption", maxLines: 2, ...twin(`Preparando cat\xE1logo ${pct} % \xB7 la b\xFAsqueda se activa al terminar`, `Preparing the catalog ${pct} % \xB7 search turns on when it finishes`, "text") };
+}
 var twin = (es, en, k = "labelText") => ({ [k]: es, [k + "En"]: en });
 var mark = (h) => ({ type: "Image", key: "wordmark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h, alt: "MegaVideo", altEn: "MegaVideo" });
 var iconButton = (key, icon, es, en, onPressed) => ({ type: "IconButton", key, icon, ...twin(es, en), ...twin(es, en, "tooltip"), onPressed });
@@ -1181,6 +1192,8 @@ function pill(top, left) {
   };
 }
 function searchHolder(top, right, SEARCH) {
+  const n = preparing(null, "searchPreparing");
+  if (n) return { ...n, positioned: { top: top + 8, right: right - 8 } };
   return {
     type: "Stack",
     key: "searchHolder",
@@ -1204,7 +1217,7 @@ function tvNav(section2, SEARCH) {
     go("cat.1"),
     go("cat.2"),
     go("explore"),
-    item("search", "Buscar", "Search", SEARCH),
+    preparing(null, "nav-search") || item("search", "Buscar", "Search", SEARCH),
     item("menu", "M\xE1s", "More", "nav.menu")
   ] };
 }
@@ -1237,7 +1250,7 @@ function shell(ctx, { section: section2 = "home", body, root = {}, inset = true,
     title: mark(32),
     actions: [
       iconButton("menuButton", "list", "Men\xFA", "Menu", "nav.menu"),
-      iconButton("searchButton", "search", "Buscar", "Search", SEARCH),
+      preparing(null, "searchPreparing") || iconButton("searchButton", "search", "Buscar", "Search", SEARCH),
       iconButton("settingsButton", "settings", "Ajustes", "Settings", "openSettings")
     ]
   };
@@ -3260,6 +3273,7 @@ async function browse(ref, cursor) {
 }
 async function search(query) {
   if (!isSupporter()) return [];
+  if (!status().ready) return [];
   const q = (typeof query === "string" ? query : query && query.q || "").trim();
   if (!q) return [];
   const ids = [];
