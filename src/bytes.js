@@ -11,18 +11,25 @@ const isHttp = (u) => typeof u === "string" && /^https?:\/\/\S+$/i.test(u);
 /** The stream's `bytes` field checked and cleaned, or null. */
 export function cleanBytes(b) {
   if (!b || typeof b !== "object") return null;
-  const { parts, partSize, size, mime, head } = b;
-  if (!Array.isArray(parts) || !parts.length || !parts.every(isHttp)) return null;
+  const { parts, partSize, size, mime, head, sora } = b;
+  let so = null;
+  if (sora !== undefined && sora !== null) {
+    if (typeof sora !== "object" || !isHttp(sora.base) || typeof sora.path !== "string" || sora.path.length > 300) return null;
+    if (typeof sora.key !== "string" || !/^([0-9a-fA-F]{2})+$/.test(sora.key) || typeof sora.iv !== "string" || !/^([0-9a-fA-F]{2})+$/.test(sora.iv)) return null;
+    if (!Array.isArray(parts) || parts.length) return null;
+    so = { base: sora.base, path: sora.path, key: sora.key, iv: sora.iv };
+  } else if (!Array.isArray(parts) || !parts.length || !parts.every(isHttp)) return null;
   if (!Number.isInteger(partSize) || partSize <= 0 || !Number.isInteger(size) || size <= 0) return null;
   if (typeof mime !== "string" || !/^[a-z]+\/[A-Za-z0-9.+-]{1,100}$/.test(mime)) return null;
-  if (size > partSize * parts.length || size <= partSize * (parts.length - 1)) return null;
+  const n = so ? Math.ceil(size / partSize) : parts.length;
+  if (size > partSize * n || size <= partSize * (n - 1)) return null;
   let h = null;
   if (head !== undefined && head !== null) {
     if (typeof head !== "object" || !Number.isInteger(head.length) || head.length <= 0 || head.length > size) return null;
     if (typeof head.alg !== "string" || typeof head.key !== "string" || typeof head.iv !== "string") return null;
     h = { length: head.length, alg: head.alg, key: head.key, iv: head.iv };
   }
-  return { parts: parts.slice(), partSize, size, mime, head: h };
+  return { parts: parts.slice(), partSize, size, mime, head: h, ...(so ? { sora: so } : {}) };
 }
 
 function fnv(s) {
@@ -77,11 +84,20 @@ function toB64(u) {
   return s;
 }
 
+/** URL of part i: listed, or computed (sora): B64NP(ascii of B64NP(AES-CTR(path + i))). */
+export function partUrl(d, i) {
+  if (!d.sora) return d.parts[i];
+  const s = d.sora;
+  const noPad = (t) => t.replace(/=+$/, "");
+  const inner = noPad(kino.crypto.encrypt("aes-256-ctr", { key: s.key, keyEncoding: "hex", iv: s.iv, ivEncoding: "hex", data: s.path + i, inputEncoding: "utf8", outputEncoding: "base64" }));
+  return s.base + noPad(toB64(Uint8Array.from(inner, (c) => c.charCodeAt(0))));
+}
+
 /** Bytes [a, b) of part i as they are on the CDN (no decryption), as a base64 string. */
 async function partRange(d, i, a, b) {
   const base = i * d.partSize;
   let res;
-  try { res = await kino.fetch(d.parts[i], { headers: { ...d.headers, Range: `bytes=${a - base}-${b - base - 1}` }, timeoutMs: READ_TIMEOUT_MS }); }
+  try { res = await kino.fetch(partUrl(d, i), { headers: { ...d.headers, Range: `bytes=${a - base}-${b - base - 1}` }, timeoutMs: READ_TIMEOUT_MS }); }
   catch { throw kino.error("unavailable", "part " + i + " not reachable"); }
   if (!res || !res.ok) throw kino.error("unavailable", "part " + i + " answered " + (res && res.status));
   return res.base64();

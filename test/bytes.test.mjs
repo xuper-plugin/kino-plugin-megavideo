@@ -5,7 +5,7 @@ import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createCipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { step } from "../src/catalog/sync.js";
 import { key, release } from "./helpers.mjs";
@@ -142,4 +142,57 @@ test("storage keeps only the most recent descriptors", async () => {
   for (let n = 0; n < 40; n++) saveDescriptor({ ...BYTES, parts: PART_URLS.map((u) => u + "?n=" + n), headers: {} });
   const keys = kino.storage.keys().filter((k) => k.startsWith("bf:") && k !== "bf:index");
   assert.equal(keys.length, 20);
+});
+
+// --- sora: part URLs computed, not listed ---
+const md5 = Buffer.from(createHash("md5").update(Buffer.from([6, 5, 2, 8, 0, 0, 1, 8, 6])).digest("hex"), "latin1");
+const SORA = { base: "https://cdn.abyss.test/s/", path: "/mp4/19848560/4/652800186/2097152/", key: md5.toString("hex"), iv: md5.subarray(0, 16).toString("hex") };
+const token = (i) => {
+  const c = createCipheriv("aes-256-ctr", md5, md5.subarray(0, 16));
+  const inner = Buffer.concat([c.update(SORA.path + i, "utf8"), c.final()]).toString("base64").replace(/=/g, "");
+  return Buffer.from(inner, "latin1").toString("base64").replace(/=/g, "");
+};
+
+test("sora: the real vector", async () => {
+  const { partUrl } = await import("../src/bytes.js");
+  await setup([STREAM]);
+  assert.ok(partUrl({ sora: SORA }, 4).endsWith("RktzYnNDVHkxM0YwSXl6WWtrR1B1eVQwZlh4SkVwQUh3SE92ZXRDdHJVRG5NYkk"));
+  assert.equal(token(4), "RktzYnNDVHkxM0YwSXl6WWtrR1B1eVQwZlh4SkVwQUh3SE92ZXRDdHJVRG5NYkk");
+});
+
+test("sora: a file of computed parts reads like the original", async () => {
+  const rel = release();
+  const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: PRE, img: ["https://img.test/p/", "https://img.test/b/"], titles: [TITLE] }, { titles: 1 });
+  rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5 });
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    if (!u.startsWith(SORA.base)) return rel.fetchImpl(url, init);
+    const h = new Headers(init.headers || {});
+    if (h.get("referer") !== REF) return new Response("no", { status: 403 });
+    const i = [0, 1, 2, 3].find((n) => SORA.base + token(n) === u);
+    if (i === undefined) return new Response("no", { status: 404 });
+    const body = PLAIN.subarray(i * MiB, Math.min((i + 1) * MiB, SIZE));
+    const m = /^bytes=(\d+)-(\d+)$/.exec(h.get("range") || "");
+    return m ? new Response(body.subarray(Number(m[1]), Number(m[2]) + 1), { status: 206 }) : new Response(body, { status: 200 });
+  };
+  const { kino } = createKino(manifest, { fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`), config: {} });
+  const sbytes = { parts: [], partSize: MiB, size: SIZE, mime: "video/mp4", sora: SORA };
+  globalThis.kino = { ...kino, plugins: { call: async () => ({ streams: [{ ...STREAM, bytes: sbytes }] }) } };
+  for (let n = 0; n < 500; n++) if ((await step({ key })).done) break;
+  const r = await resolve("m:1");
+  assert.equal(r.source, "plugin");
+  assert.equal(r.size, SIZE);
+  for (const [off, len] of [[0, 4096], [3 * MiB - 1000 > 0 ? MiB * 3 - MiB + 5000 : 0, 100000], [MiB - 2048, 4096 * 2], [MiB * 2 - 10, MiB + 20], [3 * MiB, MiB]]) {
+    assert.ok((await rd(r.handle, off, len)).equals(PLAIN.subarray(off, Math.min(off + len, SIZE))), `read ${off}`);
+  }
+});
+
+test("sora: an invalid one is rejected", async () => {
+  const { cleanBytes } = await import("../src/bytes.js");
+  const ok = { parts: [], partSize: MiB, size: SIZE, mime: "video/mp4", sora: SORA };
+  assert.ok(cleanBytes(ok));
+  assert.equal(cleanBytes({ ...ok, sora: { ...SORA, key: "zz" } }), null);
+  assert.equal(cleanBytes({ ...ok, sora: { ...SORA, base: "ftp://x" } }), null);
+  assert.equal(cleanBytes({ ...ok, sora: { ...SORA, path: "x".repeat(301) } }), null);
+  assert.equal(cleanBytes({ ...ok, parts: PART_URLS }), null);
 });
