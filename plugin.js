@@ -3480,6 +3480,7 @@ var qualityOf = (mask) => {
   const q = QUALITY.find(([bit]) => (Number(mask) || 0) & bit);
   return q ? q[1] : "";
 };
+var zappSubs = (url) => /^https:\/\/[^/]+\/movie\/[^/]+\/\d{3,4}p\/index\.m3u8$/i.test(String(url)) ? String(url).replace(/\/\d{3,4}p\/index\.m3u8$/i, "/subtitles/Spanish.vtt?v=1") : null;
 var OWN_HOSTS = /* @__PURE__ */ new Set(["zapptv"]);
 var label = (sv) => {
   const L2 = (isEs() ? T3.es : T3.en).lang;
@@ -3529,7 +3530,16 @@ function resolverMissingError() {
   return e;
 }
 async function tryCopy(sv) {
-  if (sv[5] === "zapptv") return { stream: { url: sv[0], mime: "application/vnd.apple.mpegurl", headers: sv[4] ? { Referer: sv[4] } : {}, expiresInSeconds: 3600 } };
+  if (sv[5] === "zapptv") {
+    const subs = sv[1] === "S" ? zappSubs(sv[0]) : null;
+    return { stream: {
+      url: sv[0],
+      mime: "application/vnd.apple.mpegurl",
+      headers: sv[4] ? { Referer: sv[4] } : {},
+      expiresInSeconds: 3600,
+      ...subs ? { subtitles: [{ lang: "es", url: subs, format: "vtt", label: "Espa\xF1ol" }] } : {}
+    } };
+  }
   let res;
   try {
     res = await kino.plugins.call("resolver", "resolve", { url: sv[0], referer: sv[4] || null });

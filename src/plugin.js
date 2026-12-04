@@ -312,6 +312,12 @@ function hostName(host) {
 const QUALITY = [[16, "2160p"], [8, "1080p"], [4, "720p"], [2, "480p"], [1, "360p"]];
 /** The best quality of a mask (1 = 360 ... 16 = 2160), "" when unknown. */
 const qualityOf = (mask) => { const q = QUALITY.find(([bit]) => (Number(mask) || 0) & bit); return q ? q[1] : ""; };
+/**
+ * A Subtitulado ZappTV copy's Spanish subtitles (owner, 2026-12-03): famili marks "S" only the ".../movie/<id>/<q>p/index.m3u8"
+ * copies whose /movie/<id>/subtitles/Spanish.vtt it found; null for any other layout.
+ */
+const zappSubs = (url) => (/^https:\/\/[^/]+\/movie\/[^/]+\/\d{3,4}p\/index\.m3u8$/i.test(String(url))
+  ? String(url).replace(/\/\d{3,4}p\/index\.m3u8$/i, "/subtitles/Spanish.vtt?v=1") : null);
 /** Copies named after this plugin instead of their host (owner, 2026-12-02: ZappTV's direct copies read "MegaVideo"). */
 const OWN_HOSTS = new Set(["zapptv"]);
 /** "Latino · Voe · 1080p": the language ("?" unknown), the site, the quality when known. */
@@ -375,7 +381,11 @@ function resolverMissingError() {
  */
 async function tryCopy(sv) {
   // ZappTV: static HLS without a token, the resolver does not know it: played as it is
-  if (sv[5] === "zapptv") return { stream: { url: sv[0], mime: "application/vnd.apple.mpegurl", headers: sv[4] ? { Referer: sv[4] } : {}, expiresInSeconds: 3600 } };
+  if (sv[5] === "zapptv") {
+    const subs = sv[1] === "S" ? zappSubs(sv[0]) : null;
+    return { stream: { url: sv[0], mime: "application/vnd.apple.mpegurl", headers: sv[4] ? { Referer: sv[4] } : {}, expiresInSeconds: 3600,
+      ...(subs ? { subtitles: [{ lang: "es", url: subs, format: "vtt", label: "Español" }] } : {}) } };
+  }
   let res;
   try { res = await kino.plugins.call("resolver", "resolve", { url: sv[0], referer: sv[4] || null }); }
   catch (e) {

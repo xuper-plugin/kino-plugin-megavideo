@@ -321,4 +321,13 @@ test("zapptv: plays direct without the resolver, other qualities as alternatives
   assert.deepEqual(r.alternatives.map((a) => a.label), ["Latino · MegaVideo · 720p"]);
   const alt = await resolve(r.alternatives[0].ref);
   assert.equal(alt.url, "https://gb.aiphotoalbum1.com/movie/3b5d1c50/720p/index.m3u8");
+  assert.equal(r.subtitles, undefined, "a Latino copy gets no added subtitles");
+});
+
+test("zapptv: a Subtitulado copy carries its Spanish subtitles from the CDN", async () => {
+  const SUB = { ...ZAPP, i: "91", s: [[0, "movie/a4e90659/1080p/index.m3u8", "S8"]] };
+  await setup({ resolver: false, titles: [SUB], pre: [["https://gb.aiphotoalbum1.com/", "zapptv", null]] });
+  const r = await resolve("m:91");
+  assert.equal(r.label, "Subtitulado · MegaVideo · 1080p");
+  assert.deepEqual(r.subtitles.map((s) => [s.lang, s.url]), [["es", "https://gb.aiphotoalbum1.com/movie/a4e90659/subtitles/Spanish.vtt?v=1"]]);
 });
