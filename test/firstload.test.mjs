@@ -245,3 +245,18 @@ test("a 0.2.1 install in the middle of its import (an import key of the old form
   assert.equal(status().ready, true);
   assert.equal(status().usable, true);
 });
+
+test("a catch-up tick while the base imports never asks to reload the Home rows", async () => {
+  fresh({ parts: 3, per: 6 });
+  let state = (await screenEvent(ev("open", {}))).state;
+  for (let n = 0; n < 20 && state.syncing; n++) state = { ...state, ...(await screenEvent(ev("syncTick", state))).state };
+  assert.equal(status().importing, true);
+  const r = await screenEvent(ev("catchUp", state));
+  assert.equal(r.state.importing, true, "the import goes on");
+  assert.equal(r.state.homeLoad, undefined, "no Home reload mid-import");
+  state = { ...state, ...r.state };
+  let last = r;
+  for (let n = 0; n < 50 && state.catchUp; n++) { last = await screenEvent(ev("catchUp", state)); state = { ...state, ...last.state }; }
+  assert.equal(last.state.importing, false);
+  assert.equal(last.state.homeLoad, true, "asked once when the import ends");
+});

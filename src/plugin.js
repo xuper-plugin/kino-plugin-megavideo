@@ -763,7 +763,7 @@ export async function screenEvent(ev) {
         // the flags, and the home data read again when the import ends (it was read from a partial catalog) or when what it was read
         // from changed meanwhile (a new curated file the tick took in)
         const flags = () => { const f = importFlags(); return (st.importing && !f.importing) && homeStale() ? { ...f, homeLoad: true } : f; };
-        const done = () => ({ ...flags(), ...(homeStale() ? { homeLoad: true } : {}) });
+        const done = () => ({ ...flags(), ...(!status().importing && homeStale() ? { homeLoad: true } : {}) }); // mid-import the catalog moves every tick: flags() asks once at the end
         // a failing import waits (1, 2, 4... ticks) before it tries again, and never gives up while the base is still coming in
         if (int(st.wait) > 0) return { state: { catchUp: true, wait: int(st.wait) - 1, ...flags() } };
         const deadline = Date.now() + EVENT_MS;

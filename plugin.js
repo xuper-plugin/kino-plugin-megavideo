@@ -3883,7 +3883,7 @@ async function screenEvent(ev) {
           const f = importFlags();
           return st.importing && !f.importing && homeStale() ? { ...f, homeLoad: true } : f;
         };
-        const done = () => ({ ...flags(), ...homeStale() ? { homeLoad: true } : {} });
+        const done = () => ({ ...flags(), ...!status().importing && homeStale() ? { homeLoad: true } : {} });
         if (int2(st.wait) > 0) return { state: { catchUp: true, wait: int2(st.wait) - 1, ...flags() } };
         const deadline = Date.now() + EVENT_MS;
         try {
