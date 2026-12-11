@@ -26,7 +26,7 @@ function setup() {
 test("the manifest no longer asks for the Telegram identity nor the flow host", () => {
   assert.ok(!manifest.capabilities.includes("identity"));
   assert.ok(!manifest.hosts.includes("flow.xkplugins.site"));
-  assert.equal(manifest.version, "0.5.19");
+  assert.equal(manifest.version, "0.5.20");
 });
 
 test("Ingresar lets the person in at once, with no payment and no request", async () => {
@@ -52,7 +52,9 @@ test("the welcome passes the SDK check, phone and TV: voluntary support, Ko-fi, 
     const bad = checkScreenTree(tree, "es");
     assert.ok(bad === undefined || bad === null || bad === true || (Array.isArray(bad) ? bad.length === 0 : !bad.error), JSON.stringify(bad));
     const s = JSON.stringify(tree);
-    assert.match(s, /"pwKofi"/); assert.match(s, /"pwCafecito"/);
+    // TV: no Ko-fi/Cafecito buttons nor wordmark (the QR codes instead), Ingresar focused above them
+    if (device === "tv") { assert.doesNotMatch(s, /"pwKofi"|"pwCafecito"|"pwMark"/); assert.ok(s.indexOf('"pwEnter"') < s.indexOf('"pwQrs"')); }
+    else { assert.match(s, /"pwKofi"/); assert.match(s, /"pwCafecito"/); }
     assert.match(s, /Apoyar es voluntario/);
     assert.match(s, /"labelText":"Ingresar"/);
     assert.doesNotMatch(s, /"enabled":false/, "Ingresar is always on");

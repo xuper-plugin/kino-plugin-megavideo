@@ -2029,6 +2029,22 @@ var T2 = {
 function paywallView(ctx) {
   const tv = ctx && ctx.device === "tv";
   const w = isEs() ? T2.es : T2.en;
+  const tvKids = [
+    { type: "Text", key: "pwSupport", style: "h4", bold: true, textAlign: "center", text: T2.es.support, textEn: T2.en.support },
+    { type: "Text", key: "pwPitch", style: "p", textAlign: "center", text: T2.es.pitch, textEn: T2.en.pitch },
+    { type: "ElevatedButton", key: "pwEnter", autofocus: true, labelText: T2.es.enter, labelTextEn: T2.en.enter, onPressed: "pwEnter" },
+    { type: "Text", key: "pwScan", style: "caption", color: "muted", textAlign: "center", text: w.scan },
+    { type: "Row", key: "pwQrs", mainAxisAlignment: "center", gap: 24, children: [
+      { type: "Column", key: "pwQrK", crossAxisAlignment: "center", gap: 4, children: [
+        { type: "QrImage", key: "pwQr", value: KOFI, size: 140 },
+        { type: "Text", key: "pwUrl", style: "caption", color: "muted", text: "Ko-fi" }
+      ] },
+      { type: "Column", key: "pwQrC", crossAxisAlignment: "center", gap: 4, children: [
+        { type: "QrImage", key: "pwQr2", value: CAFECITO, size: 140 },
+        { type: "Text", key: "pwUrl2", style: "caption", color: "muted", text: "Cafecito" }
+      ] }
+    ] }
+  ];
   const children = [
     { type: "Image", key: "pwMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 48, alt: "MegaVideo", altEn: "MegaVideo" },
     { type: "Text", key: "pwTitle", style: "h2", bold: true, textAlign: "center", text: T2.es.title, textEn: T2.en.title },
@@ -2037,20 +2053,7 @@ function paywallView(ctx) {
       { type: "Text", key: "pwSupport", style: "h4", bold: true, textAlign: "center", text: T2.es.support, textEn: T2.en.support },
       { type: "Text", key: "pwPitch", style: "p", textAlign: "center", text: T2.es.pitch, textEn: T2.en.pitch },
       { type: "ElevatedButton", key: "pwKofi", labelText: T2.es.kofi, labelTextEn: T2.en.kofi, onPressed: "pwKofi" },
-      { type: "ElevatedButton", key: "pwCafecito", labelText: T2.es.cafecito, labelTextEn: T2.en.cafecito, onPressed: "pwCafecito" },
-      ...tv ? [
-        { type: "Text", key: "pwScan", style: "caption", color: "muted", textAlign: "center", text: w.scan },
-        { type: "Row", key: "pwQrs", mainAxisAlignment: "center", gap: 24, children: [
-          { type: "Column", key: "pwQrK", crossAxisAlignment: "center", gap: 4, children: [
-            { type: "QrImage", key: "pwQr", value: KOFI, size: 140 },
-            { type: "Text", key: "pwUrl", style: "caption", color: "muted", text: "Ko-fi" }
-          ] },
-          { type: "Column", key: "pwQrC", crossAxisAlignment: "center", gap: 4, children: [
-            { type: "QrImage", key: "pwQr2", value: CAFECITO, size: 140 },
-            { type: "Text", key: "pwUrl2", style: "caption", color: "muted", text: "Cafecito" }
-          ] }
-        ] }
-      ] : []
+      { type: "ElevatedButton", key: "pwCafecito", labelText: T2.es.cafecito, labelTextEn: T2.en.cafecito, onPressed: "pwCafecito" }
     ] }] },
     { type: "ElevatedButton", key: "pwEnter", labelText: T2.es.enter, labelTextEn: T2.en.enter, onPressed: "pwEnter" },
     { type: "Text", key: "pwEnterHint", style: "caption", color: "muted", textAlign: "center", text: T2.es.enterHint, textEn: T2.en.enterHint }
@@ -2064,7 +2067,7 @@ function paywallView(ctx) {
       dense: true,
       leading: { type: "IconButton", icon: "close", onPressed: "close_screen", labelText: "Cerrar", labelTextEn: "Close" }
     },
-    body: { type: "SingleChildScrollView", key: "paywall", children: [{ type: "Column", key: "pwCol", crossAxisAlignment: "center", padding: 24, gap: 16, children }] }
+    body: { type: "SingleChildScrollView", key: "paywall", children: [{ type: "Column", key: "pwCol", crossAxisAlignment: "center", padding: 24, gap: 16, children: tv ? tvKids : children }] }
   };
 }
 
