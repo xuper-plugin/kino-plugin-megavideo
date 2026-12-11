@@ -307,6 +307,30 @@ test("while preparing the gate keeps a Retry; Retry renames the timer (Kino swit
   assert.deepEqual(checkScreenTree(await screen({ state: s2, device: "phone", installed, route: main })).every, [{ ms: 1000, event: "syncTick.2" }]);
 });
 
+test("with Kino's steadyTimers cap the gate and catch-up timers are steady", async () => {
+  fresh();
+  const state = (await open()).state;
+  const caps = ["steadyTimers"];
+  const t0 = await screen({ state, device: "phone", installed, route: main, caps });
+  assert.deepEqual(t0.every, [{ ms: 1000, event: "syncTick", steady: true }]);
+  const s1 = { ...state, ...(await screenEvent({ name: "download", state, route: main })).state };
+  assert.deepEqual((await screen({ state: s1, device: "phone", installed, route: main, caps })).every, [{ ms: 1000, event: "syncTick.1", steady: true }]);
+  const importing = { ...state, syncing: false, syncFailed: false, catchUp: true, importing: true };
+  const t = await screen({ state: importing, device: "phone", installed, route: main, caps });
+  assert.deepEqual(t.every.filter((e) => e.event === "catchUp"), [{ ms: 1000, event: "catchUp", steady: true }]);
+  const idle = await screen({ state: { ...importing, importing: false }, device: "phone", installed, route: main, caps });
+  assert.deepEqual(idle.every.filter((e) => e.event === "catchUp"), [{ ms: 2500, event: "catchUp", steady: true }]);
+});
+
+test("without the cap the timers carry no steady key", async () => {
+  fresh();
+  const state = (await open()).state;
+  assert.deepEqual((await screen({ state, device: "phone", installed, route: main, caps: ["immersive"] })).every, [{ ms: 1000, event: "syncTick" }]);
+  const importing = { ...state, syncing: false, syncFailed: false, catchUp: true, importing: true };
+  const t = await screen({ state: importing, device: "phone", installed, route: main });
+  assert.deepEqual(t.every.filter((e) => e.event === "catchUp"), [{ ms: 1000, event: "catchUp" }]);
+});
+
 test("a section's genre row opens that genre in that kind (browse:g:m:<code> / browse:g:s:<code>)", async () => {
   fresh();
   const { state } = await tickUntilReady((await open()).state);

@@ -13,6 +13,7 @@ export function caps(ctx) {
     focusDetails: list.includes("focusDetails"),
     searchHere: list.includes("searchHere"),
     focusLogo: list.includes("focusLogo"),
+    steadyTimers: list.includes("steadyTimers"),
     insets: { top: dp(i.top), bottom: dp(i.bottom), left: dp(i.left), right: dp(i.right) },
   };
 }

@@ -1111,6 +1111,7 @@ function caps(ctx) {
     focusDetails: list.includes("focusDetails"),
     searchHere: list.includes("searchHere"),
     focusLogo: list.includes("focusLogo"),
+    steadyTimers: list.includes("steadyTimers"),
     insets: { top: dp(i.top), bottom: dp(i.bottom), left: dp(i.left), right: dp(i.right) }
   };
 }
@@ -3673,7 +3674,7 @@ var int2 = (v) => {
 };
 var tickEvent = (state) => int2(state.syncGen) > 0 ? `syncTick.${int2(state.syncGen)}` : "syncTick";
 var isTick = (name) => /^syncTick([.-]\d+)?$/.test(String(name));
-function gateView2(state, device, phase) {
+function gateView2(state, device, phase, steady = false) {
   const children = [
     { type: "Image", key: "gateMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 44, alt: "MegaVideo", altEn: "MegaVideo" },
     { type: "Text", key: "gateIntro", text: T3.es.gateIntro, textEn: T3.en.gateIntro, style: "p", color: "muted", textAlign: "center" }
@@ -3694,7 +3695,7 @@ function gateView2(state, device, phase) {
     children.push(supportNode(device));
   }
   const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", key: "gate", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 32, gap: 20, children } };
-  return phase === "syncing" ? { ...tree, every: [{ ms: 1e3, event: tickEvent(state) }] } : tree;
+  return phase === "syncing" ? { ...tree, every: [{ ms: 1e3, event: tickEvent(state), ...steady ? { steady: true } : {} }] } : tree;
 }
 async function catalogView(c, settings) {
   if (settings || !(c.installed && c.installed[RESOLVER_REPO])) return standard().screen(c);
@@ -3721,13 +3722,13 @@ async function screen(arg) {
   const settings = c.route && c.route.name === "settings";
   if (!settings && !isSupporter()) return paywallView(c);
   if (c.installed && c.installed[RESOLVER_REPO] && !settings) {
-    if (state.syncing) return gateView2(state, device, "syncing");
+    if (state.syncing) return gateView2(state, device, "syncing", caps(c).steadyTimers);
     if (state.syncFailed) return gateView2(state, device, "failed");
   }
   const inExplore = c.route && c.route.name === "explore" && (!c.installed || c.installed[RESOLVER_REPO]) && !state.syncing && !state.syncFailed;
   const tree = inExplore ? await exView(c) : await catalogView(c, settings);
   if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && tree && typeof tree === "object") {
-    const own = { ms: state.importing ? 1e3 : CATCHUP_MS, event: "catchUp" };
+    const own = { ms: state.importing ? 1e3 : CATCHUP_MS, event: "catchUp", ...caps(c).steadyTimers ? { steady: true } : {} };
     const std2 = tree.every ? Array.isArray(tree.every) ? tree.every : [tree.every] : [];
     return { ...tree, every: [...std2, own] };
   }

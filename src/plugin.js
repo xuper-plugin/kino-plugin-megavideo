@@ -21,6 +21,7 @@ import { isSupporter, enter, paywallView, BLOCKED, KOFI, CAFECITO } from "./payw
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
+import { caps } from "./ui/caps.js";
 import { navSection, isSection } from "./ui/shell.js";
 import { HOME_TICK, HOME_RETRY, isHomeTick, nextHomeGen } from "./ui/home.js";
 import { sectionTree } from "./ui/section.js";
@@ -544,7 +545,7 @@ const isTick = (name) => /^syncTick([.-]\d+)?$/.test(String(name));
  * The catalog gate: "Preparando el catálogo… N %" with sync's step ticking on a timer, or Retry when a step failed. A
  * Retry is always there while it prepares too: a timer Kino switched off (3 ticks that timed out) shows no failure.
  */
-function gateView(state, device, phase) {
+function gateView(state, device, phase, steady = false) {
   const children = [
     { type: "Image", key: "gateMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 44, alt: "MegaVideo", altEn: "MegaVideo" },
     { type: "Text", key: "gateIntro", text: T.es.gateIntro, textEn: T.en.gateIntro, style: "p", color: "muted", textAlign: "center" },
@@ -569,7 +570,7 @@ function gateView(state, device, phase) {
     children.push(supportNode(device));
   }
   const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", key: "gate", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 32, gap: 20, children } };
-  return phase === "syncing" ? { ...tree, every: [{ ms: 1000, event: tickEvent(state) }] } : tree;
+  return phase === "syncing" ? { ...tree, every: [{ ms: 1000, event: tickEvent(state), ...(steady ? { steady: true } : {}) }] } : tree;
 }
 
 /**
@@ -615,7 +616,7 @@ export async function screen(arg) {
   if (!settings && !isSupporter()) return paywallView(c);
   // Once the resolver is there, the catalog has to be prepared before anything can be listed.
   if (c.installed && c.installed[RESOLVER_REPO] && !settings) {
-    if (state.syncing) return gateView(state, device, "syncing");
+    if (state.syncing) return gateView(state, device, "syncing", caps(c).steadyTimers);
     if (state.syncFailed) return gateView(state, device, "failed");
   }
   const inExplore = c.route && c.route.name === "explore" && (!c.installed || c.installed[RESOLVER_REPO]) && !state.syncing && !state.syncFailed;
@@ -623,7 +624,7 @@ export async function screen(arg) {
   // A usable catalog with changes still to apply: the rows are on show and a timer applies them, one step at a time. It runs on
   // Explorar and Settings too: the import must not pause there.
   if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && tree && typeof tree === "object") {
-    const own = { ms: state.importing ? 1000 : CATCHUP_MS, event: "catchUp" }; // Kino's floor is 1 s
+    const own = { ms: state.importing ? 1000 : CATCHUP_MS, event: "catchUp", ...(caps(c).steadyTimers ? { steady: true } : {}) }; // Kino's floor is 1 s; steady: it rests max(ms, took/4) instead of 2x a slow tick
     const std = tree.every ? (Array.isArray(tree.every) ? tree.every : [tree.every]) : [];
     return { ...tree, every: [...std, own] };
   }
