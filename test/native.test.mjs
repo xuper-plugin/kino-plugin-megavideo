@@ -55,7 +55,7 @@ function setup({ index = indexV2(), native = true, polls = 1, script = {}, v2 = 
     async importFile(o) {
       const f = byUrl.get(o.url);
       starts.push(o);
-      const out = (script[f.name] || []).shift() || "ok";
+      const out = (script[f.name] || []).shift() ?? "ok";
       if (out === "busy") throw Object.assign(new Error("busy"), { code: "busy" });
       assert.equal(o.sha256, f.sha256);
       const job = `j${++n}`;
@@ -67,6 +67,7 @@ function setup({ index = indexV2(), native = true, polls = 1, script = {}, v2 = 
       const j = jobs.get(job);
       if (!j || j.out === "not_found") { jobs.delete(job); throw Object.assign(new Error("nf"), { code: "not_found" }); }
       if (j.left-- > 0) return { state: "running", phase: "download", bytes: 1 };
+      if (j.out === "") return { state: "failed" };
       if (j.out !== "ok") return { state: "failed", error: { code: j.out, message: j.out } };
       await kino.catalog.remove(j.f.doc.remove);
       await kino.catalog.upsert(j.f.doc.upsert);
@@ -183,4 +184,29 @@ test("a schema-1 catalog moving to the new path starts one fresh base, once", as
   const first = now.starts.length;
   await until();
   assert.equal(now.starts.length, first, "no second fresh base");
+});
+
+test("a device on schema 2 whose index-v2 read fails keeps its index and catalog (no fall back to index.json)", async () => {
+  const storage = join(dir, "keep2.json");
+  const a = setup({ storage });
+  await until();
+  assert.equal(a.kino.storage.get("schema"), "2");
+  const b = setup({ storage, v2: false }); // index-v2 now 404s
+  b.kino.storage.set("index", a.kino.storage.get("index"));
+  b.rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 15, base: { id: 1, seq: 10, parts: [] }, chunks: [], oldest: 9 });
+  await b.kino.catalog.upsert([{ id: "t:1", title: "x", sort: 1, data: {} }]);
+  assert.equal(await ensureFresh({ force: true }), false);
+  assert.equal(b.rel.fetches["index.json"], undefined, "index.json not asked for");
+  assert.equal(JSON.parse(b.kino.storage.get("index")).native, true);
+  assert.equal(b.kino.storage.get("schema"), "2");
+  assert.equal(await b.kino.catalog.count(), 1, "not cleared");
+});
+
+test("a failed status without an error is import_failed and backs off", async () => {
+  const { starts } = setup({ script: { b0: ["", ""] } });
+  await step({ backoffMs: 60000 });
+  await assert.rejects(step({ backoffMs: 60000 }), { code: "import_failed" });
+  const n = starts.length;
+  await step({ backoffMs: 60000 });
+  assert.equal(starts.length, n, "backing off");
 });

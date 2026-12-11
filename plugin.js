@@ -574,6 +574,7 @@ function hostScores() {
 async function readIndex(timeoutMs, key, { home: home2 = true, deadline = 0 } = {}) {
   const t2 = timeoutMs ? { timeoutMs } : void 0;
   const v2 = nativeOn() ? await fetchIndexV2(t2) : null;
+  if (!v2 && nativeOn() && (sGet(K.schema) === "2" || parse(sGet(K.index), null)?.native)) return null;
   const ix = v2 ? { ...v2, native: true } : await fetchIndex(t2);
   if (!ix || !Array.isArray(ix.base.parts)) return null;
   sSet(K.index, JSON.stringify(ix));
@@ -942,7 +943,7 @@ async function nativeRun(file, o) {
     }
     const st = await kino.catalog.importStatus(job.job);
     if (st.state === "running") return null;
-    if (st.state === "failed") throw fail2(st.error && st.error.code, st.error && st.error.message);
+    if (st.state === "failed") throw fail2(st.error && st.error.code || "import_failed", st.error && st.error.message);
     sDel(K.job);
     sDel(K.jobFail);
     const sm = st.result && st.result.summary;
