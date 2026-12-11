@@ -3681,7 +3681,7 @@ var tickEvent = (state) => int2(state.syncGen) > 0 ? `syncTick.${int2(state.sync
 var isTick = (name) => /^syncTick([.-]\d+)?$/.test(String(name));
 function gateView2(state, device, phase) {
   const children = [
-    { type: "Image", key: "gateMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 44, alt: "MegaVideo", altEn: "MegaVideo" },
+    { type: "Image", key: "gateMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 44, w: 164, alt: "MegaVideo", altEn: "MegaVideo" },
     { type: "Text", key: "gateIntro", text: T3.es.gateIntro, textEn: T3.en.gateIntro, style: "p", color: "muted", textAlign: "center" }
   ];
   if (phase === "syncing") {
@@ -3699,7 +3699,7 @@ function gateView2(state, device, phase) {
     children.push({ type: "ElevatedButton", key: "gateRetry", labelText: T3.es.retryLabel, labelTextEn: T3.en.retryLabel, onPressed: "download" });
     children.push(supportNode(device));
   }
-  const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", key: "gate", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 32, gap: 20, children } };
+  const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", key: "gate", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 32, gap: 32, children } };
   return phase === "syncing" ? { ...tree, every: [{ ms: 1e3, event: tickEvent(state) }] } : tree;
 }
 async function catalogView(c, settings) {

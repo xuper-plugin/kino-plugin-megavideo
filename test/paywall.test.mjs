@@ -26,7 +26,7 @@ function setup() {
 test("the manifest no longer asks for the Telegram identity nor the flow host", () => {
   assert.ok(!manifest.capabilities.includes("identity"));
   assert.ok(!manifest.hosts.includes("flow.xkplugins.site"));
-  assert.equal(manifest.version, "0.5.22");
+  assert.equal(manifest.version, "0.5.23");
 });
 
 test("Ingresar lets the person in at once, with no payment and no request", async () => {

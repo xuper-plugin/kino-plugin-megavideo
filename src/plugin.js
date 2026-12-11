@@ -546,7 +546,7 @@ const isTick = (name) => /^syncTick([.-]\d+)?$/.test(String(name));
  */
 function gateView(state, device, phase) {
   const children = [
-    { type: "Image", key: "gateMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 44, alt: "MegaVideo", altEn: "MegaVideo" },
+    { type: "Image", key: "gateMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 44, w: 164, alt: "MegaVideo", altEn: "MegaVideo" },
     { type: "Text", key: "gateIntro", text: T.es.gateIntro, textEn: T.en.gateIntro, style: "p", color: "muted", textAlign: "center" },
   ];
   if (phase === "syncing") {
@@ -568,7 +568,7 @@ function gateView(state, device, phase) {
     children.push({ type: "ElevatedButton", key: "gateRetry", labelText: T.es.retryLabel, labelTextEn: T.en.retryLabel, onPressed: "download" });
     children.push(supportNode(device));
   }
-  const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", key: "gate", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 32, gap: 20, children } };
+  const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", key: "gate", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 32, gap: 32, children } };
   return phase === "syncing" ? { ...tree, every: [{ ms: 1000, event: tickEvent(state) }] } : tree;
 }
 
