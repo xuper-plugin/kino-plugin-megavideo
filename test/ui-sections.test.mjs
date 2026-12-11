@@ -264,6 +264,12 @@ test("the nav events through the plugin: each section loads the data, draws its 
   assert.deepEqual(x.route, { push: "explore" });
 });
 
+test("the TV tabs' event \"nav\" with a value acts as \"nav.<value>\"", async () => {
+  const plugin = await setup(60);
+  const state = (await plugin.screenEvent(ev("open", {}))).state;
+  assert.deepEqual(await plugin.screenEvent(ev("nav", state, { value: "kind.m" })), await plugin.screenEvent(ev("nav.kind.m", state)));
+});
+
 test("from Explorar a nav event pops the page and picks the section; Explorar itself is drawn inside the shell", async () => {
   const plugin = await setup(60);
   let state = (await plugin.screenEvent(ev("open", {}))).state;
@@ -274,7 +280,7 @@ test("from Explorar a nav event pops the page and picks the section; Explorar it
   assert.ok(nodes(tree).some((n) => n.key === "menuPill") && nodes(tree).some((n) => n.key === "exFilters"), "filters in the Cine shell");
   assert.deepEqual(check(tree).dropped, []);
   const tv = await plugin.screen({ ...ctx("tv", ON), state, installed, route: explore });
-  assert.ok(nodes(tv).some((n) => n.key === "nav-explore" && n.selected), "Explorar is the marked entry of the TV nav");
+  assert.equal(nodes(tv).find((n) => n.type === "tabs").value, "explore", "Explorar is the active tab of the TV nav");
   const degraded = await plugin.screen({ ...ctx("phone", null), state, installed, route: explore });
   assert.equal(degraded.appBar.leading.onPressed, "back", "the arrow pops the page");
   const go = await plugin.screenEvent(ev("nav.kind.s", state, { route: explore }));

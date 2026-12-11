@@ -79,7 +79,7 @@ test("Explorar is a destination of the Cine menu (phone) and of the TV's top nav
   assert.ok(b, "a menu entry");
   assert.equal(b.onTap, "nav.explore");
   const tv = await plugin.screen({ state, device: "tv", installed, route: main });
-  assert.ok(nodes(tv).some((n) => n.key === "nav-explore" && n.onPressed === "nav.explore"), "a TV nav entry");
+  assert.ok(nodes(tv).some((n) => n.type === "tabs" && n.onChange === "nav" && n.tabs.some((t) => t.value === "explore")), "a TV tab");
   const r = await plugin.screenEvent({ name: "nav.explore", state, route: main, device: "phone" });
   assert.deepEqual(r.route, { push: "explore" });
 });

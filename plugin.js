@@ -1222,20 +1222,15 @@ function refreshHolder(top, right) {
   };
 }
 function tvNav(section2, SEARCH) {
-  const item = (id, label2, labelEn, onPressed) => ({ type: "TextButton", key: "nav-" + id, ...twin(label2, labelEn), onPressed, ...id === section2 ? { selected: true } : {} });
   const s = (id) => SECTIONS.find((x) => x.id === id);
-  const go = (id) => item(id, s(id).label, s(id).labelEn, "nav." + id);
+  const tab = (id) => ({ value: id, ...twin(s(id).label, s(id).labelEn, "label") });
+  const tabs = ["home", "kind.m", "kind.s", "cat.1", "cat.2", "explore"].map(tab).concat({ value: "menu", label: "M\xE1s", labelEn: "More" });
+  const value = tabs.some((t2) => t2.value === section2) ? { value: section2 } : {};
   return { type: "Row", key: "tvNav", gap: 8, crossAxisAlignment: "center", children: [
     { ...mark(32), key: "tvWordmark" },
-    go("home"),
-    go("kind.m"),
-    go("kind.s"),
-    go("cat.1"),
-    go("cat.2"),
-    go("explore"),
+    { type: "tabs", key: "tvTabs", flex: 1, divider: false, onChange: "nav", tabs, ...value },
     iconButton("nav-search", "search", "Buscar", "Search", SEARCH),
-    iconButton("nav-refresh", "refresh", "Recargar", "Reload", "refreshCatalog"),
-    item("menu", "M\xE1s", "More", "nav.menu")
+    iconButton("nav-refresh", "refresh", "Recargar", "Reload", "refreshCatalog")
   ] };
 }
 function shell(ctx, { section: section2 = "home", body, root = {}, inset = true, back = [], leading } = {}) {
@@ -3965,6 +3960,7 @@ async function screenEvent(ev) {
       case HOME_RETRY:
         return { state: { homeLoad: true, homeFailed: false, homeGen: nextHomeGen(ev && ev.state) } };
       default:
+        if (name === "nav" && typeof ev.value === "string") return screenEvent({ ...ev, name: "nav." + ev.value });
         if (navSection(name)) return navigate(ev, navSection(name));
         if (typeof name === "string" && Object.hasOwn(EX_EVENTS, name)) {
           const v = ev && ev.value !== void 0 ? ev.value : ev && ev.arg;

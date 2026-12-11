@@ -138,8 +138,9 @@ test("every part is reachable by the D-pad: the nav, the play button, each row a
   for (const caps of [ON, null]) {
     const tree = tvHomeView(ctx(caps), full());
     const all = nodes(tree);
-    const nav = all.filter((n) => (n.type === "TextButton" || n.type === "IconButton") && n.key && n.key.startsWith("nav-"));
-    assert.ok(nav.length >= 8 && nav.every((n) => n.onPressed));
+    const nav = all.filter((n) => n.type === "IconButton" && n.key && n.key.startsWith("nav-"));
+    assert.ok(nav.length === 2 && nav.every((n) => n.onPressed));
+    assert.equal(all.find((n) => n.type === "tabs").tabs.length, 7);
     assert.ok(all.filter((n) => n.type === "titleRail" || (n.type === "SingleChildScrollView" && n.key && n.key.startsWith("rail-"))).length >= 5);
     assert.ok(all.some((n) => n.key === "moods") && all.some((n) => n.key === "top10"));
     assert.ok(!all.some((n) => n.onPressed === "close_screen" || (n.onPressed && n.onPressed.go && n.onPressed.go.close)));
@@ -153,8 +154,7 @@ test("every part is reachable by the D-pad: the nav, the play button, each row a
 
 test("the TV's nav marks the section; a section's rows are the kind's", () => {
   const tree = tvHomeView(ctx(ON), full(), { section: "kind.s", kind: "s" });
-  const sel = nodes(tree).filter((n) => n.type === "TextButton" && n.selected);
-  assert.deepEqual(sel.map((n) => n.onPressed), ["nav.kind.s"]);
+  assert.equal(nodes(tree).find((n) => n.type === "tabs").value, "kind.s");
   assert.deepEqual(check(tree).dropped, []);
 });
 

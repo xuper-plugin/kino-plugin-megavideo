@@ -75,15 +75,16 @@ function refreshHolder(top, right) {
 
 /** The TV's top text nav; the active section is `selected`. "Más" opens the menu with the rest. */
 function tvNav(section, SEARCH) {
-  const item = (id, label, labelEn, onPressed) => ({ type: "TextButton", key: "nav-" + id, ...twin(label, labelEn), onPressed, ...(id === section ? { selected: true } : {}) });
   const s = (id) => SECTIONS.find((x) => x.id === id);
-  const go = (id) => item(id, s(id).label, s(id).labelEn, "nav." + id);
+  const tab = (id) => ({ value: id, ...twin(s(id).label, s(id).labelEn, "label") });
+  const tabs = ["home", "kind.m", "kind.s", "cat.1", "cat.2", "explore"].map(tab).concat({ value: "menu", label: "Más", labelEn: "More" });
+  // a section with no tab (e.g. "seen") sends no `value`: Kino then marks the first tab
+  const value = tabs.some((t) => t.value === section) ? { value: section } : {};
   return { type: "Row", key: "tvNav", gap: 8, crossAxisAlignment: "center", children: [
     { ...mark(32), key: "tvWordmark" },
-    go("home"), go("kind.m"), go("kind.s"), go("cat.1"), go("cat.2"), go("explore"),
+    { type: "tabs", key: "tvTabs", flex: 1, divider: false, onChange: "nav", tabs, ...value },
     iconButton("nav-search", "search", "Buscar", "Search", SEARCH),
     iconButton("nav-refresh", "refresh", "Recargar", "Reload", "refreshCatalog"),
-    item("menu", "Más", "More", "nav.menu"),
   ] };
 }
 
