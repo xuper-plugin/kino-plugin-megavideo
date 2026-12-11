@@ -473,6 +473,7 @@ function applySummary(summary, drop) {
     if (!Array.isArray(t)) continue;
     const id = String(t[0]);
     if (drop) listDrop(L, id);
+    if (t.length === 1) continue; // a chunk's [i] row: the title left the catalog
     listAdd(L, id, t[1] === "s" ? "s" : "m", t[2], t[3], t[4], t[5]);
   }
   saveLists(L);

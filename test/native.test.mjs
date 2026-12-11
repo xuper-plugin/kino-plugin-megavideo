@@ -110,6 +110,15 @@ test("importFile + index-v2: the base goes part by part through Kino, lists come
   assert.deepEqual(status(), { ready: true, importing: false, cursor: 0, total: 0, titles: 5, noSpace: false, usable: true });
 });
 
+test("a chunk summary row [i] drops the title from the lists", async () => {
+  const ix = indexV2();
+  ix.chunks[0].doc.summary = [["4"]];
+  const { kino } = setup({ index: ix });
+  await until();
+  assert.deepEqual(json(kino, "recentS"), ["2"]);
+  assert.deepEqual(json(kino, "recentM").sort(), ["1", "3", "5"]);
+});
+
 test("a failed import retries with backoff and then goes on", async () => {
   const { starts, kino } = setup({ script: { b0: ["network"] } });
   await step({ backoffMs: 60000 }); // started, running

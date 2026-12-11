@@ -901,6 +901,7 @@ function applySummary(summary, drop) {
     if (!Array.isArray(t2)) continue;
     const id = String(t2[0]);
     if (drop) listDrop(L2, id);
+    if (t2.length === 1) continue;
     listAdd(L2, id, t2[1] === "s" ? "s" : "m", t2[2], t2[3], t2[4], t2[5]);
   }
   saveLists(L2);
