@@ -7,7 +7,7 @@
 //                     immersive (nav over the body, Kino's Close last in focus) or under Kino's bar.
 // The body is whatever the section draws; the sections themselves are state.section (see SECTIONS / navSection).
 import { caps } from "./caps.js";
-import { wordmark, WORDMARK_ASPECT } from "./brand.js";
+import { wordmark, scrimTop, WORDMARK_ASPECT } from "./brand.js";
 import { nameOf } from "../genres.js";
 import { status } from "../catalog/sync.js";
 
@@ -114,7 +114,9 @@ export function shell(ctx, { section = "home", body, root = {}, inset = true, ba
     const floating = tv
       ? [{ ...tvNav(section, SEARCH), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }]
       : [pill(top, insets.left + 12), refreshHolder(top, insets.right + SEARCH_RIGHT + PILL_H + 8), searchHolder(top, insets.right + SEARCH_RIGHT, SEARCH)];
-    return { type: "Scaffold", ...(c.immersive ? { immersive: true } : {}), ...root, body: { type: "Stack", key: "cine", children: [...back, ...content, ...floating] } };
+    // TV: a ramp over the backdrop behind the nav so its tabs read over a light picture; under the body (the head's title stays clear)
+    const topScrim = tv ? [{ type: "Image", key: "tvScrimTop", url: scrimTop(), fit: "cover", alt: "", altEn: "", h: snap(140 + insets.top), positioned: { top: 0, left: 0, right: 0, height: snap(140 + insets.top) } }] : [];
+    return { type: "Scaffold", ...(c.immersive ? { immersive: true } : {}), ...root, body: { type: "Stack", key: "cine", children: [...back, ...topScrim, ...content, ...floating] } };
   }
 
   if (tv) {
