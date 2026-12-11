@@ -90,6 +90,12 @@ Every file is checked against its `sha256` before it is applied. A new base come
 since the last one weigh more than half of it); installs that already have a catalog keep using chunks. The last two bases
 and ~120 days of chunks stay in the release.
 
+**Kino 0.9.97 or later** (it has `kino.catalog.importFile`) and an `index-v2.json` in the release (same fields, `schema: 2`, files
+in Kino's catalog-import format): each base part or chunk is one `importFile`; Kino downloads, checks, decrypts, inflates and
+writes it, and the plugin only applies the returned `summary` to its lists. A device that moves to it installs one fresh base. A file
+gone from the release or with a wrong hash makes the plugin read the index again. Older Kinos, or a release without
+`index-v2.json`, keep the path above, unchanged.
+
 ### What the screen shows
 
 - **Sections** (the Cine interface, below): Inicio, Películas, Series, Anime (Donghua is a row inside it), Doramas, Documentales,

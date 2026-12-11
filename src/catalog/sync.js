@@ -13,6 +13,7 @@
 //   importCursor, importTotal titles the whole base has (for the progress)
 //   chunkSha, chunkCursor,    the chunk being applied: its sha256, the title (cursor) it is at, and the ids its titles
 //   chunkRemove               no longer need, kept before each write so a cut after the write still removes them
+//   importJob, importFail     the native path (below): the Kino import job in flight {job, sha}; the last failure {sha, n, until} (retry backoff)
 //   stash, stash.<j>          the file being applied (a base part or a chunk) as downloaded (sealed, base64) in pieces
 //                             of 1.5 MB (a part of <= 1.2 MB sealed is <= 1.6 MB of base64: 2 values). A step that
 //                             downloads only checks and keeps it; the next steps open it (sha256, decrypt, gunzip, parse)
@@ -33,6 +34,12 @@
 // a title half rewritten. A title left with no server leaves kino.catalog (its t:, key pages and blocks) and the lists
 // right away, in the chunk that removed its last server; if a later chunk gives it a server again, it comes back with
 // that chunk's metadata.
+//
+// The native path (Kino 0.9.97+, kino.catalog.importFile, a schema-2 `index-v2.json` beside index.json): Kino downloads, checks,
+// decrypts, inflates, parses and writes each base part or chunk itself (one importFile per file; the step polls importStatus) and
+// returns a `summary` of [i, k, g, ok, y, l] per title (a chunk's [i] row: the title left), which listAdd/listDrop apply. A device
+// that moves to it installs one fresh base. A file gone from the release or with a wrong hash marks the index owed (refreshDue).
+// Without importFile, or without index-v2, everything below is the v1 path, unchanged.
 //
 // Who runs the steps: Kino's setup (setupRun) and the screen (the gate's ticks, then the catch-up timer behind the rows).
 // There is no background job (Kino does not let a job write kino.catalog yet): besides the screen and setup, Kino's Home call
@@ -491,8 +498,13 @@ function importFailed(file, e, o) {
   const wait = code === "busy" ? Math.min(BUSY_MS, o.backoff) : Math.min(BACKOFF_MAX_MS, o.backoff * 2 ** Math.max(0, n - 1));
   sSet(K.jobFail, JSON.stringify({ sha: file.sha256, n, until: Date.now() + wait }));
   if (code === "busy") return;
-  if (code === "bad_hash") { sDel(K.index); sDel(K.indexAt); }
-  throw e instanceof Error ? e : fail(code || "import_failed", String((e && e.message) || code || "import failed"));
+  // a file gone from the release (Kino reports a 404 as `network`) or not the one the index names: the index is owed a read (kept, so a
+  // failed index-v2 read cannot send the device back to index.json), and the next step or tick reads it and takes the new file names
+  if (code === "bad_hash" || (code === "network" && /HTTP (404|410)/.test(String((e && e.message) || "")))) sSet(K.refreshDue, 1);
+  // shortcut: bad_format, too_large, limit, decrypt_failed and invalid_request always fail the same way; they keep the 5-min retry (a new index may fix them), at the cost of downloading the file again
+  const err = e instanceof Error ? e : fail(code || "import_failed", String((e && e.message) || code || "import failed"));
+  err.native = true; // step's catch: the v1 rule (drop the index on bad_hash) does not apply
+  throw err;
 }
 
 /** One file through Kino: start it, or poll the job in flight. Returns the summary when the file is applied, else null. */
@@ -502,7 +514,10 @@ async function nativeRun(file, o) {
   try {
     if (!job) {
       const had = parse(sGet(K.jobFail), null);
-      if (had && had.sha === file.sha256 && Date.now() < int(had.until)) return null; // backing off
+      if (had && had.sha === file.sha256 && Date.now() < int(had.until)) { // backing off
+        if (o.waitMs) await kino.sleep(Math.max(0, Math.min(o.waitMs, int(had.until) - Date.now(), o.end - Date.now()))); // setup's loop has no timer: do not spin
+        return null;
+      }
       const r = await kino.catalog.importFile({
         url: file.url, sha256: file.sha256, gzip: true,
         decrypt: { alg: "aes-256-gcm", key: kino.secret("catalogKey"), keyEncoding: "hex", iv: file.iv, ivEncoding: "hex" },
@@ -510,9 +525,12 @@ async function nativeRun(file, o) {
       job = { job: r.job, sha: file.sha256 };
       sSet(K.job, JSON.stringify(job));
     }
-    const st = await kino.catalog.importStatus(job.job);
-    if (st.state === "running") return null;
+    let st = await kino.catalog.importStatus(job.job);
+    // setup's loop (waitMs) has no timer behind it: poll here, paced, until the file is in or the step's budget ends
+    while (o.waitMs && st.state === "running" && Date.now() + o.waitMs < o.end) { await kino.sleep(o.waitMs); st = await kino.catalog.importStatus(job.job); }
+    o.phase = st.phase;
     if (st.state === "failed") throw fail((st.error && st.error.code) || "import_failed", st.error && st.error.message);
+    if (st.state !== "done") return null; // running, or a state this plugin does not know: never taken as done
     sDel(K.job);
     sDel(K.jobFail);
     const sm = st.result && st.result.summary;
@@ -524,28 +542,40 @@ async function nativeRun(file, o) {
   }
 }
 
-/** One step with Kino doing the import: the base part or chunk at the cursor, started or polled; a finished one is applied to the lists. */
+/** The progress of a native step that is waiting on a file: the base part at the cursor (its label follows Kino's phase) or the chunks left. */
+function nativeProgress(ix, o) {
+  if (sGet(K.importBase) == null) return chunksStatus(ix);
+  const parts = ix.base.parts, p = int(sGet(K.importPart)), total = int(sGet(K.importTotal)), done = Math.min(total, titlesIn(parts, p));
+  const working = o.phase && o.phase !== "download"; // verify, decrypt, inflate, write: Kino has it
+  return { done: false, progress: total ? done / total : 0, label: working
+    ? say(`Importando parte ${p + 1} de ${parts.length}`, `Importing part ${p + 1} of ${parts.length}`)
+    : say(`Descargando parte ${p + 1} de ${parts.length}`, `Downloading part ${p + 1} of ${parts.length}`) };
+}
+
+/**
+ * One step with Kino doing the import: the base part or chunk at the cursor, started or polled; a finished one is applied to the
+ * lists and the next one is started in the same step while there is time.
+ * shortcut: `dropped`/`skipped` are not tallied (Kino's result counts them; only diagnostics), upgrade if the numbers are wanted.
+ */
 async function nativeStep(ix, o) {
   const parts = ix.base.parts;
-  const base = sGet(K.importBase) != null;
-  const p = int(sGet(K.importPart));
-  const file = base ? parts[p] : pending(ix)[0];
-  if (!file) { if (base) finishBase(ix); return chunksStatus(ix); }
-  const summary = await nativeRun(file, o);
-  if (summary == null) {
-    if (!base) return chunksStatus(ix);
-    const total = int(sGet(K.importTotal)), done = Math.min(total, titlesIn(parts, p));
-    return { done: false, progress: total ? done / total : 0, label: say(`Descargando parte ${p + 1} de ${parts.length}`, `Downloading part ${p + 1} of ${parts.length}`) };
+  for (;;) {
+    const base = sGet(K.importBase) != null;
+    const p = int(sGet(K.importPart));
+    const file = base ? parts[p] : pending(ix)[0];
+    if (!file) { if (base) finishBase(ix); return chunksStatus(ix); }
+    o.phase = undefined;
+    const summary = await nativeRun(file, o);
+    if (summary == null) return nativeProgress(ix, o);
+    applySummary(summary, !base);
+    if (base) { sSet(K.importPart, p + 1); if (p + 1 >= parts.length) finishBase(ix); }
+    else {
+      // a title hidden here because every copy failed gets another chance when a chunk touched it (a row longer than [i])
+      unhide(summary.filter((t) => Array.isArray(t) && t.length > 1).map((t) => String(t[0])));
+      sSet(K.seq, Math.max(int(sGet(K.seq)), int(file.to)));
+    }
+    if (Date.now() >= o.end) return nativeProgress(ix, o);
   }
-  applySummary(summary, !base);
-  if (!base) { sSet(K.seq, Math.max(int(sGet(K.seq)), int(file.to))); return chunksStatus(ix); }
-  sSet(K.importPart, p + 1);
-  if (p + 1 < parts.length) {
-    const total = int(sGet(K.importTotal)), done = Math.min(total, titlesIn(parts, p + 1));
-    return { done: false, progress: total ? done / total : 0, label: say(`Descargando parte ${p + 2} de ${parts.length}`, `Downloading part ${p + 2} of ${parts.length}`) };
-  }
-  finishBase(ix);
-  return chunksStatus(ix);
 }
 
 // ---- the chunks ----
@@ -711,7 +741,7 @@ async function chunkStep(ix, c, o) {
  * not the one named (bad_hash) or is gone (404) drops the index, so the next step reads it again. A download that only
  * failed (offline, timeout, a server error) keeps the index: what is already kept is still applied offline.
  * A step refused for low free space throws `no_space` (status().noSpace until a step works again).
- * @param {{key?:string, batch?:number, batches?:number, budgetMs?:number, indexTried?:boolean, deadline?:number}} [opts] key: hex AES key
+ * @param {{key?:string, batch?:number, batches?:number, budgetMs?:number, indexTried?:boolean, deadline?:number, waitMs?:number, backoffMs?:number}} [opts] waitMs: native path only, setup's loop (no timer behind it) polls Kino's import every waitMs inside the step; backoffMs: first retry wait of a failed import (5 s). key: hex AES key
  *   (tests); batch (≤ 500 records per upsert call) and batches (calls per step) bound the step, besides its time budget;
  *   budgetMs: a shorter budget than the usual 10 s (the screen's catch-up asks 3 s, so the person's taps never wait long);
  *   indexTried: the caller has just tried the index (ensureFresh), so this step never reads it again (one read per tick).
@@ -739,6 +769,7 @@ export async function step(opts = {}) {
     const importing = sGet(K.importBase);
     const v2 = ix.native === true; // storedIndex gives such an index only when Kino has importFile
     o.backoff = int(opts.backoffMs ?? BACKOFF_MS);
+    o.waitMs = int(opts.waitMs);
     let r = null;
     if (importing != null ? importing !== baseKey(ix) : await needsBase(ix)) {
       // A catalog already there (stale lists, a base cut again) is emptied only once the new base's first part is in hand: a step
@@ -762,7 +793,7 @@ export async function step(opts = {}) {
     return r;
   } catch (e) {
     logStep(o);
-    if (e && (e.code === "bad_hash" || (e.code === "download_failed" && e.status === 404))) { sDel(K.index); sDel(K.indexAt); }
+    if (e && !e.native && (e.code === "bad_hash" || (e.code === "download_failed" && e.status === 404))) { sDel(K.index); sDel(K.indexAt); }
     if (e && e.code === "no_space") sSet(K.noSpace, 1);
     else if (sGet(K.noSpace) != null) sDel(K.noSpace); // failing for another reason now (offline): no longer "free up space"
     throw e;

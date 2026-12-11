@@ -861,7 +861,7 @@ export async function setupStatus() {
 /** One bounded step (under 20 s) of the same work: download, open, import, then the changes. */
 export async function setupRun() {
   let r;
-  try { r = await step(); } catch (e) {
+  try { r = await step({ waitMs: 1000 }); } catch (e) {
     const msg = e && e.code === "no_space" ? t("noSpace") : t("setupFailed");
     throw kino.error("unavailable", "catalog step failed: " + ((e && (e.code || e.message)) || e), { userMessage: msg });
   }

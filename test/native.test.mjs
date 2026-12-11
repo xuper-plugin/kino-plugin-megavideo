@@ -39,15 +39,19 @@ test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force:
  * A Kino with kino.catalog.importFile/importStatus. `script` can hold, per file name, a list of outcomes for its starts:
  * "ok", or an error code (start refused: "busy"; otherwise the job fails with it); `polls`: running answers before done.
  */
-function setup({ index = indexV2(), native = true, polls = 1, script = {}, v2 = true, storage } = {}) {
+function setup({ index = indexV2(), native = true, polls = 1, script = {}, v2 = true, storage, phase = "download" } = {}) {
   const rel = release();
   const real = rel.fetchImpl;
-  const ix2 = strip(index);
-  const fetchImpl = async (url) => (String(url).endsWith("index-v2.json")
-    ? (v2 ? new Response(JSON.stringify(ix2), { status: 200 }) : new Response("missing", { status: 404 }))
-    : real(url));
+  const pub = { ix2: strip(index), v2, reads: 0 };
+  const fetchImpl = async (url) => {
+    if (!String(url).endsWith("index-v2.json")) return real(url);
+    pub.reads++;
+    return pub.v2 ? new Response(JSON.stringify(pub.ix2), { status: 200 }) : new Response("missing", { status: 404 });
+  };
   const { kino } = createKino(manifest, { fetchImpl, storageFile: storage || join(dir, `s-${Math.random()}.json`) });
   const byUrl = new Map([...index.base.parts, ...index.chunks].map((f) => [f.url, f]));
+  /** The release now publishes another index (a chunk renamed, say); its files are served by Kino's mock. */
+  const republish = (ix) => { pub.ix2 = strip(ix); for (const f of [...ix.base.parts, ...ix.chunks]) byUrl.set(f.url, f); };
   const jobs = new Map(), starts = [], polled = [];
   let n = 0;
   const catalog = {
@@ -66,7 +70,9 @@ function setup({ index = indexV2(), native = true, polls = 1, script = {}, v2 = 
       polled.push(job);
       const j = jobs.get(job);
       if (!j || j.out === "not_found") { jobs.delete(job); throw Object.assign(new Error("nf"), { code: "not_found" }); }
-      if (j.left-- > 0) return { state: "running", phase: "download", bytes: 1 };
+      if (j.left-- > 0) return { state: "running", phase, bytes: 1 };
+      if (j.out === "queued") return { state: "queued" };
+      if (j.out === "network404") return { state: "failed", error: { code: "network", message: "HTTP 404" } };
       if (j.out === "") return { state: "failed" };
       if (j.out !== "ok") return { state: "failed", error: { code: j.out, message: j.out } };
       await kino.catalog.remove(j.f.doc.remove);
@@ -76,7 +82,7 @@ function setup({ index = indexV2(), native = true, polls = 1, script = {}, v2 = 
   };
   if (!native) delete catalog.importFile;
   globalThis.kino = { ...kino, catalog };
-  return { rel, kino: globalThis.kino, starts, polled, jobs };
+  return { rel, kino: globalThis.kino, starts, polled, jobs, pub, republish };
 }
 
 async function until(opts = OPTS, max = 60) {
@@ -209,4 +215,64 @@ test("a failed status without an error is import_failed and backs off", async ()
   const n = starts.length;
   await step({ backoffMs: 60000 });
   assert.equal(starts.length, n, "backing off");
+});
+
+const failOnce = async (opts) => { for (let i = 0; i < 10; i++) { try { await step(opts); } catch { return; } } assert.fail("never failed"); };
+
+test("a chunk gone from the release (HTTP 404) makes the index be read again and the renamed chunk is imported", async () => {
+  const { kino, pub, republish } = setup({ script: { c1: ["network404"] } });
+  await failOnce(OPTS); // the chunk: started, then failed with HTTP 404
+  assert.ok(kino.storage.get("refreshDue") != null, "the index is owed a read");
+  assert.ok(kino.storage.get("index") != null, "and kept");
+  const ix = indexV2();
+  ix.chunks = [file("c2", { v: 1, upsert: [{ ...rec(3), title: "Titulo 3 v2" }], remove: [], summary: sumOf([3]) }, { from: 9, to: 16 })];
+  republish(ix);
+  const reads = pub.reads;
+  await until();
+  assert.ok(pub.reads > reads, "index-v2 read again");
+  assert.equal(kino.storage.get("seq"), "16");
+  assert.equal((await kino.catalog.get(["t:3"]))[0].title, "Titulo 3 v2");
+});
+
+test("bad_hash marks the index to be read again (kept), and a failed index-v2 read does not fall back to index.json", async () => {
+  const { kino, pub, rel } = setup({ script: { b0: ["bad_hash"] } });
+  await failOnce(OPTS);
+  assert.ok(kino.storage.get("refreshDue") != null);
+  assert.equal(JSON.parse(kino.storage.get("index")).native, true, "kept");
+  pub.v2 = false; // index-v2 cannot be read now, with the schema still unset
+  const labels = await until();
+  assert.equal(rel.fetches["index.json"], undefined, "never index.json on the native path");
+  assert.equal(labels.at(-1), "Catálogo al día");
+  assert.equal(kino.storage.get("schema"), "2");
+});
+
+test("a chunk's titles are un-hidden (noCopy) when it touches them", async () => {
+  const ix = indexV2();
+  ix.chunks[0].doc.summary = [["3", "m", [15], 1, 2003, "es"], ["4"]];
+  const { kino } = setup({ index: ix });
+  kino.storage.set("noCopy", JSON.stringify([["3", 1], ["5", 1], ["4", 1]]));
+  await until();
+  assert.deepEqual(JSON.parse(kino.storage.get("noCopy")), [["5", 1], ["4", 1]], "3 (touched, kept) is un-hidden; 4 left the catalog");
+});
+
+test("the next file starts in the step that finished the previous one", async () => {
+  const { starts } = setup({ polls: 0 });
+  const r = await step(OPTS);
+  assert.equal(r.done, true, "everything in one step");
+  assert.deepEqual(starts.map((o) => o.url.slice(REL.length)), ["b0", "b1", "c1"]);
+});
+
+test("waitMs: the step polls Kino's import itself (setup's loop has no timer)", async () => {
+  const { polled } = setup({ polls: 3 });
+  await step({ ...OPTS, waitMs: 1 });
+  assert.ok(polled.length >= 4, "polled " + polled.length);
+});
+
+test("the label follows Kino's phase; an unknown state is never taken as done", async () => {
+  const a = setup({ phase: "write" });
+  assert.equal((await step(OPTS)).label, "Importando parte 1 de 2");
+  const b = setup({ script: { b0: ["queued"] } });
+  await step(OPTS); await step(OPTS);
+  assert.equal(b.kino.storage.get("importPart"), "0");
+  assert.equal(await b.kino.catalog.count(), 0);
 });

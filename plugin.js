@@ -916,11 +916,10 @@ function importFailed(file, e, o) {
   const wait = code === "busy" ? Math.min(BUSY_MS, o.backoff) : Math.min(BACKOFF_MAX_MS, o.backoff * 2 ** Math.max(0, n - 1));
   sSet(K.jobFail, JSON.stringify({ sha: file.sha256, n, until: Date.now() + wait }));
   if (code === "busy") return;
-  if (code === "bad_hash") {
-    sDel(K.index);
-    sDel(K.indexAt);
-  }
-  throw e instanceof Error ? e : fail2(code || "import_failed", String(e && e.message || code || "import failed"));
+  if (code === "bad_hash" || code === "network" && /HTTP (404|410)/.test(String(e && e.message || ""))) sSet(K.refreshDue, 1);
+  const err = e instanceof Error ? e : fail2(code || "import_failed", String(e && e.message || code || "import failed"));
+  err.native = true;
+  throw err;
 }
 async function nativeRun(file, o) {
   let job = parse(sGet(K.job), null);
@@ -931,7 +930,10 @@ async function nativeRun(file, o) {
   try {
     if (!job) {
       const had = parse(sGet(K.jobFail), null);
-      if (had && had.sha === file.sha256 && Date.now() < int(had.until)) return null;
+      if (had && had.sha === file.sha256 && Date.now() < int(had.until)) {
+        if (o.waitMs) await kino.sleep(Math.max(0, Math.min(o.waitMs, int(had.until) - Date.now(), o.end - Date.now())));
+        return null;
+      }
       const r = await kino.catalog.importFile({
         url: file.url,
         sha256: file.sha256,
@@ -941,9 +943,14 @@ async function nativeRun(file, o) {
       job = { job: r.job, sha: file.sha256 };
       sSet(K.job, JSON.stringify(job));
     }
-    const st = await kino.catalog.importStatus(job.job);
-    if (st.state === "running") return null;
+    let st = await kino.catalog.importStatus(job.job);
+    while (o.waitMs && st.state === "running" && Date.now() + o.waitMs < o.end) {
+      await kino.sleep(o.waitMs);
+      st = await kino.catalog.importStatus(job.job);
+    }
+    o.phase = st.phase;
     if (st.state === "failed") throw fail2(st.error && st.error.code || "import_failed", st.error && st.error.message);
+    if (st.state !== "done") return null;
     sDel(K.job);
     sDel(K.jobFail);
     const sm = st.result && st.result.summary;
@@ -957,33 +964,35 @@ async function nativeRun(file, o) {
     return null;
   }
 }
+function nativeProgress(ix, o) {
+  if (sGet(K.importBase) == null) return chunksStatus(ix);
+  const parts = ix.base.parts, p = int(sGet(K.importPart)), total = int(sGet(K.importTotal)), done = Math.min(total, titlesIn(parts, p));
+  const working = o.phase && o.phase !== "download";
+  return { done: false, progress: total ? done / total : 0, label: working ? say(`Importando parte ${p + 1} de ${parts.length}`, `Importing part ${p + 1} of ${parts.length}`) : say(`Descargando parte ${p + 1} de ${parts.length}`, `Downloading part ${p + 1} of ${parts.length}`) };
+}
 async function nativeStep(ix, o) {
   const parts = ix.base.parts;
-  const base = sGet(K.importBase) != null;
-  const p = int(sGet(K.importPart));
-  const file = base ? parts[p] : pending(ix)[0];
-  if (!file) {
-    if (base) finishBase(ix);
-    return chunksStatus(ix);
+  for (; ; ) {
+    const base = sGet(K.importBase) != null;
+    const p = int(sGet(K.importPart));
+    const file = base ? parts[p] : pending(ix)[0];
+    if (!file) {
+      if (base) finishBase(ix);
+      return chunksStatus(ix);
+    }
+    o.phase = void 0;
+    const summary = await nativeRun(file, o);
+    if (summary == null) return nativeProgress(ix, o);
+    applySummary(summary, !base);
+    if (base) {
+      sSet(K.importPart, p + 1);
+      if (p + 1 >= parts.length) finishBase(ix);
+    } else {
+      unhide(summary.filter((t2) => Array.isArray(t2) && t2.length > 1).map((t2) => String(t2[0])));
+      sSet(K.seq, Math.max(int(sGet(K.seq)), int(file.to)));
+    }
+    if (Date.now() >= o.end) return nativeProgress(ix, o);
   }
-  const summary = await nativeRun(file, o);
-  if (summary == null) {
-    if (!base) return chunksStatus(ix);
-    const total = int(sGet(K.importTotal)), done = Math.min(total, titlesIn(parts, p));
-    return { done: false, progress: total ? done / total : 0, label: say(`Descargando parte ${p + 1} de ${parts.length}`, `Downloading part ${p + 1} of ${parts.length}`) };
-  }
-  applySummary(summary, !base);
-  if (!base) {
-    sSet(K.seq, Math.max(int(sGet(K.seq)), int(file.to)));
-    return chunksStatus(ix);
-  }
-  sSet(K.importPart, p + 1);
-  if (p + 1 < parts.length) {
-    const total = int(sGet(K.importTotal)), done = Math.min(total, titlesIn(parts, p + 1));
-    return { done: false, progress: total ? done / total : 0, label: say(`Descargando parte ${p + 2} de ${parts.length}`, `Downloading part ${p + 2} of ${parts.length}`) };
-  }
-  finishBase(ix);
-  return chunksStatus(ix);
 }
 function pending(ix) {
   const seq = int(sGet(K.seq));
@@ -1159,6 +1168,7 @@ async function step(opts = {}) {
     const importing = sGet(K.importBase);
     const v2 = ix.native === true;
     o.backoff = int(opts.backoffMs ?? BACKOFF_MS);
+    o.waitMs = int(opts.waitMs);
     let r = null;
     if (importing != null ? importing !== baseKey(ix) : await needsBase(ix)) {
       let downloaded = false;
@@ -1178,7 +1188,7 @@ async function step(opts = {}) {
     return r;
   } catch (e) {
     logStep(o);
-    if (e && (e.code === "bad_hash" || e.code === "download_failed" && e.status === 404)) {
+    if (e && !e.native && (e.code === "bad_hash" || e.code === "download_failed" && e.status === 404)) {
       sDel(K.index);
       sDel(K.indexAt);
     }
@@ -4105,7 +4115,7 @@ async function setupStatus() {
 async function setupRun() {
   let r;
   try {
-    r = await step();
+    r = await step({ waitMs: 1e3 });
   } catch (e) {
     const msg = e && e.code === "no_space" ? t("noSpace") : t("setupFailed");
     throw kino.error("unavailable", "catalog step failed: " + (e && (e.code || e.message) || e), { userMessage: msg });
