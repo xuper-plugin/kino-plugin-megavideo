@@ -118,7 +118,7 @@ test("tv: a top text nav (the active section marked), Search and Más; immersive
   assert.ok(!off.immersive);
   for (const tree of [on, off]) {
     const all = nodes(tree);
-    const nav = all.filter((n) => n.type === "TextButton" && n.key && n.key.startsWith("nav-"));
+    const nav = all.filter((n) => (n.type === "TextButton" || n.type === "IconButton") && n.key && n.key.startsWith("nav-"));
     const events = nav.map((n) => n.onPressed);
     for (const e of ["nav.home", "nav.kind.m", "nav.kind.s", "nav.cat.1", "nav.cat.2", "nav.explore", "nav.menu"]) assert.ok(events.includes(e), e);
     assert.ok(nav.some((n) => n.onPressed && n.onPressed.go && n.onPressed.go.searchScreen), "Buscar");

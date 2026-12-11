@@ -1233,8 +1233,8 @@ function tvNav(section2, SEARCH) {
     go("cat.1"),
     go("cat.2"),
     go("explore"),
-    item("search", "Buscar", "Search", SEARCH),
-    item("refresh", "Recargar", "Reload", "refreshCatalog"),
+    iconButton("nav-search", "search", "Buscar", "Search", SEARCH),
+    iconButton("nav-refresh", "refresh", "Recargar", "Reload", "refreshCatalog"),
     item("menu", "M\xE1s", "More", "nav.menu")
   ] };
 }
@@ -2892,8 +2892,6 @@ var INFO_H = 240;
 var NAV_CLEAR = 64;
 var POSTER_H = 160;
 var FILL2 = { top: 0, left: 0, right: 0, bottom: 0 };
-var twin5 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
-var titleGo3 = (s) => ({ ref: s.ref, kind: s.kind, id: s.id, title: s.title });
 function focusDataOf(data, card2, withLogo = false) {
   const l = lineOf(data, card2);
   return {
@@ -2935,10 +2933,6 @@ function tvHomeView(ctx, data, { section: section2 = "home", kind } = {}) {
     { type: "Image", key: "tvScrimRight", url: scrimRight(), fit: "cover", alt: "", altEn: "", positioned: FILL2 },
     { type: "Image", key: "tvScrimDown", url: scrimDown(), fit: "cover", h: 320, alt: "", altEn: "", positioned: { left: 0, right: 0, bottom: 0, height: 320 } }
   ];
-  const buttons = !lead ? [] : fd ? [{ type: "ElevatedButton", key: "tvPlay", icon: "play", ...twin5("Ver ahora", "Watch now", "labelText"), onPressed: watchAction(lead.slide), ...slot("play") }] : [
-    { type: "ElevatedButton", key: "tvPlay", icon: "play", ...twin5("Ver ahora", "Watch now", "labelText"), onPressed: watchAction(lead.slide) },
-    { type: "TextButton", key: "tvInfo", ...twin5("M\xE1s info", "More info", "labelText"), onPressed: { go: { title: titleGo3(lead.slide) } } }
-  ];
   const info2 = { type: "Column", key: "tvHead", padding: { top: 0, bottom: 0, start: side, end: 0 }, positioned: { top: 0, left: 0, right: 0, height: INFO_H }, children: [
     { type: "Spacer", key: "tvHeadTop", h: NAV_CLEAR },
     ...lead ? [{ type: "Column", key: "tvHeadText", w: 560, gap: 8, children: [
@@ -2947,8 +2941,7 @@ function tvHomeView(ctx, data, { section: section2 = "home", kind } = {}) {
       // first card's logo, else the first any card has
       ...fl && (first && first.f.logo || firstLogo) ? [{ type: "Image", key: "tvLogoSlot", url: first && first.f.logo || firstLogo, fit: "contain", w: 320, h: 120, alignSelf: "start", alt: lead.title, altEn: lead.title, focusSlot: "logo" }] : [],
       !fd && lead.slide && lead.slide.logo ? { type: "Image", key: "tvLogo", url: lead.slide.logo, aspect: "3:1", fit: "contain", h: 120, alignSelf: "start", alt: lead.title, altEn: lead.title } : { type: "Text", key: "tvTitle", style: "h1", bold: true, maxLines: 1, text: lead.title, textEn: lead.title, ...slot("title") },
-      { type: "Text", key: "tvSub", style: "caption", color: "muted", maxLines: 2, text: lead.sub, textEn: lead.subEn, ...slot("subtitle") },
-      { type: "Row", key: "tvButtons", gap: 8, crossAxisAlignment: "center", children: buttons }
+      { type: "Text", key: "tvSub", style: "caption", color: "muted", maxLines: 2, text: lead.sub, textEn: lead.subEn, ...slot("subtitle") }
     ] }] : []
   ] };
   const list = {
@@ -2966,7 +2959,7 @@ function tvHomeView(ctx, data, { section: section2 = "home", kind } = {}) {
 var MIN_ROW = 3;
 var KIND = { "kind.m": ["m", "movie"], "kind.s": ["s", "series"] };
 var CAT_RE = /^cat\.([1-5])$/;
-var twin6 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
+var twin5 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
 var tails = (data, prefix, as) => data.rows.filter((r) => r.id.startsWith(prefix) && r.items.length).map((r) => ({ ...r, id: as + r.id.slice(prefix.length) }));
 function sectionData(data, key) {
   if (!data || !Array.isArray(data.rows)) return null;
@@ -2994,8 +2987,8 @@ function sectionData(data, key) {
   return { ...data, rows, fresh: mix.filter((c) => c.backdrop), noMoods: true };
 }
 var emptyView = (ctx, section2) => shell(ctx, { section: section2, root: sectionRoot(ctx && ctx.state, section2), body: { type: "Column", key: "sectionEmpty", flex: 1, mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 24, gap: 8, children: [
-  { type: "Text", key: "sectionEmptyText", style: "h5", textAlign: "center", ...twin6("Todav\xEDa no hay t\xEDtulos aqu\xED.", "No titles here yet.") },
-  { type: "Text", key: "sectionEmptyHint", style: "caption", color: "muted", textAlign: "center", ...twin6("Vuelve cuando termine de importarse el cat\xE1logo.", "Come back when the catalog has finished importing.") }
+  { type: "Text", key: "sectionEmptyText", style: "h5", textAlign: "center", ...twin5("Todav\xEDa no hay t\xEDtulos aqu\xED.", "No titles here yet.") },
+  { type: "Text", key: "sectionEmptyHint", style: "caption", color: "muted", textAlign: "center", ...twin5("Vuelve cuando termine de importarse el cat\xE1logo.", "Come back when the catalog has finished importing.") }
 ] } });
 function sectionView(ctx, data, key) {
   const d = sectionData(data, key);
@@ -3010,9 +3003,9 @@ function seenView(ctx, data) {
   const row = data && Array.isArray(data.rows) ? data.rows.find((r) => r.id === "sec.seen") || data.rows.find((r) => r.id === "seen") : null;
   const items = row ? row.items : [];
   const tv = ctx && ctx.device === "tv";
-  const heading2 = { type: "Text", key: "seenTitle", style: "h4", bold: true, ...twin6("Seguir viendo", "Continue watching") };
+  const heading2 = { type: "Text", key: "seenTitle", style: "h4", bold: true, ...twin5("Seguir viendo", "Continue watching") };
   const side = { top: 0, bottom: 0, start: sp(16 + c.insets.left), end: sp(16 + c.insets.right) };
-  const content = !data ? [{ type: "Skeleton", key: "seenSkeleton", shape: "block", height: 160 }] : !items.length ? [{ type: "Text", key: "seenEmpty", color: "muted", ...twin6("A\xFAn no has visto nada. Lo que reproduzcas aparece aqu\xED.", "You have not watched anything yet. What you play shows up here.") }] : [{ type: "titleGrid", key: "seenGrid", items, columns: tv ? 6 : 3, flex: 1, done: true }];
+  const content = !data ? [{ type: "Skeleton", key: "seenSkeleton", shape: "block", height: 160 }] : !items.length ? [{ type: "Text", key: "seenEmpty", color: "muted", ...twin5("A\xFAn no has visto nada. Lo que reproduzcas aparece aqu\xED.", "You have not watched anything yet. What you play shows up here.") }] : [{ type: "titleGrid", key: "seenGrid", items, columns: tv ? 6 : 3, flex: 1, done: true }];
   const body = { type: "Column", key: "seenPage", flex: 1, gap: 12, padding: side, children: [...importingRows(state), heading2, ...content] };
   return shell(ctx, { section: "seen", body, root: sectionRoot(state, "seen", !data && state.homeFailed !== true) });
 }
@@ -3047,7 +3040,7 @@ var ICONS = {
   explore: "filter_list",
   seen: "bookmark"
 };
-var twin7 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
+var twin6 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
 var fromOf = (state) => state && typeof state.from === "string" && SECTIONS.some((s) => s.id === state.from && s.id !== "menu") ? state.from : "home";
 function menuView(ctx) {
   const c = caps(ctx);
@@ -3056,12 +3049,12 @@ function menuView(ctx) {
     type: "ListTile",
     key,
     leading: { type: "Icon", key: key + "-icon", name: icon },
-    ...twin7(es, en, "title"),
+    ...twin6(es, en, "title"),
     onTap,
     ...here ? { trailing: { type: "Icon", key: key + "-here", name: "check" } } : {}
   });
   const body = { type: "SingleChildScrollView", key: "menu", flex: 1, padding: { top: 0, bottom: 0, start: sp(8 + c.insets.left), end: sp(8 + c.insets.right) }, children: [
-    { type: "Text", key: "menuTitle", style: "h4", bold: true, padding: { x: 16, y: 8 }, ...twin7("Men\xFA", "Menu") },
+    { type: "Text", key: "menuTitle", style: "h4", bold: true, padding: { x: 16, y: 8 }, ...twin6("Men\xFA", "Menu") },
     ...SECTIONS.map((s) => tile("menu-" + s.id, ICONS[s.id] || "list", s.label, s.labelEn, "nav." + s.id, s.id === from)),
     tile("menu-settings", "settings", "Ajustes", "Settings", "openSettings", false)
   ] };

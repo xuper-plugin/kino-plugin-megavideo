@@ -81,8 +81,8 @@ function tvNav(section, SEARCH) {
   return { type: "Row", key: "tvNav", gap: 8, crossAxisAlignment: "center", children: [
     { ...mark(32), key: "tvWordmark" },
     go("home"), go("kind.m"), go("kind.s"), go("cat.1"), go("cat.2"), go("explore"),
-    item("search", "Buscar", "Search", SEARCH),
-    item("refresh", "Recargar", "Reload", "refreshCatalog"),
+    iconButton("nav-search", "search", "Buscar", "Search", SEARCH),
+    iconButton("nav-refresh", "refresh", "Recargar", "Reload", "refreshCatalog"),
     item("menu", "Más", "More", "nav.menu"),
   ] };
 }

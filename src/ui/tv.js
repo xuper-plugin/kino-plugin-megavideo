@@ -5,7 +5,7 @@
 import { caps } from "./caps.js";
 import { shell, sp } from "./shell.js";
 import { scrimDown, scrimRight } from "./brand.js";
-import { heroSlides, lineOf, watchAction } from "./hero.js";
+import { heroSlides, lineOf } from "./hero.js";
 import { homeRows } from "./rows.js";
 import { homeView, sectionRoot, importingRows } from "./home.js";
 
@@ -14,8 +14,6 @@ const NAV_CLEAR = 64; // dp under the screen's top: the nav's row
 const POSTER_H = 160; // the Top 10's posters (its numbers are three quarters of that)
 const FILL = { top: 0, left: 0, right: 0, bottom: 0 };
 
-const twin = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
-const titleGo = (s) => ({ ref: s.ref, kind: s.kind, id: s.id, title: s.title });
 
 /**
  * What Kino shows when [card] has the focus: its backdrop, title, line (type, year, genre, languages) and what its play button
@@ -62,10 +60,7 @@ export function tvHomeView(ctx, data, { section = "home", kind } = {}) {
     { type: "Image", key: "tvScrimDown", url: scrimDown(), fit: "cover", h: 320, alt: "", altEn: "", positioned: { left: 0, right: 0, bottom: 0, height: 320 } },
   ];
 
-  const buttons = !lead ? [] : fd
-    ? [{ type: "ElevatedButton", key: "tvPlay", icon: "play", ...twin("Ver ahora", "Watch now", "labelText"), onPressed: watchAction(lead.slide), ...slot("play") }]
-    : [{ type: "ElevatedButton", key: "tvPlay", icon: "play", ...twin("Ver ahora", "Watch now", "labelText"), onPressed: watchAction(lead.slide) },
-      { type: "TextButton", key: "tvInfo", ...twin("Más info", "More info", "labelText"), onPressed: { go: { title: titleGo(lead.slide) } } }];
+  // no "Ver ahora" in the head (it drew squashed on the Kalley): a card opens its title
   const info = { type: "Column", key: "tvHead", padding: { top: 0, bottom: 0, start: side, end: 0 }, positioned: { top: 0, left: 0, right: 0, height: INFO_H }, children: [
     { type: "Spacer", key: "tvHeadTop", h: NAV_CLEAR },
     ...(lead ? [{ type: "Column", key: "tvHeadText", w: 560, gap: 8, children: [
@@ -76,7 +71,6 @@ export function tvHomeView(ctx, data, { section = "home", kind } = {}) {
       !fd && lead.slide && lead.slide.logo ? { type: "Image", key: "tvLogo", url: lead.slide.logo, aspect: "3:1", fit: "contain", h: 120, alignSelf: "start", alt: lead.title, altEn: lead.title }
         : { type: "Text", key: "tvTitle", style: "h1", bold: true, maxLines: 1, text: lead.title, textEn: lead.title, ...slot("title") },
       { type: "Text", key: "tvSub", style: "caption", color: "muted", maxLines: 2, text: lead.sub, textEn: lead.subEn, ...slot("subtitle") },
-      { type: "Row", key: "tvButtons", gap: 8, crossAxisAlignment: "center", children: buttons },
     ] }] : []),
   ] };
   // the rows scroll under the head, which stays: one row at a time at the bottom, as the mockup

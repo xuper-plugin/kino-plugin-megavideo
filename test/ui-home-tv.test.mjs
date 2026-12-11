@@ -33,7 +33,7 @@ const full = () => ({
   ],
 });
 const check = (tree) => checkScreenTree(tree, "es", undefined, { apiVersion: 35 });
-const SLOTS = ["backdrop", "title", "subtitle", "play"];
+const SLOTS = ["backdrop", "title", "subtitle"];
 /** The cards of a TV home: with focusDetails they are titleCard nodes (an item with the node's focusData), else a titleRail's items. */
 const cards = (tree) => [...nodes(tree).filter((n) => n.type === "titleCard").map((n) => ({ ...n.item, focusData: n.focusData })), ...nodes(tree).filter((n) => n.type === "titleRail").flatMap((r) => r.items)];
 
@@ -59,7 +59,7 @@ test("focusDetails on: every card carries focusData with its backdrop, title, li
   assert.equal(all.find((n) => n.focusSlot === "backdrop").type, "Image");
   assert.equal(all.find((n) => n.focusSlot === "title").type, "Text");
   assert.equal(all.find((n) => n.focusSlot === "subtitle").type, "Text");
-  assert.ok(["ElevatedButton", "FilledButton"].includes(all.find((n) => n.focusSlot === "play").type));
+  assert.ok(!all.some((n) => n.focusSlot === "play" || n.key === "tvPlay"), "no Ver ahora in the head");
   assert.ok(!all.some((n) => n.type === "titleRail"), "no titleRail: its items are no nodes and Kino would ignore their focusData");
   const rows = all.filter((n) => n.type === "SingleChildScrollView" && n.key && n.key.startsWith("rail-"));
   assert.ok(rows.length >= 5);
@@ -93,7 +93,7 @@ test("focusData: the line has type, year, genre and the languages (both language
   assert.equal(focusDataOf(d, card(40, { kind: "series" })).subtitle, "Serie · 2020");
 });
 
-test("focusDetails on: the slots start on the first card (what Kino reads itself), the play button opens it, a series' page", () => {
+test("focusDetails on: the slots start on the first card (what Kino reads itself)", () => {
   const tree = tvHomeView(ctx(ON), full());
   const all = nodes(tree);
   const first = cards(tree)[0]; // Seguir viendo's: a series with history
@@ -101,14 +101,10 @@ test("focusDetails on: the slots start on the first card (what Kino reads itself
   assert.equal(all.find((n) => n.focusSlot === "backdrop").url, first.focusData.backdrop);
   assert.equal(all.find((n) => n.focusSlot === "title").text, "Titulo 30");
   assert.equal(all.find((n) => n.focusSlot === "subtitle").text, first.focusData.subtitle);
-  const play = all.find((n) => n.focusSlot === "play");
-  assert.deepEqual(play.onPressed, { go: { play: { ref: "s:30", kind: "series", id: "s30", title: "Titulo 30" } } }, "a series: go.play of its own ref, the slot's verb");
-  assert.equal(first.focusData.ref, play.onPressed.go.play.ref, "the button and the slot agree");
   const d = full();
   d.rows = d.rows.filter((r) => r.id !== "seen");
   const t2 = nodes(tvHomeView(ctx(ON), d));
   assert.equal(t2.find((n) => n.focusSlot === "title").text, "Titulo 1");
-  assert.deepEqual(t2.find((n) => n.focusSlot === "play").onPressed.go.play, { ref: "m:1", kind: "movie", id: "m1", title: "Titulo 1" });
 });
 
 test("focusDetails off: no focusSlot or focusData at all, the backdrop and text of the first Tendencias title, fixed", () => {
@@ -119,8 +115,7 @@ test("focusDetails off: no focusSlot or focusData at all, the backdrop and text 
   assert.equal(all.find((n) => n.key === "tvBackdrop").url, "https://img.test/b/1.jpg");
   assert.equal(all.find((n) => n.key === "tvTitle").text, "Titulo 1");
   assert.equal(all.find((n) => n.key === "tvSub").text, "Película · 2020 · Drama · Latino · Castellano");
-  assert.deepEqual(all.find((n) => n.key === "tvPlay").onPressed.go.play, { ref: "m:1", kind: "movie", id: "m1", title: "Titulo 1" });
-  assert.ok(all.find((n) => n.key === "tvInfo").onPressed.go.title);
+  assert.ok(!all.some((n) => n.key === "tvPlay" || n.key === "tvInfo"), "no buttons in the head");
   const none = tvHomeView(ctx(null), full());
   assert.ok(!JSON.stringify(none).includes("focus"), "an old Kino: nothing it does not know");
   assert.ok(!none.immersive);
@@ -143,9 +138,8 @@ test("every part is reachable by the D-pad: the nav, the play button, each row a
   for (const caps of [ON, null]) {
     const tree = tvHomeView(ctx(caps), full());
     const all = nodes(tree);
-    const nav = all.filter((n) => n.type === "TextButton" && n.key && n.key.startsWith("nav-"));
+    const nav = all.filter((n) => (n.type === "TextButton" || n.type === "IconButton") && n.key && n.key.startsWith("nav-"));
     assert.ok(nav.length >= 8 && nav.every((n) => n.onPressed));
-    assert.ok(all.some((n) => n.key === "tvPlay" && n.onPressed));
     assert.ok(all.filter((n) => n.type === "titleRail" || (n.type === "SingleChildScrollView" && n.key && n.key.startsWith("rail-"))).length >= 5);
     assert.ok(all.some((n) => n.key === "moods") && all.some((n) => n.key === "top10"));
     assert.ok(!all.some((n) => n.onPressed === "close_screen" || (n.onPressed && n.onPressed.go && n.onPressed.go.close)));
@@ -226,7 +220,7 @@ test("tv home through the plugin: the data loads by its timer and the screen dra
     const r = check(tree);
     assert.deepEqual(r.dropped, []);
     const all = nodes(tree);
-    assert.equal(all.some((n) => n.focusSlot === "play"), !!caps);
+    assert.ok(!all.some((n) => n.focusSlot === "play"));
     assert.ok(all.some((n) => n.key === "top10"));
     assert.equal(all.find((n) => n.key === "tvSub").text, "Película · 2000 · Drama · Latino · Castellano");
     console.log(`home tv (plugin) ${caps ? "caps on" : "caps off"}: ${countNodes(r.tree)} nodes`);
