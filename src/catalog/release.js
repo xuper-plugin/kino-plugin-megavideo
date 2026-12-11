@@ -7,6 +7,9 @@ function fail(code, message) {
   return Object.assign(new Error(message || code), { code });
 }
 
+/** The schema-2 index (files in Kino's import format, for kino.catalog.importFile): the asset beside index.json. */
+export const INDEX_V2_URL = INDEX_URL.replace(/index\.json$/, "index-v2.json");
+
 export const INDEX_TIMEOUT_MS = 8000;
 export const FILE_TIMEOUT_MS = 15000; // a step (index, download, open) has to fail cleanly inside Kino's 20 s
 
@@ -20,6 +23,18 @@ export async function fetchIndex({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
     if (!r.ok) return null;
     const ix = r.json();
     return ix && typeof ix === "object" && ix.base ? ix : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The schema-2 index, or null when there is none (not published yet, or unreadable): the caller falls back to index.json. */
+export async function fetchIndexV2({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
+  try {
+    const r = await kino.fetch(INDEX_V2_URL, { timeoutMs: Math.min(INDEX_TIMEOUT_MS, timeoutMs) });
+    if (!r.ok) return null;
+    const ix = r.json();
+    return ix && typeof ix === "object" && ix.schema === 2 && ix.base ? ix : null;
   } catch {
     return null;
   }

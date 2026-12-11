@@ -39,7 +39,7 @@
 // (home(), homeStep in plugin.js) applies a short step at most once a minute; a chunk published while all of them are idle is applied the next time
 // the screen is open (its catch-up) or setup runs; resolve only reads the index again (or marks the read due).
 
-import { fetchIndex, fetchFile, checkFile, openFile, FILE_TIMEOUT_MS } from "./release.js";
+import { fetchIndex, fetchIndexV2, fetchFile, checkFile, openFile, FILE_TIMEOUT_MS } from "./release.js";
 import { titleRecords, titleRecord, chunkChanges, applyServers } from "./records.js";
 import { isCat, cleanHome, cleanLogos, CAP, CAP_F, genresOf, bucketKeys, facetKeys, newest } from "./lists.js";
 
@@ -49,6 +49,7 @@ export const K = {
   chunkSha: "chunkSha", chunkCursor: "chunkCursor", chunkRemove: "chunkRemove",
   stash: "stash", recentM: "recentM", recentS: "recentS", genres: "genres", titles: "titles",
   dropped: "dropped", skipped: "skipped", refreshDue: "refreshDue", noSpace: "noSpace", buckets: "buckets", cats: "cats", facets: "facets", gnames: "gnames", listsV: "listsV", home: "home", homeTry: "homeTry",
+  job: "importJob", jobFail: "importFail",
 };
 
 const BATCH = 500; // kino.catalog's most per upsert / get / remove
@@ -84,8 +85,12 @@ function parse(raw, fallback) {
 
 // ---- the index ----
 
+/** Kino offers kino.catalog.importFile (0.9.97+): files in a schema-2 index are imported by Kino, not by this plugin. */
+const nativeOn = () => !!kino.catalog && typeof kino.catalog.importFile === "function";
+
 function storedIndex() {
   const ix = parse(sGet(K.index), null);
+  if (ix && ix.native && !nativeOn()) return null; // read through importFile (index-v2) by a Kino that had it: read again (index.json)
   return ix && ix.base && Array.isArray(ix.base.parts) ? ix : null;
 }
 
@@ -96,7 +101,9 @@ export function hostScores() {
 }
 
 async function readIndex(timeoutMs, key, { home = true, deadline = 0 } = {}) {
-  const ix = await fetchIndex(timeoutMs ? { timeoutMs } : undefined);
+  const t = timeoutMs ? { timeoutMs } : undefined;
+  const v2 = nativeOn() ? await fetchIndexV2(t) : null;
+  const ix = v2 ? { ...v2, native: true } : await fetchIndex(t); // native: kept with the index, its files are Kino's import format
   if (!ix || !Array.isArray(ix.base.parts)) return null;
   sSet(K.index, JSON.stringify(ix));
   sSet(K.indexAt, Date.now());
@@ -368,6 +375,7 @@ async function startBase(ix) {
   const st = parse(sGet(K.stash), null);
   if (!(first && ((held && held.sha === first.sha256) || (st && st.sha === first.sha256)))) dropStash();
   for (const k of [K.seq, K.baseId, K.schema, K.recentM, K.recentS, K.genres, K.buckets, K.cats, K.facets, K.gnames, K.titles, K.chunkSha, K.chunkCursor, K.chunkRemove]) sDel(k);
+  sDel(K.job);
   sSet(K.importPart, 0);
   sSet(K.importCursor, 0);
   sSet(K.importTotal, titlesIn(ix.base.parts, ix.base.parts.length));
@@ -447,6 +455,91 @@ async function importStep(ix, o) {
       dropStash();
     }
     if (cursor < titles.length || p + 1 < parts.length) return importProgress(parts);
+  }
+  finishBase(ix);
+  return chunksStatus(ix);
+}
+
+// ---- files imported by Kino (schema-2 index + kino.catalog.importFile) ----
+
+const BACKOFF_MS = 5000; // a failed import waits this, doubling per failure up to BACKOFF_MAX_MS
+const BACKOFF_MAX_MS = 300000;
+const BUSY_MS = 3000;
+
+/** Applies an import's summary, `[i, k, g, ok, y, l]` per title (listAdd's arguments), to the lists. */
+function applySummary(summary, drop) {
+  const L = loadLists();
+  for (const t of Array.isArray(summary) ? summary : []) {
+    if (!Array.isArray(t)) continue;
+    const id = String(t[0]);
+    if (drop) listDrop(L, id);
+    listAdd(L, id, t[1] === "s" ? "s" : "m", t[2], t[3], t[4], t[5]);
+  }
+  saveLists(L);
+}
+
+/** A failed (or refused) import: its job is forgotten and the next try waits (cancelled: none; busy: a little). Throws real failures. */
+function importFailed(file, e, o) {
+  sDel(K.job);
+  const code = e && e.code;
+  if (code === "cancelled") return; // clear/update cancelled it: the next step starts it again
+  const had = parse(sGet(K.jobFail), null);
+  const n = code === "busy" ? (had && had.sha === file.sha256 ? int(had.n) : 0) : (had && had.sha === file.sha256 ? int(had.n) : 0) + 1;
+  const wait = code === "busy" ? Math.min(BUSY_MS, o.backoff) : Math.min(BACKOFF_MAX_MS, o.backoff * 2 ** Math.max(0, n - 1));
+  sSet(K.jobFail, JSON.stringify({ sha: file.sha256, n, until: Date.now() + wait }));
+  if (code === "busy") return;
+  if (code === "bad_hash") { sDel(K.index); sDel(K.indexAt); }
+  throw e instanceof Error ? e : fail(code || "import_failed", String((e && e.message) || code || "import failed"));
+}
+
+/** One file through Kino: start it, or poll the job in flight. Returns the summary when the file is applied, else null. */
+async function nativeRun(file, o) {
+  let job = parse(sGet(K.job), null);
+  if (job && job.sha !== file.sha256) { sDel(K.job); job = null; }
+  try {
+    if (!job) {
+      const had = parse(sGet(K.jobFail), null);
+      if (had && had.sha === file.sha256 && Date.now() < int(had.until)) return null; // backing off
+      const r = await kino.catalog.importFile({
+        url: file.url, sha256: file.sha256, gzip: true,
+        decrypt: { alg: "aes-256-gcm", key: kino.secret("catalogKey"), keyEncoding: "hex", iv: file.iv, ivEncoding: "hex" },
+      });
+      job = { job: r.job, sha: file.sha256 };
+      sSet(K.job, JSON.stringify(job));
+    }
+    const st = await kino.catalog.importStatus(job.job);
+    if (st.state === "running") return null;
+    if (st.state === "failed") throw fail(st.error && st.error.code, st.error && st.error.message);
+    sDel(K.job);
+    sDel(K.jobFail);
+    const sm = st.result && st.result.summary;
+    return Array.isArray(sm) ? sm : [];
+  } catch (e) {
+    if (e && e.code === "not_found" && job) { sDel(K.job); return null; } // Kino forgot the job (restart): imports are all-or-nothing, start it again
+    importFailed(file, e, o);
+    return null;
+  }
+}
+
+/** One step with Kino doing the import: the base part or chunk at the cursor, started or polled; a finished one is applied to the lists. */
+async function nativeStep(ix, o) {
+  const parts = ix.base.parts;
+  const base = sGet(K.importBase) != null;
+  const p = int(sGet(K.importPart));
+  const file = base ? parts[p] : pending(ix)[0];
+  if (!file) { if (base) finishBase(ix); return chunksStatus(ix); }
+  const summary = await nativeRun(file, o);
+  if (summary == null) {
+    if (!base) return chunksStatus(ix);
+    const total = int(sGet(K.importTotal)), done = Math.min(total, titlesIn(parts, p));
+    return { done: false, progress: total ? done / total : 0, label: say(`Descargando parte ${p + 1} de ${parts.length}`, `Downloading part ${p + 1} of ${parts.length}`) };
+  }
+  applySummary(summary, !base);
+  if (!base) { sSet(K.seq, Math.max(int(sGet(K.seq)), int(file.to))); return chunksStatus(ix); }
+  sSet(K.importPart, p + 1);
+  if (p + 1 < parts.length) {
+    const total = int(sGet(K.importTotal)), done = Math.min(total, titlesIn(parts, p + 1));
+    return { done: false, progress: total ? done / total : 0, label: say(`Descargando parte ${p + 2} de ${parts.length}`, `Downloading part ${p + 2} of ${parts.length}`) };
   }
   finishBase(ix);
   return chunksStatus(ix);
@@ -641,6 +734,8 @@ export async function step(opts = {}) {
     const ix = storedIndex() || (opts.indexTried ? null : await readIndex(0, o.key));
     if (!ix) throw fail("unavailable", "catalog index unavailable");
     const importing = sGet(K.importBase);
+    const v2 = ix.native === true; // storedIndex gives such an index only when Kino has importFile
+    o.backoff = int(opts.backoffMs ?? BACKOFF_MS);
     let r = null;
     if (importing != null ? importing !== baseKey(ix) : await needsBase(ix)) {
       // A catalog already there (stale lists, a base cut again) is emptied only once the new base's first part is in hand: a step
@@ -648,11 +743,12 @@ export async function step(opts = {}) {
       // Note: while the old catalog is still there, the new part is kept (openKept) beside it, so the stash is fuller during a reinstall
       // than during a first install: a no_space can show up here on a device that had room for the first one.
       let downloaded = false;
-      if ((sGet(K.seq) != null || int(sGet(K.importPart)) >= 1) && ix.base.parts[0]) downloaded = !(await openKept(ix.base.parts[0], o));
+      if (!v2 && (sGet(K.seq) != null || int(sGet(K.importPart)) >= 1) && ix.base.parts[0]) downloaded = !(await openKept(ix.base.parts[0], o));
       await startBase(ix);
       if (downloaded) r = importProgress(ix.base.parts);
     }
     if (r) { /* the import's first step was the download */ }
+    else if (v2) r = await nativeStep(ix, o);
     else if (sGet(K.importBase) != null) r = await importStep(ix, o);
     else {
       const next = pending(ix)[0];

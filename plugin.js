@@ -5,6 +5,7 @@ var INDEX_URL = "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/
 function fail(code, message) {
   return Object.assign(new Error(message || code), { code });
 }
+var INDEX_V2_URL = INDEX_URL.replace(/index\.json$/, "index-v2.json");
 var INDEX_TIMEOUT_MS = 8e3;
 var FILE_TIMEOUT_MS = 15e3;
 async function fetchIndex({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
@@ -13,6 +14,16 @@ async function fetchIndex({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
     if (!r.ok) return null;
     const ix = r.json();
     return ix && typeof ix === "object" && ix.base ? ix : null;
+  } catch {
+    return null;
+  }
+}
+async function fetchIndexV2({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
+  try {
+    const r = await kino.fetch(INDEX_V2_URL, { timeoutMs: Math.min(INDEX_TIMEOUT_MS, timeoutMs) });
+    if (!r.ok) return null;
+    const ix = r.json();
+    return ix && typeof ix === "object" && ix.schema === 2 && ix.base ? ix : null;
   } catch {
     return null;
   }
@@ -512,7 +523,9 @@ var K = {
   gnames: "gnames",
   listsV: "listsV",
   home: "home",
-  homeTry: "homeTry"
+  homeTry: "homeTry",
+  job: "importJob",
+  jobFail: "importFail"
 };
 var BATCH = 500;
 var BATCHES = 40;
@@ -548,8 +561,10 @@ function parse(raw, fallback) {
     return fallback;
   }
 }
+var nativeOn = () => !!kino.catalog && typeof kino.catalog.importFile === "function";
 function storedIndex() {
   const ix = parse(sGet(K.index), null);
+  if (ix && ix.native && !nativeOn()) return null;
   return ix && ix.base && Array.isArray(ix.base.parts) ? ix : null;
 }
 function hostScores() {
@@ -557,7 +572,9 @@ function hostScores() {
   return h && typeof h === "object" && !Array.isArray(h) ? h : {};
 }
 async function readIndex(timeoutMs, key, { home: home2 = true, deadline = 0 } = {}) {
-  const ix = await fetchIndex(timeoutMs ? { timeoutMs } : void 0);
+  const t2 = timeoutMs ? { timeoutMs } : void 0;
+  const v2 = nativeOn() ? await fetchIndexV2(t2) : null;
+  const ix = v2 ? { ...v2, native: true } : await fetchIndex(t2);
   if (!ix || !Array.isArray(ix.base.parts)) return null;
   sSet(K.index, JSON.stringify(ix));
   sSet(K.indexAt, Date.now());
@@ -794,6 +811,7 @@ async function startBase(ix) {
   const st = parse(sGet(K.stash), null);
   if (!(first && (held && held.sha === first.sha256 || st && st.sha === first.sha256))) dropStash();
   for (const k of [K.seq, K.baseId, K.schema, K.recentM, K.recentS, K.genres, K.buckets, K.cats, K.facets, K.gnames, K.titles, K.chunkSha, K.chunkCursor, K.chunkRemove]) sDel(k);
+  sDel(K.job);
   sSet(K.importPart, 0);
   sSet(K.importCursor, 0);
   sSet(K.importTotal, titlesIn(ix.base.parts, ix.base.parts.length));
@@ -870,6 +888,97 @@ async function importStep(ix, o) {
       dropStash();
     }
     if (cursor < titles2.length || p + 1 < parts.length) return importProgress(parts);
+  }
+  finishBase(ix);
+  return chunksStatus(ix);
+}
+var BACKOFF_MS = 5e3;
+var BACKOFF_MAX_MS = 3e5;
+var BUSY_MS = 3e3;
+function applySummary(summary, drop) {
+  const L2 = loadLists();
+  for (const t2 of Array.isArray(summary) ? summary : []) {
+    if (!Array.isArray(t2)) continue;
+    const id = String(t2[0]);
+    if (drop) listDrop(L2, id);
+    listAdd(L2, id, t2[1] === "s" ? "s" : "m", t2[2], t2[3], t2[4], t2[5]);
+  }
+  saveLists(L2);
+}
+function importFailed(file, e, o) {
+  sDel(K.job);
+  const code = e && e.code;
+  if (code === "cancelled") return;
+  const had = parse(sGet(K.jobFail), null);
+  const n = code === "busy" ? had && had.sha === file.sha256 ? int(had.n) : 0 : (had && had.sha === file.sha256 ? int(had.n) : 0) + 1;
+  const wait = code === "busy" ? Math.min(BUSY_MS, o.backoff) : Math.min(BACKOFF_MAX_MS, o.backoff * 2 ** Math.max(0, n - 1));
+  sSet(K.jobFail, JSON.stringify({ sha: file.sha256, n, until: Date.now() + wait }));
+  if (code === "busy") return;
+  if (code === "bad_hash") {
+    sDel(K.index);
+    sDel(K.indexAt);
+  }
+  throw e instanceof Error ? e : fail2(code || "import_failed", String(e && e.message || code || "import failed"));
+}
+async function nativeRun(file, o) {
+  let job = parse(sGet(K.job), null);
+  if (job && job.sha !== file.sha256) {
+    sDel(K.job);
+    job = null;
+  }
+  try {
+    if (!job) {
+      const had = parse(sGet(K.jobFail), null);
+      if (had && had.sha === file.sha256 && Date.now() < int(had.until)) return null;
+      const r = await kino.catalog.importFile({
+        url: file.url,
+        sha256: file.sha256,
+        gzip: true,
+        decrypt: { alg: "aes-256-gcm", key: kino.secret("catalogKey"), keyEncoding: "hex", iv: file.iv, ivEncoding: "hex" }
+      });
+      job = { job: r.job, sha: file.sha256 };
+      sSet(K.job, JSON.stringify(job));
+    }
+    const st = await kino.catalog.importStatus(job.job);
+    if (st.state === "running") return null;
+    if (st.state === "failed") throw fail2(st.error && st.error.code, st.error && st.error.message);
+    sDel(K.job);
+    sDel(K.jobFail);
+    const sm = st.result && st.result.summary;
+    return Array.isArray(sm) ? sm : [];
+  } catch (e) {
+    if (e && e.code === "not_found" && job) {
+      sDel(K.job);
+      return null;
+    }
+    importFailed(file, e, o);
+    return null;
+  }
+}
+async function nativeStep(ix, o) {
+  const parts = ix.base.parts;
+  const base = sGet(K.importBase) != null;
+  const p = int(sGet(K.importPart));
+  const file = base ? parts[p] : pending(ix)[0];
+  if (!file) {
+    if (base) finishBase(ix);
+    return chunksStatus(ix);
+  }
+  const summary = await nativeRun(file, o);
+  if (summary == null) {
+    if (!base) return chunksStatus(ix);
+    const total = int(sGet(K.importTotal)), done = Math.min(total, titlesIn(parts, p));
+    return { done: false, progress: total ? done / total : 0, label: say(`Descargando parte ${p + 1} de ${parts.length}`, `Downloading part ${p + 1} of ${parts.length}`) };
+  }
+  applySummary(summary, !base);
+  if (!base) {
+    sSet(K.seq, Math.max(int(sGet(K.seq)), int(file.to)));
+    return chunksStatus(ix);
+  }
+  sSet(K.importPart, p + 1);
+  if (p + 1 < parts.length) {
+    const total = int(sGet(K.importTotal)), done = Math.min(total, titlesIn(parts, p + 1));
+    return { done: false, progress: total ? done / total : 0, label: say(`Descargando parte ${p + 2} de ${parts.length}`, `Downloading part ${p + 2} of ${parts.length}`) };
   }
   finishBase(ix);
   return chunksStatus(ix);
@@ -1046,15 +1155,18 @@ async function step(opts = {}) {
     const ix = storedIndex() || (opts.indexTried ? null : await readIndex(0, o.key));
     if (!ix) throw fail2("unavailable", "catalog index unavailable");
     const importing = sGet(K.importBase);
+    const v2 = ix.native === true;
+    o.backoff = int(opts.backoffMs ?? BACKOFF_MS);
     let r = null;
     if (importing != null ? importing !== baseKey(ix) : await needsBase(ix)) {
       let downloaded = false;
-      if ((sGet(K.seq) != null || int(sGet(K.importPart)) >= 1) && ix.base.parts[0]) downloaded = !await openKept(ix.base.parts[0], o);
+      if (!v2 && (sGet(K.seq) != null || int(sGet(K.importPart)) >= 1) && ix.base.parts[0]) downloaded = !await openKept(ix.base.parts[0], o);
       await startBase(ix);
       if (downloaded) r = importProgress(ix.base.parts);
     }
     if (r) {
-    } else if (sGet(K.importBase) != null) r = await importStep(ix, o);
+    } else if (v2) r = await nativeStep(ix, o);
+    else if (sGet(K.importBase) != null) r = await importStep(ix, o);
     else {
       const next = pending(ix)[0];
       r = next ? await chunkStep(ix, next, o) : chunksStatus(ix);
