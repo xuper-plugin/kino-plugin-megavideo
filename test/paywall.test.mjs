@@ -26,7 +26,7 @@ function setup() {
 test("the manifest no longer asks for the Telegram identity nor the flow host", () => {
   assert.ok(!manifest.capabilities.includes("identity"));
   assert.ok(!manifest.hosts.includes("flow.xkplugins.site"));
-  assert.equal(manifest.version, "0.5.21");
+  assert.equal(manifest.version, "0.5.22");
 });
 
 test("Ingresar lets the person in at once, with no payment and no request", async () => {
@@ -68,4 +68,10 @@ test("the support buttons open Ko-fi or Cafecito and change nothing else", async
   assert.deepEqual(await screenEvent({ name: "pwKofi", state: {} }), { go: { url: { href: "https://ko-fi.com/xuperplugins", title: "MegaVideo" } } });
   assert.equal((await screenEvent({ name: "pwCafecito", state: {} })).go.url.href, "https://cafecito.app/xuperpluginx");
   assert.equal(kino.storage.get("supporter"), null);
+});
+
+test("the welcome opens with the focus on Ingresar (not on the Close of the bar)", async () => {
+  setup();
+  const ans = await screenEvent({ name: "open", state: {} });
+  assert.equal(ans.focus, "pwEnter");
 });
