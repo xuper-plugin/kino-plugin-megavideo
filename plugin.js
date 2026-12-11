@@ -3806,7 +3806,7 @@ var tickEvent = (state) => int2(state.syncGen) > 0 ? `syncTick.${int2(state.sync
 var isTick = (name) => /^syncTick([.-]\d+)?$/.test(String(name));
 function gateView2(state, device, phase, steady = false) {
   const children = [
-    { type: "Image", key: "gateMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 44, w: 164, alt: "MegaVideo", altEn: "MegaVideo" },
+    { type: "Image", key: "gateMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 48, w: 160, alt: "MegaVideo", altEn: "MegaVideo" },
     { type: "Text", key: "gateIntro", text: T3.es.gateIntro, textEn: T3.en.gateIntro, style: "p", color: "muted", textAlign: "center" }
   ];
   if (phase === "syncing") {
