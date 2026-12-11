@@ -1242,6 +1242,7 @@ function caps(ctx) {
 
 // src/ui/art.js
 var SCRIM_DOWN = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAABACAMAAACz1PXOAAAAilBMVEULChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChAHP+/HAAAALnRSTlMABgwRFx0jKC40OkBFS1FXXWJobnR5f4WLkZacoqits7m/xcrQ1tzi5+3z+f7/wVStEAAAAN5JREFUeNrt1As2QgEABcDbo4SE/EL+Esr+t9c2nHNnFjEJ0GsE1MoA1MoBUCuHQK2MgVqZALVyBNTKFKiVY6BWToBaOQVqZQbUyhlQK3OgVs6BWrkAauUSqJUFUCtXQK1cA7VyA9TKLVArd0CtLIFauQdq5QGolUegVlZArTwBtfIM1MoLUCuvQK28AbXyDtTKB1Arn0CtrIFa+QJqZQPUyjdQKz9ArfwCtbIFamUH1MofUGsIUEsAIABAAIAAAAEAAgAEAAgAEAAgAEAAgAAAAQACAAQACAAQAPCP7AGUwi0VwR7qHwAAAABJRU5ErkJggg==";
+var SCRIM_TOP = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAABACAMAAACz1PXOAAAAwFBMVEULChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChB35UxOAAAAQHRSTlMABQsQFhsgJisxNjtBRkxRVlxhZ2xxd3yCh4ySl5qcnqGjpaepq62vsbO1t7m7vb/BxMbIyszO0NLU1tja3N7g3FmP2QAAAOpJREFUeNrtwYNhAAAAA7DOtm3b3v7/aoc0Sf6AWvkFauUHqJVvoFa+gFr5BGrlA6iVd6BW3oBaeQVq5QWolWegVp6AWnkEauUBqJV7oFbugFq5BWrlBqiVa6BWroBauQRq5QKolXOgVs6AWjkFauUEqJVjoFaOgFo5BGrlAKiVfaBW9oBa2QVqZQeolW2gVraAWtkEamUDqJV1oFbWgFpZBWplBaiVZaBWloBaWQRqZQGolXmgVuaAWpkFamUGqJVpoFamgFqZBGplAqiVcaBWxoBaGQVqZQSolWGgVoaAWhkEamUAqBWg1z/c3oHSGYPitgAAAABJRU5ErkJggg==";
 var SCRIM_RIGHT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAEACAMAAAA0mIA0AAAAilBMVEULChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChALChAHP+/HAAAALnRSTlMAAQwXISw3QkxXYm13go2Yoq24w83Y2tzd3+Hi5OXn6ers7e/x8vT19/n6/P3/IHZCjAAAAIZJREFUeNrtzFkCgVAAAMCnSLZQ2Sn77v7XcwCfPps5wITP+/V83G/Xy/l0POzrarfdrFfLxXxWFvl0Ms5Gw0G/l3aTTjuOWuFXFP4kEAgEAoFAIBAIBAKBQCAQCAQCgUAgEAgEAoFAIBAIBAKBQCAQCAQCgUAgEAgEAoFAIBAIBAKBoOnBF57SBgp9IujEAAAAAElFTkSuQmCC";
 var NUMBERS = [
   ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHoAAADGBAMAAADvf4nZAAAAG1BMVEUAAABuZpBuZpBuZpBuZpBVT3A9OFAkITALChApzJBKAAAACXRSTlMAQIC///////8trPVxAAACc0lEQVR42u3aa1LCMBAH8D48AIM9AKMcwAcHEFnAA1ThADh6AHwcQCXHdpoWaNMm2X+q44yz+cxvNs1uOg3ZKOozkug3x3BCNLsaBNl4THrMRiG6wkQ06oNpBk8+odq4RfWkUPP7xzxk7qeFeVBKqdccDh4XeKX0+MrR4BkRLVQ1vohoii7Z+16rDRGB2VoesA4+gkLPj6F18CmUrXUNq09g1dMidB2rHf/B4yL0c0OrnGgQkK1qbLnLpgvFCK0+iC5CsnVYtpuAQjlmfMoNvVKBup0tRLcKBdGnHdli685ssXVmCc3S3dni6s5C4erWtoa0JVs8bSkUnu7a1nxtzRZHWwuFpe3ZYmh7oXB097Zm6sSRLb8e2wvFrxNXtrw6c2XLqyee0E4d+0I7depecI/OXGXm1WPfxJ3aWaQ+HXsf26MX4TrxLppLp0R3AbrfyeIv9Y+sWpfe9cr3CqpU8wtrydcTc5fs8iW0x9bGhyWgT4wH3xGiE2OLbiAdtQ8SiB43Pjk2oE7rv38hUOtPltVx3qDODme/V8J1XB5aH6pDK6j1kx8PzKhuHNaHsC7nXv7PkMC6/idFgK79QRKkHS+b//VGFi1atGjRokWLFi1atGjRokWLFi1atGjRokX/J20b7QvST+C+pH0Zz+1A06N1vbrldr9F5VVds41ggzQstq5Xid31V16vLo1rohmQSmPZtlCPaWw0y+TIoukHXzTyRUhrbtoInkOPXU79cLe7JaRWqqnvub7ZxXqKdXfU/Empt0cCG2uj5v0oHLrqCtuPS3zz92iF3jc0axzUQz4sL3evQt8xw/Prs8GvvL56vhW/AZveFvYaNvu/AAAAAElFTkSuQmCC", "122:198"],
@@ -1261,6 +1262,7 @@ var WORDMARK = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAO8AAABACAYAAADyOi
 var WORDMARK_ASPECT = "239:64";
 var wordmark = () => WORDMARK;
 var scrimDown = () => SCRIM_DOWN;
+var scrimTop = () => SCRIM_TOP;
 var scrimRight = () => SCRIM_RIGHT;
 var numberArt = (n) => {
   const a = NUMBERS[Math.trunc(Number(n)) - 1];
@@ -1373,7 +1375,8 @@ function shell(ctx, { section: section2 = "home", body, root = {}, inset = true,
       { type: "Column", key: "cineContent", flex: 1, padding: { start: sp(insets.left), end: sp(insets.right), bottom: sp(insets.bottom) }, children: nodes }
     ] }] : nodes;
     const floating = tv ? [{ ...tvNav(section2, SEARCH), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }] : [pill(top, insets.left + 12), refreshHolder(top, insets.right + SEARCH_RIGHT + PILL_H + 8), searchHolder(top, insets.right + SEARCH_RIGHT, SEARCH)];
-    return { type: "Scaffold", ...c.immersive ? { immersive: true } : {}, ...root, body: { type: "Stack", key: "cine", children: [...back, ...content, ...floating] } };
+    const topScrim = tv ? [{ type: "Image", key: "tvScrimTop", url: scrimTop(), fit: "cover", alt: "", altEn: "", h: snap(140 + insets.top), positioned: { top: 0, left: 0, right: 0, height: snap(140 + insets.top) } }] : [];
+    return { type: "Scaffold", ...c.immersive ? { immersive: true } : {}, ...root, body: { type: "Stack", key: "cine", children: [...back, ...topScrim, ...content, ...floating] } };
   }
   if (tv) {
     return { type: "Scaffold", ...root, body: { type: "Column", key: "cine", children: [tvNav(section2, SEARCH), { type: "Column", key: "cineContent", flex: 1, children: nodes }] } };
@@ -2154,6 +2157,22 @@ var T2 = {
 function paywallView(ctx) {
   const tv = ctx && ctx.device === "tv";
   const w = isEs() ? T2.es : T2.en;
+  const tvKids = [
+    { type: "Text", key: "pwSupport", style: "h4", bold: true, textAlign: "center", text: T2.es.support, textEn: T2.en.support },
+    { type: "Text", key: "pwPitch", style: "p", textAlign: "center", text: T2.es.pitch, textEn: T2.en.pitch },
+    { type: "ElevatedButton", key: "pwEnter", autofocus: true, labelText: T2.es.enter, labelTextEn: T2.en.enter, onPressed: "pwEnter" },
+    { type: "Text", key: "pwScan", style: "caption", color: "muted", textAlign: "center", text: w.scan },
+    { type: "Row", key: "pwQrs", mainAxisAlignment: "center", gap: 24, children: [
+      { type: "Column", key: "pwQrK", crossAxisAlignment: "center", gap: 4, children: [
+        { type: "QrImage", key: "pwQr", value: KOFI, size: 140 },
+        { type: "Text", key: "pwUrl", style: "caption", color: "muted", text: "Ko-fi" }
+      ] },
+      { type: "Column", key: "pwQrC", crossAxisAlignment: "center", gap: 4, children: [
+        { type: "QrImage", key: "pwQr2", value: CAFECITO, size: 140 },
+        { type: "Text", key: "pwUrl2", style: "caption", color: "muted", text: "Cafecito" }
+      ] }
+    ] }
+  ];
   const children = [
     { type: "Image", key: "pwMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 48, alt: "MegaVideo", altEn: "MegaVideo" },
     { type: "Text", key: "pwTitle", style: "h2", bold: true, textAlign: "center", text: T2.es.title, textEn: T2.en.title },
@@ -2162,20 +2181,7 @@ function paywallView(ctx) {
       { type: "Text", key: "pwSupport", style: "h4", bold: true, textAlign: "center", text: T2.es.support, textEn: T2.en.support },
       { type: "Text", key: "pwPitch", style: "p", textAlign: "center", text: T2.es.pitch, textEn: T2.en.pitch },
       { type: "ElevatedButton", key: "pwKofi", labelText: T2.es.kofi, labelTextEn: T2.en.kofi, onPressed: "pwKofi" },
-      { type: "ElevatedButton", key: "pwCafecito", labelText: T2.es.cafecito, labelTextEn: T2.en.cafecito, onPressed: "pwCafecito" },
-      ...tv ? [
-        { type: "Text", key: "pwScan", style: "caption", color: "muted", textAlign: "center", text: w.scan },
-        { type: "Row", key: "pwQrs", mainAxisAlignment: "center", gap: 24, children: [
-          { type: "Column", key: "pwQrK", crossAxisAlignment: "center", gap: 4, children: [
-            { type: "QrImage", key: "pwQr", value: KOFI, size: 140 },
-            { type: "Text", key: "pwUrl", style: "caption", color: "muted", text: "Ko-fi" }
-          ] },
-          { type: "Column", key: "pwQrC", crossAxisAlignment: "center", gap: 4, children: [
-            { type: "QrImage", key: "pwQr2", value: CAFECITO, size: 140 },
-            { type: "Text", key: "pwUrl2", style: "caption", color: "muted", text: "Cafecito" }
-          ] }
-        ] }
-      ] : []
+      { type: "ElevatedButton", key: "pwCafecito", labelText: T2.es.cafecito, labelTextEn: T2.en.cafecito, onPressed: "pwCafecito" }
     ] }] },
     { type: "ElevatedButton", key: "pwEnter", labelText: T2.es.enter, labelTextEn: T2.en.enter, onPressed: "pwEnter" },
     { type: "Text", key: "pwEnterHint", style: "caption", color: "muted", textAlign: "center", text: T2.es.enterHint, textEn: T2.en.enterHint }
@@ -2189,7 +2195,7 @@ function paywallView(ctx) {
       dense: true,
       leading: { type: "IconButton", icon: "close", onPressed: "close_screen", labelText: "Cerrar", labelTextEn: "Close" }
     },
-    body: { type: "SingleChildScrollView", key: "paywall", children: [{ type: "Column", key: "pwCol", crossAxisAlignment: "center", padding: 24, gap: 16, children }] }
+    body: { type: "SingleChildScrollView", key: "paywall", children: [{ type: "Column", key: "pwCol", crossAxisAlignment: "center", padding: 24, gap: 16, children: tv ? tvKids : children }] }
   };
 }
 
@@ -3800,7 +3806,7 @@ var tickEvent = (state) => int2(state.syncGen) > 0 ? `syncTick.${int2(state.sync
 var isTick = (name) => /^syncTick([.-]\d+)?$/.test(String(name));
 function gateView2(state, device, phase, steady = false) {
   const children = [
-    { type: "Image", key: "gateMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 44, alt: "MegaVideo", altEn: "MegaVideo" },
+    { type: "Image", key: "gateMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 44, w: 164, alt: "MegaVideo", altEn: "MegaVideo" },
     { type: "Text", key: "gateIntro", text: T3.es.gateIntro, textEn: T3.en.gateIntro, style: "p", color: "muted", textAlign: "center" }
   ];
   if (phase === "syncing") {
@@ -3818,7 +3824,7 @@ function gateView2(state, device, phase, steady = false) {
     children.push({ type: "ElevatedButton", key: "gateRetry", labelText: T3.es.retryLabel, labelTextEn: T3.en.retryLabel, onPressed: "download" });
     children.push(supportNode(device));
   }
-  const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", key: "gate", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 32, gap: 20, children } };
+  const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", key: "gate", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 32, gap: 32, children } };
   return phase === "syncing" ? { ...tree, every: [{ ms: 1e3, event: tickEvent(state), ...steady ? { steady: true } : {} }] } : tree;
 }
 async function catalogView(c, settings) {
@@ -3965,7 +3971,7 @@ async function screenEvent(ev) {
         return { toast: { text: `Espera a que termine de importarse el cat\xE1logo (${pct} %). La b\xFAsqueda se activa al terminar.`, textEn: `Wait for the catalog to finish importing (${pct} %). Search turns on when it finishes.`, role: "info" } };
       }
       case "open": {
-        if (!isSupporter()) return { state: { ready: true } };
+        if (!isSupporter()) return { state: { ready: true }, focus: "pwEnter" };
         if (!status().usable) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
         return ready(ev, { syncing: false, catchUp: true, ...importFlags() });
       }

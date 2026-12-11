@@ -547,7 +547,7 @@ const isTick = (name) => /^syncTick([.-]\d+)?$/.test(String(name));
  */
 function gateView(state, device, phase, steady = false) {
   const children = [
-    { type: "Image", key: "gateMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 44, alt: "MegaVideo", altEn: "MegaVideo" },
+    { type: "Image", key: "gateMark", url: wordmark(), aspect: WORDMARK_ASPECT, fit: "contain", h: 44, w: 164, alt: "MegaVideo", altEn: "MegaVideo" },
     { type: "Text", key: "gateIntro", text: T.es.gateIntro, textEn: T.en.gateIntro, style: "p", color: "muted", textAlign: "center" },
   ];
   if (phase === "syncing") {
@@ -569,7 +569,7 @@ function gateView(state, device, phase, steady = false) {
     children.push({ type: "ElevatedButton", key: "gateRetry", labelText: T.es.retryLabel, labelTextEn: T.en.retryLabel, onPressed: "download" });
     children.push(supportNode(device));
   }
-  const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", key: "gate", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 32, gap: 20, children } };
+  const tree = { type: "Scaffold", appBar: gateBar(), body: { type: "Column", key: "gate", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 32, gap: 32, children } };
   return phase === "syncing" ? { ...tree, every: [{ ms: 1000, event: tickEvent(state), ...(steady ? { steady: true } : {}) }] } : tree;
 }
 
@@ -729,7 +729,7 @@ export async function screenEvent(ev) {
         return { toast: { text: `Espera a que termine de importarse el catálogo (${pct} %). La búsqueda se activa al terminar.`, textEn: `Wait for the catalog to finish importing (${pct} %). Search turns on when it finishes.`, role: "info" } };
       }
       case "open": {
-        if (!isSupporter()) return { state: { ready: true } };
+        if (!isSupporter()) return { state: { ready: true }, focus: "pwEnter" }; // the welcome: the TV opens on Ingresar, not on the Close
         // No catalog (or an import in flight): the gate prepares it, with no tap needed.
         if (!status().usable) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
         // A catalog the person can already use (even with the base still coming in): its rows at once, all local; the catchUp

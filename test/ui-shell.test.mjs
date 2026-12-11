@@ -129,6 +129,16 @@ test("tv: a top text nav (the active section marked), Search and Más; immersive
   }
 });
 
+test("tv immersive: a top scrim sits under the body (the head stays clear) and before the nav, the SDK drops nothing", () => {
+  const tree = shell({ ...tvCtx(true), insets: { top: 20, bottom: 0, left: 0, right: 0 } }, { section: "home", body: BODY });
+  const kids = tree.body.children.map((n) => n.key);
+  assert.ok(kids.indexOf("tvScrimTop") >= 0 && kids.indexOf("tvScrimTop") < kids.indexOf("cineBody") && kids.indexOf("cineBody") < kids.indexOf("tvNav"), kids.join());
+  const r = checkScreenTree(tree, "es", undefined, { apiVersion: 35 });
+  assert.deepEqual(r.dropped, []);
+  assert.ok(flat(r.tree).length <= 600);
+  assert.ok(!nodes(shell(phoneCtx(true), { body: BODY })).some((n) => n.key === "tvScrimTop"), "phone unchanged");
+});
+
 test("shell keeps what the caller adds to the root (timers, onBack)", () => {
   const every = { ms: 1500, event: "tick" };
   const tree = shell(phoneCtx(true), { section: "home", body: BODY, root: { every } });
