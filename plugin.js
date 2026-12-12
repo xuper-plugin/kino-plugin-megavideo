@@ -1646,8 +1646,8 @@ var importingRows = (state) => {
       key: "importingHint",
       style: "caption",
       color: "muted",
-      text: "Ya puedes ver lo que est\xE1 en pantalla; el resto llega solo.",
-      textEn: "You can watch what is on screen already; the rest comes in by itself."
+      text: "Puedes ir viendo el contenido mientras termina de descargarse.",
+      textEn: "You can start watching while it finishes downloading."
     }
   ] }] }];
 };

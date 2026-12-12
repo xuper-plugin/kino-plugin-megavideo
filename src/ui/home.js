@@ -60,7 +60,7 @@ export const importingRows = (state) => {
     ...(importing && total ? [{ type: "Text", key: "importingCount", style: "label",
       text: `${thousands(done, ".")} de ${thousands(total, ".")} títulos`, textEn: `${thousands(done, ",")} of ${thousands(total, ",")} titles` }] : []),
     { type: "Text", key: "importingHint", style: "caption", color: "muted",
-      text: "Ya puedes ver lo que está en pantalla; el resto llega solo.", textEn: "You can watch what is on screen already; the rest comes in by itself." },
+      text: "Puedes ir viendo el contenido mientras termina de descargarse.", textEn: "You can start watching while it finishes downloading." },
   ] }] }];
 };
 
