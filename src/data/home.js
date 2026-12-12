@@ -2,6 +2,7 @@
 // backdrop (the hero's fallback) and each lead title's first genre. The screen is a pure view, so the data is loaded by an event
 // (loadHome), kept in memory and as a copy in kino.storage, and read back synchronously (readHome).
 import { CATS, merge, langsOf } from "../catalog/lists.js";
+import { status } from "../catalog/sync.js";
 import { isCat, nameOf, codesOf } from "../genres.js";
 import {
   stored, hiddenSet, bucketOf, recentBucket, seenList, seenSpec, curatedSpecs, rowIds, slideIds, dress, latestBadge, SEEN_MAX,
@@ -17,7 +18,11 @@ const SECTION_GENRES = 6; // genre rows of a section
 const MIN_KIND_GENRE = 2; // titles a genre needs for a row in Películas / Series
 
 /** @typedef {{ id: string, title: string, titleEn?: string, ref?: string, items: any[] }} HomeRow */
-/** @typedef {{ at: number, seenAt: number, hidden: number, cat?: string, cur?: string, ln?: string, partial?: boolean, rows: HomeRow[], fresh: any[], genre: Record<string, number>, lang?: Record<string, string>, logo?: Record<string, string> }} HomeData */
+/** The Home famili generates from the whole catalog (scripts/gen-home.mjs, every 3 h, gzipped JSON): what a phone with no catalog yet paints at once. */
+export const PRE_URL = "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/home-screen.json.gz";
+const PRE_TIMEOUT_MS = 8000;
+
+/** @typedef {{ at: number, seenAt: number, hidden: number, cat?: string, cur?: string, ln?: string, partial?: boolean, pre?: boolean, rows: HomeRow[], fresh: any[], genre: Record<string, number>, lang?: Record<string, string>, logo?: Record<string, string> }} HomeData */
 
 let memo = /** @type {HomeData | null} */ (null);
 
@@ -43,6 +48,8 @@ export function readHome() {
  */
 export function homeStale() {
   const d = readHome();
+  // nothing to read it from yet: famili's Home (`pre`) stays until the whole catalog is in, a home of our own until part 1 is
+  if (d) { const s = status(); if (d.pre ? !s.ready : !s.usable) return false; }
   return !d || Date.now() - Number(d.at) > MAX_AGE_MS || d.seenAt !== seenAt() || d.hidden !== hiddenSet().size || d.cat !== catKey() || (d.cur || "") !== curKey()
     || d.partial === true || (d.ln || "") !== lnKey();
 }
@@ -98,6 +105,28 @@ export async function loadHome() {
   }
   /** @type {HomeData} */
   const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, cat: catKey(), cur: curKey(), ln: lnKey(), rows, fresh: slides, genre, lang, logo };
+  keep(data);
+  return data;
+}
+
+/**
+ * famili's Home, when there is no home data yet (a new install, or a catalog that went away): kept as the home data, marked `pre`,
+ * so the screen draws it while the catalog imports behind it. True when there is home data to draw (this one or the one there was).
+ */
+export async function fetchPreHome() {
+  if (readHome()) return true;
+  try {
+    const r = await kino.fetch(PRE_URL, { timeoutMs: PRE_TIMEOUT_MS });
+    if (!r.ok) return false;
+    const d = JSON.parse(kino.crypto.gunzip(r.base64()));
+    if (!d || !Array.isArray(d.rows) || !Array.isArray(d.fresh) || !d.rows.length) return false;
+    keep({ ...d, at: Date.now(), pre: true });
+    return true;
+  } catch { return false; }
+}
+
+/** [data] in memory and as the kept copy. */
+function keep(data) {
   memo = data;
   try {
     let text = JSON.stringify(data);
@@ -107,7 +136,6 @@ export async function loadHome() {
     if (text.length > limits.maxChars) text = JSON.stringify(trimmed(data, data.rows.filter((r) => !/^sec[.]/.test(r.id)).slice(0, 6)));
     if (text.length <= limits.maxChars) kino.storage.set(KEY, text);
   } catch { /* no storage: the copy in memory is all there is */ }
-  return data;
 }
 
 /** [data] with only [rows], marked `partial`, its genre and language maps cut to the cards that are left. */

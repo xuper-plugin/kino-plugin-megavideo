@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { createKino } from "../sdk/kino-shim.mjs";
+import { resetHome } from "../src/data/home.js";
 import { step, status } from "../src/catalog/sync.js";
 import { key, release, gc } from "./helpers.mjs";
 import { screen, screenEvent, setupStatus, setupRun, search } from "../src/plugin.js";
@@ -27,6 +29,7 @@ test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force:
 
 /** A base of `parts` parts of `per` movies each (part 0 the newest ids), nothing downloaded yet. */
 function fresh({ parts = 3, per = 6 } = {}) {
+  resetHome(); // the home data in memory is the module's: a new kino starts with none
   const rel = release();
   const files = Array.from({ length: parts }, (_, p) => {
     const titles = range(1, per).map((n) => mv((parts - p) * 100 + n, p === 1 ? "Drama, Anime" : "Drama"));
@@ -259,4 +262,60 @@ test("a catch-up tick while the base imports never asks to reload the Home rows"
   for (let n = 0; n < 50 && state.catchUp; n++) { last = await screenEvent(ev("catchUp", state)); state = { ...state, ...last.state }; }
   assert.equal(last.state.importing, false);
   assert.equal(last.state.homeLoad, true, "asked once when the import ends");
+});
+
+test("famili's Home: a new install opens on it at once, the catalog imports behind it, search waits, and the Home is read again at the end", async () => {
+  // famili: scripts/gen-home.mjs runs the plugin's own import and loadHome over the whole release
+  const { generate } = await import("../scripts/gen-home.mjs");
+  const gen = fresh({ parts: 3, per: 6 });
+  const made = await generate({ key, fetchImpl: gen.rel.fetchImpl });
+  assert.ok(made.rows.some((r) => r.id === "recent" && r.items.length === 12), "the newest movies of the whole catalog");
+  const gz = gzipSync(JSON.stringify(made));
+  // the phone: nothing imported, the same release plus home-screen.json.gz
+  const { rel } = fresh({ parts: 3, per: 6 });
+  const served = { n: 0 };
+  const fetchImpl = async (url) => (String(url).endsWith("/home-screen.json.gz") ? (served.n++, new Response(gz, { status: 200 })) : rel.fetchImpl(url));
+  const { kino } = createKino(manifest, { fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`) });
+  globalThis.kino = { ...kino, secret: () => key, log: () => {} };
+  resetHome();
+  assert.equal((await setupStatus()).ready, false);
+  assert.deepEqual(await setupRun(), { done: true, progress: 1 }, "Kino's setup ends with the Home, before any part");
+  assert.equal(status().usable, false);
+  assert.deepEqual(await setupStatus(), { ready: true });
+  // the screen: famili's rows at once, the catch-up timer imports behind them
+  let state = (await screenEvent(ev("open", {}))).state;
+  assert.ok(!state.syncing);
+  assert.equal(state.catchUp, true);
+  assert.equal(state.importing, true);
+  assert.ok(!state.homeLoad, "famili's Home is not read again from an empty catalog");
+  const tree = await screen({ state, device: "phone", installed, route: main });
+  assert.ok(nodes(tree).some((n) => n.type === "titleRail" && n.items.length), "rows on show");
+  assert.ok((Array.isArray(tree.every) ? tree.every : [tree.every]).some((e) => e.event === "catchUp"));
+  assert.deepEqual(await search("Peli"), [], "no search until the whole catalog is in");
+  const wait = await screenEvent(ev("searchWait", state));
+  assert.match(wait.toast.text, /La búsqueda se activa al terminar/);
+  // a title of the Home not imported yet says so
+  const { details } = await import("../src/plugin.js");
+  await assert.rejects(details("m:101"), (e) => e.code === "unavailable" && /todavía se está importando/.test(e.userMessage));
+  let last;
+  for (let n = 0; n < 80 && state.catchUp; n++) {
+    last = await screenEvent(ev("catchUp", state));
+    state = { ...state, ...last.state };
+    if (!status().ready) assert.ok(!last.state.homeLoad, "no Home read mid-import");
+  }
+  assert.equal(status().ready, true);
+  assert.equal(state.importing, false);
+  assert.equal(state.homeLoad, true, "read again once the catalog is whole");
+  await screenEvent(ev("homeTick", state));
+  const { readHome } = await import("../src/data/home.js");
+  assert.equal(readHome().pre, undefined, "the phone's own Home now");
+  assert.ok((await search("Peli")).length > 0);
+  assert.equal(served.n, 1);
+});
+
+test("famili's Home missing (or unreadable): the first load is the gate, as before", async () => {
+  fresh({ parts: 2, per: 4 }); // the release has no home-screen.json.gz: 404
+  assert.deepEqual(Object.keys(await setupRun()).sort(), ["done", "label", "progress"]);
+  assert.equal((await setupStatus()).ready, false);
+  assert.equal((await screenEvent(ev("open", {}))).state.syncing, true);
 });

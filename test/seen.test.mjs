@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
+import { resetHome } from "../src/data/home.js";
 import { step } from "../src/catalog/sync.js";
 import { key, release } from "./helpers.mjs";
 
@@ -26,6 +27,7 @@ test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-seen-")); });
 test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
 
 async function setup({ lang, titles = TITLES, answers = {} } = {}) {
+  resetHome(); // the home data in memory is the module's: a new kino starts with none
   const rel = release();
   const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: PRE, img: IMG, titles }, { titles: titles.length });
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5 });

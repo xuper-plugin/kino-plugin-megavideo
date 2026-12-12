@@ -766,7 +766,7 @@ async function openKept(file, o) {
     if (!held.stashed || st && st.sha === file.sha256) return held.doc;
     held = null;
   }
-  const keep = (doc, stashed) => {
+  const keep2 = (doc, stashed) => {
     held = { sha: file.sha256, doc, stashed };
     return doc;
   };
@@ -774,7 +774,7 @@ async function openKept(file, o) {
   const kept = { body: stashedBody(file.sha256) };
   if (kept.body != null) {
     try {
-      return keep(openFile(file, kept, { key: o.key }), true);
+      return keep2(openFile(file, kept, { key: o.key }), true);
     } catch (e) {
       if (!e || e.code !== "bad_hash") throw e;
     }
@@ -794,7 +794,7 @@ async function openKept(file, o) {
     /** @type {string} */
     got.body
   )) return null;
-  return keep(openFile(file, got, { key: o.key }), false);
+  return keep2(openFile(file, got, { key: o.key }), false);
 }
 var baseKey = (ix) => `${ix.base.id}:${ix.base.parts.map((p) => String(p && p.sha256 || "").slice(0, 8)).join(".")}`;
 var titlesIn = (parts, upto) => parts.slice(0, upto).reduce((n, p) => n + int(p && p.titles), 0);
@@ -2114,8 +2114,8 @@ async function dress(specs, candidates = []) {
 }
 function slideIds(bucket, hidden) {
   const [o, r] = bucket;
-  const keep = (l) => (hidden ? l.filter((i) => !hidden.has(i)) : l).slice(0, SLIDE_CANDIDATES);
-  return [...keep(o), ...keep(r)];
+  const keep2 = (l) => (hidden ? l.filter((i) => !hidden.has(i)) : l).slice(0, SLIDE_CANDIDATES);
+  return [...keep2(o), ...keep2(r)];
 }
 
 // src/paywall.js
@@ -3194,6 +3194,8 @@ var limits = { maxChars: 9e5 };
 var CURATED = /* @__PURE__ */ new Set(["home.1", "home.2", "home.3", "home.4", "home.5"]);
 var SECTION_GENRES = 6;
 var MIN_KIND_GENRE = 2;
+var PRE_URL = "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/home-screen.json.gz";
+var PRE_TIMEOUT_MS = 8e3;
 var memo = (
   /** @type {HomeData | null} */
   null
@@ -3216,6 +3218,10 @@ function readHome2() {
 }
 function homeStale() {
   const d = readHome2();
+  if (d) {
+    const s = status();
+    if (d.pre ? !s.ready : !s.usable) return false;
+  }
   return !d || Date.now() - Number(d.at) > MAX_AGE_MS || d.seenAt !== seenAt() || d.hidden !== hiddenSet().size || d.cat !== catKey() || (d.cur || "") !== curKey() || d.partial === true || (d.ln || "") !== lnKey();
 }
 var genreOf = (m) => codesOf(m.g).find((c) => !isCat(c)) || 0;
@@ -3273,6 +3279,23 @@ async function loadHome() {
     if (typeof p === "string") logo[c.id] = "https://image.tmdb.org/t/p/w500" + p;
   }
   const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, cat: catKey(), cur: curKey(), ln: lnKey(), rows, fresh: slides, genre, lang, logo };
+  keep(data);
+  return data;
+}
+async function fetchPreHome() {
+  if (readHome2()) return true;
+  try {
+    const r = await kino.fetch(PRE_URL, { timeoutMs: PRE_TIMEOUT_MS });
+    if (!r.ok) return false;
+    const d = JSON.parse(kino.crypto.gunzip(r.base64()));
+    if (!d || !Array.isArray(d.rows) || !Array.isArray(d.fresh) || !d.rows.length) return false;
+    keep({ ...d, at: Date.now(), pre: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+function keep(data) {
   memo = data;
   try {
     let text = JSON.stringify(data);
@@ -3281,12 +3304,11 @@ async function loadHome() {
     if (text.length <= limits.maxChars) kino.storage.set(KEY2, text);
   } catch {
   }
-  return data;
 }
 function trimmed(data, rows) {
   const ids = new Set([...rows.flatMap((r) => r.items), ...data.fresh].map((c) => c.id));
-  const keep = (m) => Object.fromEntries(Object.entries(m || {}).filter(([id]) => ids.has(id)));
-  return { ...data, rows, partial: true, genre: keep(data.genre), lang: keep(data.lang) };
+  const keep2 = (m) => Object.fromEntries(Object.entries(m || {}).filter(([id]) => ids.has(id)));
+  return { ...data, rows, partial: true, genre: keep2(data.genre), lang: keep2(data.lang) };
 }
 
 // src/widget.js
@@ -3341,6 +3363,7 @@ var T3 = {
     noStreams: "Este t\xEDtulo no tiene una copia que cargue ahora.",
     needResolver: "Para reproducir, abre MegaVideo desde el men\xFA e instala el motor de reproducci\xF3n que te pedir\xE1.",
     notFound: "No encontramos ese t\xEDtulo.",
+    notYet: "Este t\xEDtulo todav\xEDa se est\xE1 importando. Prueba en un momento.",
     gateIntro: "Pel\xEDculas y series de muchas fuentes en un solo cat\xE1logo.",
     preparing: (pct) => `Preparando el cat\xE1logo\u2026 ${pct} %`,
     preparingStart: "Preparando el cat\xE1logo\u2026",
@@ -3360,6 +3383,7 @@ var T3 = {
     noStreams: "This title has no copy that loads right now.",
     needResolver: "To play, open MegaVideo from the menu and install the playback engine it asks for.",
     notFound: "We could not find that title.",
+    notYet: "This title is still being imported. Try again in a moment.",
     gateIntro: "Movies and series from many sources in a single catalog.",
     preparing: (pct) => `Preparing the catalog\u2026 ${pct} %`,
     preparingStart: "Preparing the catalog\u2026",
@@ -3374,6 +3398,7 @@ var T3 = {
   }
 };
 var t = (k) => (isEs() ? T3.es : T3.en)[k];
+var notIn = (msg) => status().ready ? kino.error("not_found", msg, { userMessage: t("notFound") }) : kino.error("unavailable", msg, { userMessage: t("notYet") });
 function cfg(key, fallback) {
   try {
     const v = kino.config.get(key);
@@ -3399,7 +3424,7 @@ var HOME_STEP_MS = 3e3;
 var HOME_STEP_EVERY_MS = 60 * 1e3;
 async function homeStep(now = Date.now()) {
   try {
-    if (!status().usable) return false;
+    if (!status().usable && !readHome2()) return false;
     const last = Number(kino.storage.get("homeStepAt")) || 0;
     if (now - last < HOME_STEP_EVERY_MS && now >= last) return false;
     kino.storage.set("homeStepAt", now);
@@ -3559,7 +3584,7 @@ async function details(ref) {
   const r = parseRef(ref);
   if (!r) return null;
   const m = await titleOf2(r.id, r.kind === "s" ? "s" : "m");
-  if (!m) throw kino.error("not_found", "not in catalog: " + ref, { userMessage: t("notFound") });
+  if (!m) throw notIn("not in catalog: " + ref);
   return { ...info(m), ...m.o && m.o !== m.t ? { originalTitle: m.o } : {} };
 }
 async function keysOf2(m) {
@@ -3575,7 +3600,7 @@ async function episodes(ref) {
   const r = parseRef(ref);
   if (!r || r.kind !== "s") throw kino.error("not_found", "not a series ref", { userMessage: t("notFound") });
   const m = await titleOf2(r.id, "s");
-  if (!m) throw kino.error("not_found", "series not in catalog: " + r.id, { userMessage: t("notFound") });
+  if (!m) throw notIn("series not in catalog: " + r.id);
   const out = [];
   for (const key of await keysOf2(m)) {
     const [s, e] = key.split(".").map(Number);
@@ -3741,7 +3766,7 @@ async function resolve(ref) {
   if (!p) throw kino.error("not_found", "bad ref: " + s, { userMessage: t("notFound") });
   const all0 = await serversOf(p.id, p.kind, p.key);
   const all = all0 && withQualities(all0);
-  if (!all) throw kino.error("not_found", "not in catalog: " + s, { userMessage: t("notFound") });
+  if (!all) throw notIn("not in catalog: " + s);
   if (!all.length) throw await noCopy(s, t0);
   if (p.copy) {
     const sv = all.find((x) => hash(x[0]) === p.copy);
@@ -3867,7 +3892,7 @@ async function screen(arg) {
 var pctNow = () => Math.min(99, Math.floor(progressNow() * 100));
 var importFlags = () => {
   const s = status();
-  return s.importing ? { importing: true, importPct: pctNow() } : { importing: false, importPct: 100 };
+  return s.importing || !s.ready ? { importing: true, importPct: pctNow() } : { importing: false, importPct: 100 };
 };
 async function stepChain(opts = {}) {
   const t2 = Date.now();
@@ -3972,7 +3997,7 @@ async function screenEvent(ev) {
       }
       case "open": {
         if (!isSupporter()) return { state: { ready: true }, focus: "pwEnter" };
-        if (!status().usable) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
+        if (!status().usable && !await fetchPreHome()) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
         return ready(ev, { syncing: false, catchUp: true, ...importFlags() });
       }
       case "refreshCatalog":
@@ -4008,7 +4033,7 @@ async function screenEvent(ev) {
       }
       case "catchUp": {
         const gate = (label2) => ({ state: { syncing: true, syncFailed: false, catchUp: false, progress: progressNow(), ...label2 ? { label: label2 } : {} } });
-        if (!status().usable) return gate();
+        if (!status().usable && !readHome2()) return gate();
         const st = ev && ev.state || {};
         const flags = () => {
           const f = importFlags();
@@ -4030,7 +4055,7 @@ async function screenEvent(ev) {
           }
           const seq = kino.storage.get("seq");
           const r = await step({ budgetMs: CATCHUP_BUDGET_MS, indexTried: tried, deadline });
-          if (!status().usable) return gate(r.label);
+          if (!status().usable && !readHome2()) return gate(r.label);
           if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...done(), ...st.refreshing ? { refreshing: true, updating: true, refreshed: st.refreshed || kino.storage.get("seq") !== seq } : {} } };
           const said = (changed) => st.refreshing ? { toast: changed ? { text: "Cat\xE1logo actualizado.", textEn: "Catalog updated.", role: "success" } : { text: "Ya tienes la \xFAltima versi\xF3n del cat\xE1logo.", textEn: "You already have the latest catalog.", role: "info" } } : {};
           if (kino.storage.get("seq") === seq && !st.refreshed) return { state: { catchUp: false, retry: 0, wait: 0, refreshing: false, updating: false, ...done() }, ...said(false) };
@@ -4040,7 +4065,7 @@ async function screenEvent(ev) {
             kino.log("catchUp failed: " + (e && (e.code || e.message) || e));
           } catch {
           }
-          if (status().importing) {
+          if (status().importing || !status().ready) {
             const retry = int2(st.retry) + 1;
             return { state: { catchUp: true, retry, wait: Math.min(RETRY_MAX, 2 ** (retry - 1)), ...flags() } };
           }
@@ -4061,12 +4086,12 @@ async function screenEvent(ev) {
             kino.log("syncTick failed: " + (e && (e.code || e.message) || e));
           } catch {
           }
-          if (status().usable && !(e && e.code === "no_space")) return ready(ev, { syncing: false, syncFailed: false, progress: progressNow(), catchUp: true, ...importFlags() });
+          if ((status().usable || readHome2()) && !(e && e.code === "no_space")) return ready(ev, { syncing: false, syncFailed: false, progress: progressNow(), catchUp: true, ...importFlags() });
           const noSpace = !!(e && e.code === "no_space");
           const toast = noSpace ? { text: T3.es.noSpace, textEn: T3.en.noSpace, role: "error" } : { text: T3.es.prepareFailed, textEn: T3.en.prepareFailed, role: "error" };
           return { state: { syncing: false, syncFailed: true, noSpace }, toast };
         }
-        if (!r.done && !status().usable) return { state: { syncing: true, progress: r.progress, label: r.label } };
+        if (!r.done && !status().usable && !readHome2()) return { state: { syncing: true, progress: r.progress, label: r.label } };
         return ready(ev, { syncing: false, syncFailed: false, progress: status().ready ? 1 : progressNow(), catchUp: !r.done, ...importFlags() });
       }
       case "exLoad":
@@ -4112,13 +4137,14 @@ async function screenEvent(ev) {
 async function setupStatus() {
   await null;
   const s = status();
-  if (s.usable) return { ready: true };
+  if (s.usable || readHome2()) return { ready: true };
   const T22 = isEs() ? T3.es : T3.en;
   const out = { ready: false, label: s.noSpace ? T22.noSpace : s.importing ? T22.preparing(Math.floor(progressNow() * 100)) : T22.setupMissing };
   if (s.importing && s.total) out.progress = progressNow();
   return out;
 }
 async function setupRun() {
+  if (!status().usable && await fetchPreHome()) return { done: true, progress: 1 };
   let r;
   try {
     r = await step({ waitMs: 1e3 });

@@ -117,8 +117,17 @@ gone from the release or with a wrong hash makes the plugin read the index again
   count and a `titleGrid` of 60 per page that grows by scrolling. The lists are `facets` (kind, year and language buckets,
   600 ids per part) and `genres`, intersected; the titles are read to check every filter and sorted in memory (A-Z is a
   sort of what passed, not Kino's catalog order). It reaches the newest titles of each list, not the whole catalog.
+- **famili's Home** (`home-screen.json.gz` in the `catalog` release, plain gzip JSON, ~45 KB): the home data (`HomeData`, every
+  section's rows, the hero, the logos) of the whole catalog as a new install with no history reads it. famili makes it every 3 h
+  (`~/megavideo-home-publish.sh`, systemd user `megavideo-home.timer`): `scripts/gen-home.mjs` runs this plugin's own import and
+  `loadHome` through the kit's kino, so it is always what the phone would draw. A phone with no home data (a new install, or a
+  catalog that went away) downloads it first (`fetchPreHome`, 8 s) and keeps it marked `pre`: `setupStatus` is ready with it,
+  the screen opens on its rows at once, and the catch-up timer imports the whole base behind them ("Importando catálogo… N %").
+  It is never read again from a partial catalog: the phone's own Home replaces it when the import ends. Search stays off until
+  then (`status().ready`). A title of it that is not imported yet answers "Este título todavía se está importando" (`unavailable`).
+  Without the file (or when it fails), the first load is the one below.
 - **First load**: Kino holds every call to the plugin until `setupStatus` says ready, so the plugin says it as soon as the
-  catalog is usable (part 1 of the base is in: `status().usable`); `setupRun` is done then too. The rest imports behind the
+  catalog is usable (part 1 of the base is in: `status().usable`) or there is home data to draw; `setupRun` is done then too. The rest imports behind the
   screen's rows through the catch-up timer (1 s timer, 3 s steps, with a backoff when a step fails) with the label
   "Importando catálogo… N %"; search and rows work on what is in. A background `job` cannot do it: jobs may not use
   `kino.catalog`. A part is opened once: the parsed file is kept in memory between steps (Kino keeps a plugin's runtime

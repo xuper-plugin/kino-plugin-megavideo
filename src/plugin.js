@@ -26,7 +26,7 @@ import { navSection, isSection } from "./ui/shell.js";
 import { HOME_TICK, HOME_RETRY, isHomeTick, nextHomeGen } from "./ui/home.js";
 import { sectionTree } from "./ui/section.js";
 import { menuView, fromOf } from "./ui/menu.js";
-import { readHome, loadHome, homeStale } from "./data/home.js";
+import { readHome, loadHome, homeStale, fetchPreHome } from "./data/home.js";
 import { isEs, MIN_GENRE, stored, hiddenSet, noteFailed, forgetFailed, bucketOf, recentBucket, unique, getAll, titles, yearOf, idsOf, genresOf, card, cards, HOME_ROW_NAMES, curatedRows, curatedSpecs, noteSeen, seenSpec, rowIds, genreNames, genreSpec, dress } from "./data/rows.js";
 
 // ---- texts ----
@@ -39,6 +39,7 @@ const T = {
     noStreams: "Este título no tiene una copia que cargue ahora.",
     needResolver: "Para reproducir, abre MegaVideo desde el menú e instala el motor de reproducción que te pedirá.",
     notFound: "No encontramos ese título.",
+    notYet: "Este título todavía se está importando. Prueba en un momento.",
     gateIntro: "Películas y series de muchas fuentes en un solo catálogo.",
     preparing: (pct) => `Preparando el catálogo… ${pct} %`,
     preparingStart: "Preparando el catálogo…",
@@ -58,6 +59,7 @@ const T = {
     noStreams: "This title has no copy that loads right now.",
     needResolver: "To play, open MegaVideo from the menu and install the playback engine it asks for.",
     notFound: "We could not find that title.",
+    notYet: "This title is still being imported. Try again in a moment.",
     gateIntro: "Movies and series from many sources in a single catalog.",
     preparing: (pct) => `Preparing the catalog… ${pct} %`,
     preparingStart: "Preparing the catalog…",
@@ -72,6 +74,10 @@ const T = {
   },
 };
 const t = (k) => (isEs() ? T.es : T.en)[k];
+/** A title the local catalog lacks: while the catalog imports (famili's Home is on show) it may just not be in yet. */
+const notIn = (msg) => (status().ready
+  ? kino.error("not_found", msg, { userMessage: t("notFound") })
+  : kino.error("unavailable", msg, { userMessage: t("notYet") }));
 
 function cfg(key, fallback) {
   try {
@@ -110,7 +116,7 @@ const HOME_STEP_EVERY_MS = 60 * 1000; // at most once a minute: Kino's Home asks
  */
 export async function homeStep(now = Date.now()) {
   try {
-    if (!status().usable) return false;
+    if (!status().usable && !readHome()) return false; // no catalog and no Home on show: Kino's setup drives the first part
     const last = Number(kino.storage.get("homeStepAt")) || 0;
     if (now - last < HOME_STEP_EVERY_MS && now >= last) return false;
     kino.storage.set("homeStepAt", now);
@@ -268,7 +274,7 @@ export async function details(ref) {
   const r = parseRef(ref);
   if (!r) return null;
   const m = await titleOf(r.id, r.kind === "s" ? "s" : "m");
-  if (!m) throw kino.error("not_found", "not in catalog: " + ref, { userMessage: t("notFound") });
+  if (!m) throw notIn("not in catalog: " + ref);
   return { ...info(m), ...(m.o && m.o !== m.t ? { originalTitle: m.o } : {}) };
 }
 
@@ -287,7 +293,7 @@ export async function episodes(ref) {
   const r = parseRef(ref);
   if (!r || r.kind !== "s") throw kino.error("not_found", "not a series ref", { userMessage: t("notFound") });
   const m = await titleOf(r.id, "s");
-  if (!m) throw kino.error("not_found", "series not in catalog: " + r.id, { userMessage: t("notFound") });
+  if (!m) throw notIn("series not in catalog: " + r.id);
   const out = [];
   for (const key of await keysOf(m)) {
     const [s, e] = key.split(".").map(Number);
@@ -476,7 +482,7 @@ export async function resolve(ref) {
   if (!p) throw kino.error("not_found", "bad ref: " + s, { userMessage: t("notFound") });
   const all0 = await serversOf(p.id, p.kind, p.key);
   const all = all0 && withQualities(all0);
-  if (!all) throw kino.error("not_found", "not in catalog: " + s, { userMessage: t("notFound") });
+  if (!all) throw notIn("not in catalog: " + s);
   if (!all.length) throw await noCopy(s, t0);
   if (p.copy) {
     const sv = all.find((x) => hash(x[0]) === p.copy);
@@ -633,7 +639,7 @@ export async function screen(arg) {
 
 const pctNow = () => Math.min(99, Math.floor(progressNow() * 100));
 /** The state's import flags: the label on the tabs while the base is still coming in. */
-const importFlags = () => { const s = status(); return s.importing ? { importing: true, importPct: pctNow() } : { importing: false, importPct: 100 }; };
+const importFlags = () => { const s = status(); return s.importing || !s.ready ? { importing: true, importPct: pctNow() } : { importing: false, importPct: 100 }; };
 /** A step, and another at once when it was quick (a download only): the timer between steps is not waited for. */
 async function stepChain(opts = {}) {
   const t = Date.now();
@@ -730,8 +736,8 @@ export async function screenEvent(ev) {
       }
       case "open": {
         if (!isSupporter()) return { state: { ready: true }, focus: "pwEnter" }; // the welcome: the TV opens on Ingresar, not on the Close
-        // No catalog (or an import in flight): the gate prepares it, with no tap needed.
-        if (!status().usable) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
+        // No catalog (or an import in flight) and no Home to draw (not even famili's): the gate prepares it, with no tap needed.
+        if (!status().usable && !(await fetchPreHome())) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
         // A catalog the person can already use (even with the base still coming in): its rows at once, all local; the catchUp
         // timer reads the index, takes in changes and finishes the import.
         return ready(ev, { syncing: false, catchUp: true, ...importFlags() });
@@ -759,7 +765,7 @@ export async function screenEvent(ev) {
       case "catchUp": {
         // Only a catalog that went away (a new base cleared it) sends the person back to the gate.
         const gate = (label) => ({ state: { syncing: true, syncFailed: false, catchUp: false, progress: progressNow(), ...(label ? { label } : {}) } });
-        if (!status().usable) return gate();
+        if (!status().usable && !readHome()) return gate();
         const st = (ev && ev.state) || {};
         // the flags, and the home data read again when the import ends (it was read from a partial catalog) or when what it was read
         // from changed meanwhile (a new curated file the tick took in)
@@ -774,7 +780,7 @@ export async function screenEvent(ev) {
           const seq = kino.storage.get("seq");
           // once the rows are on show a step is short (3 s) and alone: the person's taps wait behind it
           const r = await step({ budgetMs: CATCHUP_BUDGET_MS, indexTried: tried, deadline });
-          if (!status().usable) return gate(r.label); // the step started a new base: the gate's ticks finish it
+          if (!status().usable && !readHome()) return gate(r.label); // the step started a new base and there is no Home to show: the gate's ticks finish it
           // the Reload button found changes still to apply: the line on top says so until they are in
           if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...done(), ...(st.refreshing ? { refreshing: true, updating: true, refreshed: st.refreshed || kino.storage.get("seq") !== seq } : {}) } };
           // the Reload button's answer, once the catch-up is over
@@ -786,7 +792,7 @@ export async function screenEvent(ev) {
           return { state: { catchUp: false, retry: 0, wait: 0, refreshing: false, refreshed: false, updating: false, ...flags(), homeLoad: true }, ...said(true) };
         } catch (e) {
           try { kino.log("catchUp failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
-          if (status().importing) {
+          if (status().importing || !status().ready) {
             const retry = int(st.retry) + 1;
             return { state: { catchUp: true, retry, wait: Math.min(RETRY_MAX, 2 ** (retry - 1)), ...flags() } };
           }
@@ -801,13 +807,13 @@ export async function screenEvent(ev) {
         try { r = await stepChain(); } catch (e) {
           try { kino.log("syncTick failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
           // the rows can already be drawn (part 1 is in): the catch-up goes on, with its own retries
-          if (status().usable && !(e && e.code === "no_space")) return ready(ev, { syncing: false, syncFailed: false, progress: progressNow(), catchUp: true, ...importFlags() });
+          if ((status().usable || readHome()) && !(e && e.code === "no_space")) return ready(ev, { syncing: false, syncFailed: false, progress: progressNow(), catchUp: true, ...importFlags() });
           const noSpace = !!(e && e.code === "no_space");
           const toast = noSpace ? { text: T.es.noSpace, textEn: T.en.noSpace, role: "error" } : { text: T.es.prepareFailed, textEn: T.en.prepareFailed, role: "error" };
           return { state: { syncing: false, syncFailed: true, noSpace }, toast };
         }
         // The gate ends once the base is in (the catalog is usable); the changes still pending go on behind the rows.
-        if (!r.done && !status().usable) return { state: { syncing: true, progress: r.progress, label: r.label } };
+        if (!r.done && !status().usable && !readHome()) return { state: { syncing: true, progress: r.progress, label: r.label } };
         return ready(ev, { syncing: false, syncFailed: false, progress: status().ready ? 1 : progressNow(), catchUp: !r.done, ...importFlags() });
       }
       case "exLoad":
@@ -851,7 +857,7 @@ export async function setupStatus() {
   const s = status();
   // Kino holds every call to the plugin until this says ready: the catalog is usable once part 1 is in (the rest comes in
   // behind the screen's rows)
-  if (s.usable) return { ready: true };
+  if (s.usable || readHome()) return { ready: true }; // a Home to draw (famili's, on a new install): the import goes on behind it
   const T2 = isEs() ? T.es : T.en;
   const out = { ready: false, label: s.noSpace ? T2.noSpace : s.importing ? T2.preparing(Math.floor(progressNow() * 100)) : T2.setupMissing };
   if (s.importing && s.total) out.progress = progressNow();
@@ -860,6 +866,8 @@ export async function setupStatus() {
 
 /** One bounded step (under 20 s) of the same work: download, open, import, then the changes. */
 export async function setupRun() {
+  // famili's Home first: with it the screen opens at once and the catalog imports behind its rows
+  if (!status().usable && (await fetchPreHome())) return { done: true, progress: 1 };
   let r;
   try { r = await step({ waitMs: 1000 }); } catch (e) {
     const msg = e && e.code === "no_space" ? t("noSpace") : t("setupFailed");
