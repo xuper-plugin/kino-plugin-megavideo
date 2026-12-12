@@ -36,9 +36,33 @@ const pctOf = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
  * The discreet line on top: "Importando catálogo… N %" while the rest of the base is still coming in (`state.importing`), else
  * "Actualizando catálogo…" while the Reload button's changes are being applied (`state.updating`); `[]` when neither.
  */
-export const importingRows = (state) => (state && state.importing ? [{ type: "Text", key: "importing", style: "caption", color: "muted",
-  text: `Importando catálogo… ${pctOf(state.importPct)} %`, textEn: `Importing catalog… ${pctOf(state.importPct)} %` }]
-  : state && state.updating ? [{ type: "Text", key: "updating", style: "caption", color: "muted", text: "Actualizando catálogo…", textEn: "Updating catalog…" }] : []);
+/** 2397 -> "2.397" (Spanish) / "2,397" (English). */
+const thousands = (n, sep) => String(Math.max(0, Math.trunc(Number(n) || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+
+/**
+ * The banner on top while the catalog comes in (owner's ask, 2026-12-12, as Kawaii's): "Descargando catálogo… N %", a bar and how
+ * many titles are in, while the base imports (`state.importing`); the same with a moving bar while the Reload button's changes are
+ * applied (`state.updating`, which has no percentage). `[]` when neither: it goes once the catalog is in.
+ */
+export const importingRows = (state) => {
+  const importing = !!(state && state.importing), updating = !importing && !!(state && state.updating);
+  if (!importing && !updating) return [];
+  const pct = pctOf(state.importPct);
+  const total = Number(state.importTotal) || 0;
+  const done = Math.min(total, Number(state.importTitles) || 0);
+  const head = importing ? [`Descargando catálogo… ${pct} %`, `Downloading catalog… ${pct} %`] : ["Descargando catálogo…", "Downloading catalog…"];
+  return [{ type: "Card", key: "importing", variant: "filled", children: [{ type: "Column", key: "importingIn", padding: 16, gap: 8, children: [
+    { type: "Row", key: "importingHead", gap: 8, crossAxisAlignment: "center", children: [
+      { type: "Icon", key: "importingIcon", name: "download", color: "primary" },
+      { type: "Text", key: "importingText", style: "label", bold: true, flex: 1, text: head[0], textEn: head[1] },
+    ] },
+    { type: "LinearProgressIndicator", key: "importingBar", ...(importing ? { value: pct / 100 } : {}) },
+    ...(importing && total ? [{ type: "Text", key: "importingCount", style: "label",
+      text: `${thousands(done, ".")} de ${thousands(total, ".")} títulos`, textEn: `${thousands(done, ",")} of ${thousands(total, ",")} titles` }] : []),
+    { type: "Text", key: "importingHint", style: "caption", color: "muted",
+      text: "Ya puedes ver lo que está en pantalla; el resto llega solo.", textEn: "You can watch what is on screen already; the rest comes in by itself." },
+  ] }] }];
+};
 
 /** The home screen for [ctx] from [data] (or null while it is not in). `section` / `kind` let the sections reuse it. */
 export function homeView(ctx, data, { section = "home", kind } = {}) {

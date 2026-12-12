@@ -1620,14 +1620,37 @@ var railSkeleton = (n) => ({ type: "Column", key: "skel" + n, gap: 8, children: 
 ] });
 var sectionRoot = (state, section2, waiting = false) => ({ ...loadRoot(state, waiting), ...section2 === "home" ? {} : { onBack: "nav.home" } });
 var pctOf = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
-var importingRows = (state) => state && state.importing ? [{
-  type: "Text",
-  key: "importing",
-  style: "caption",
-  color: "muted",
-  text: `Importando cat\xE1logo\u2026 ${pctOf(state.importPct)} %`,
-  textEn: `Importing catalog\u2026 ${pctOf(state.importPct)} %`
-}] : state && state.updating ? [{ type: "Text", key: "updating", style: "caption", color: "muted", text: "Actualizando cat\xE1logo\u2026", textEn: "Updating catalog\u2026" }] : [];
+var thousands = (n, sep) => String(Math.max(0, Math.trunc(Number(n) || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+var importingRows = (state) => {
+  const importing = !!(state && state.importing), updating = !importing && !!(state && state.updating);
+  if (!importing && !updating) return [];
+  const pct = pctOf(state.importPct);
+  const total = Number(state.importTotal) || 0;
+  const done = Math.min(total, Number(state.importTitles) || 0);
+  const head = importing ? [`Descargando cat\xE1logo\u2026 ${pct} %`, `Downloading catalog\u2026 ${pct} %`] : ["Descargando cat\xE1logo\u2026", "Downloading catalog\u2026"];
+  return [{ type: "Card", key: "importing", variant: "filled", children: [{ type: "Column", key: "importingIn", padding: 16, gap: 8, children: [
+    { type: "Row", key: "importingHead", gap: 8, crossAxisAlignment: "center", children: [
+      { type: "Icon", key: "importingIcon", name: "download", color: "primary" },
+      { type: "Text", key: "importingText", style: "label", bold: true, flex: 1, text: head[0], textEn: head[1] }
+    ] },
+    { type: "LinearProgressIndicator", key: "importingBar", ...importing ? { value: pct / 100 } : {} },
+    ...importing && total ? [{
+      type: "Text",
+      key: "importingCount",
+      style: "label",
+      text: `${thousands(done, ".")} de ${thousands(total, ".")} t\xEDtulos`,
+      textEn: `${thousands(done, ",")} of ${thousands(total, ",")} titles`
+    }] : [],
+    {
+      type: "Text",
+      key: "importingHint",
+      style: "caption",
+      color: "muted",
+      text: "Ya puedes ver lo que est\xE1 en pantalla; el resto llega solo.",
+      textEn: "You can watch what is on screen already; the rest comes in by itself."
+    }
+  ] }] }];
+};
 function homeView(ctx, data, { section: section2 = "home", kind } = {}) {
   const c = caps(ctx);
   const state = ctx && ctx.state || {};
@@ -3892,7 +3915,7 @@ async function screen(arg) {
 var pctNow = () => Math.min(99, Math.floor(progressNow() * 100));
 var importFlags = () => {
   const s = status();
-  return s.importing || !s.ready ? { importing: true, importPct: pctNow() } : { importing: false, importPct: 100 };
+  return s.importing || !s.ready ? { importing: true, importPct: pctNow(), importTitles: s.cursor, importTotal: s.total } : { importing: false, importPct: 100 };
 };
 async function stepChain(opts = {}) {
   const t2 = Date.now();

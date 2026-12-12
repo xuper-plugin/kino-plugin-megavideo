@@ -69,7 +69,7 @@ test("Reload takes in a published change and says so; a second one says it is up
   let sawUpdating = false;
   assert.match((await run()).text, /Catálogo actualizado/);
   assert.ok(sawUpdating, "two changes to apply: the line said Actualizando catálogo while they came in");
-  assert.match(JSON.stringify(importingRows({ updating: true })), /Actualizando catálogo…/);
+  assert.match(JSON.stringify(importingRows({ updating: true })), /Descargando catálogo…/, "the banner while the changes come in");
   assert.equal((await search("Nueva")).length, 2, "the new titles are there");
   sawUpdating = false;
   assert.match((await run()).text, /última versión/);

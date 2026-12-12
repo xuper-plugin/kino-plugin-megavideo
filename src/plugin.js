@@ -639,7 +639,7 @@ export async function screen(arg) {
 
 const pctNow = () => Math.min(99, Math.floor(progressNow() * 100));
 /** The state's import flags: the label on the tabs while the base is still coming in. */
-const importFlags = () => { const s = status(); return s.importing || !s.ready ? { importing: true, importPct: pctNow() } : { importing: false, importPct: 100 }; };
+const importFlags = () => { const s = status(); return s.importing || !s.ready ? { importing: true, importPct: pctNow(), importTitles: s.cursor, importTotal: s.total } : { importing: false, importPct: 100 }; };
 /** A step, and another at once when it was quick (a download only): the timer between steps is not waited for. */
 async function stepChain(opts = {}) {
   const t = Date.now();

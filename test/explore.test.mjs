@@ -265,7 +265,7 @@ test("while the catalog imports, Explorar and Settings keep the catch-up timer (
   const ex = await plugin.screen({ device: "phone", caps: ["immersive"], insets: { top: 0, bottom: 0, left: 0, right: 0 }, state, installed, route: explore });
   assert.equal(on(ex).length, 1, "Explorar");
   assert.equal(on(ex)[0].ms, 1000);
-  assert.ok(nodes(ex).some((n) => n.key === "importing" && /40 %/.test(n.text)), "the import line");
+  assert.ok(nodes(ex).some((n) => n.key === "importingText" && /40 %/.test(n.text)), "the import banner");
   const settings = await plugin.screen({ device: "phone", state, installed, route: { name: "settings", params: {} } });
   assert.equal(on(settings).length, 1, "Settings");
   const quiet = await plugin.screen({ device: "phone", caps: ["immersive"], state: { ...state, catchUp: false, importing: false }, installed, route: explore });

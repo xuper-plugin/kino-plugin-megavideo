@@ -227,13 +227,14 @@ test("tv home through the plugin: the data loads by its timer and the screen dra
   }
 });
 
-test("the import line (Importando catálogo… N %) tops the rows of the phone's and the TV's home, with data in or not", async () => {
+test("the import banner (Descargando catálogo… N %, a bar, N de M títulos) tops the rows of the phone's and the TV's home, with data in or not", async () => {
   const { homeView } = await import("../src/ui/home.js");
-  const state = { importing: true, importPct: 42 };
+  const state = { importing: true, importPct: 42, importTitles: 4200, importTotal: 10000 };
   for (const tree of [tvHomeView(ctx(ON, state), full()), homeView({ device: "phone", state }, full()), tvHomeView(ctx(ON, state), null)]) {
-    const label = nodes(tree).find((n) => n.key === "importing");
-    assert.equal(label.text, "Importando catálogo… 42 %");
-    assert.equal(label.textEn, "Importing catalog… 42 %");
+    const label = nodes(tree).find((n) => n.key === "importingText");
+    assert.equal(label.text, "Descargando catálogo… 42 %");
+    assert.equal(label.textEn, "Downloading catalog… 42 %");
+    assert.equal(nodes(tree).find((n) => n.key === "importingCount").text, "4.200 de 10.000 títulos");
     assert.deepEqual(check(tree).dropped, []);
   }
   assert.ok(!nodes(tvHomeView(ctx(ON, { importing: false }), full())).some((n) => n.key === "importing"));

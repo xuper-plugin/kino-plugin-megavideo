@@ -115,16 +115,20 @@ test("the gate ends once part 1 is in; the rest imports behind the rows with a d
   assert.equal(state.homeLoad, false, "the home data is in (from the partial catalog)");
   const tree = await screen({ state, device: "phone", installed, route: main });
   const all = nodes(tree);
-  assert.ok(!all.some((n) => n.type === "LinearProgressIndicator"), "no gate");
+  assert.ok(!all.some((n) => n.key === "gateBar"), "no gate");
   const rowsTree = nodes(await screen({ state: { ...state, section: "kind.m" }, device: "phone", installed, route: main }));
   assert.ok(rowsTree.some((n) => n.type === "titleRail" && n.items.length > 0), "rows from what is in");
   // the label is on the default home section (the Cine home), the phone's and the TV's
   const tv = nodes(await screen({ state, device: "tv", installed, route: main }));
-  assert.equal(tv.find((n) => n.key === "importing").text, `Importando catálogo… ${state.importPct} %`, "on the TV's home too");
-  const label = all.find((n) => n.key === "importing");
+  assert.equal(tv.find((n) => n.key === "importingText").text, `Descargando catálogo… ${state.importPct} %`, "on the TV's home too");
+  // the banner (owner's ask, 2026-12-12, as Kawaii's): a card with the percentage, a bar and how many titles are in
+  assert.equal(all.find((n) => n.key === "importing").type, "Card", "the banner");
+  const label = all.find((n) => n.key === "importingText");
   assert.ok(label, "the label");
-  assert.equal(label.text, `Importando catálogo… ${state.importPct} %`);
-  assert.equal(label.textEn, `Importing catalog… ${state.importPct} %`);
+  assert.equal(label.text, `Descargando catálogo… ${state.importPct} %`);
+  assert.equal(label.textEn, `Downloading catalog… ${state.importPct} %`);
+  assert.equal(all.find((n) => n.key === "importingBar").value, state.importPct / 100);
+  assert.match(all.find((n) => n.key === "importingCount").text, /^\d[\d.]* de \d[\d.]* títulos$/);
   assert.ok(JSON.stringify(tree).includes('"event":"catchUp"'));
   assert.deepEqual(await search("Peli 301"), [], "search answers nothing until the catalog is whole");
   const pct = state.importPct;
