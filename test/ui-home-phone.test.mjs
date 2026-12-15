@@ -104,7 +104,7 @@ test("homeView: rows in order, wide history, Top 10 with numbers, new-episode ba
   assert.deepEqual(seen.items[0].badges, ["T1 · E2"]);
   const news = col2.children[2];
   assert.ok(news.items.every((i) => i.badges && i.badges[0] === "T2 · E5"));
-  assert.ok(news.items.every((i) => !i.backdrop), "a rail of posters");
+  assert.ok(news.items.every((i) => i.backdrop), "cards keep their backdrop: the person's card style (Ajustes › Inicio) picks the shape, a landscape card never crops a poster");
   const top = nodes(col2.children[1]);
   const numbers = top.filter((n) => n.key && n.key.startsWith("topN-"));
   assert.deepEqual(numbers.map((n) => n.alt), range(1, 10).map(String), "the numbers 1 to 10, drawn as outlined pictures");

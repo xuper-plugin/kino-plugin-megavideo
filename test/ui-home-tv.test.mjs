@@ -72,7 +72,7 @@ test("focusDetails on: every card carries focusData with its backdrop, title, li
   }
   const movie = cards(tree).find((i) => i.id === "m51");
   assert.equal(movie.focusData.ref, "m:51");
-  assert.ok(!("backdrop" in movie), "a poster rail keeps posters; the backdrop is in focusData");
+  assert.ok("backdrop" in movie, "the card keeps its backdrop (a landscape card never crops the poster); it is in focusData too");
   const tops = all.filter((n) => n.key && n.key.startsWith("top-"));
   assert.equal(tops.length, 10);
   assert.ok(tops.every((n) => n.focusData && n.focusData.title && n.focusData.ref));

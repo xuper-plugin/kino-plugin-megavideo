@@ -1,7 +1,7 @@
 {
   "id": "megavideo",
   "name": "MegaVideo",
-  "version": "0.5.29",
+  "version": "0.5.30",
   "telemetry": true,
   "apiVersion": 35,
   "entry": "plugin.js",
@@ -130,7 +130,7 @@
   },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "c29f8e55f48db6cb10fbaf1b1718fde201f9fe475c17c8894f9a98f14a4c4f8949c9b971344c074421df91f0b3f122dd5a4b979b5ebe9a47f6a1ca335e06170d"
+    "value": "4c10fa630b25d82c34f49161b5cf512b8cf8bec231f3ab3f17ab354c1db84ec6327c3e93d0bbbe3b143b7e10e769546bb3c4a88501f65e1e451d94c60a56450c"
   },
   "bundles": [
     "xuper-plugin/kino-plugin-kino-resolver"

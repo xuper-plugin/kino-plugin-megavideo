@@ -23,11 +23,12 @@ export function top10(data, kind) {
 /** The mood tiles, each opening the browse of a genre code. */
 export const moodTiles = () => MOODS.map(([code, label, labelEn]) => ({ label, labelEn, code }));
 
-/** A row's cards for Kino's rail: with a backdrop all of them (wide cards) or none (posters), as Kino draws a rail in one shape. */
-export const railItems = (items, wide = false) => {
-  const all = wide && items.every((i) => i.backdrop);
-  return items.map((i) => (all || !i.backdrop ? i : (({ backdrop, ...rest }) => rest)(i)));
-};
+/**
+ * A row's cards for Kino's rail, each with its backdrop: the person picks the shape in Ajustes › Inicio (cards: landscape, the
+ * backdrop; posters: portrait, the poster), so a card without a backdrop would crop its poster into a landscape frame.
+ */
+// eslint-disable-next-line no-unused-vars
+export const railItems = (items, wide = false) => items;
 
 /**
  * A row from a data row (`{ id, title, titleEn, ref, items }`); the history row is wide cards. A titleRail's items are not nodes:

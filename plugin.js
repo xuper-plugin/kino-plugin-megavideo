@@ -1526,10 +1526,7 @@ function top10(data, kind) {
   return items.length >= TOP_N ? items.slice(0, TOP_N) : [];
 }
 var moodTiles = () => MOODS.map(([code, label2, labelEn]) => ({ label: label2, labelEn, code }));
-var railItems = (items, wide = false) => {
-  const all = wide && items.every((i) => i.backdrop);
-  return items.map((i) => all || !i.backdrop ? i : (({ backdrop, ...rest }) => rest)(i));
-};
+var railItems = (items, wide = false) => items;
 function railNode(row, { wide = false, focus } = {}) {
   const items = railItems(row.items, wide);
   const key = "rail-" + slug(row.id);
