@@ -32,21 +32,27 @@ export const railItems = (items, wide = false) => {
 /**
  * A row from a data row (`{ id, title, titleEn, ref, items }`); the history row is wide cards. A titleRail's items are not nodes:
  * Kino ignores a `focusData` on them. So with `focus(card)` (the TV with focusDetails, where the cards drive the backdrop and the
- * play button) the row is a heading, a sideways scroll of `titleCard` nodes each carrying its `focusData`, and "Ver todo" when the
- * row has a ref; without it, Kino's own titleRail.
+ * play button) the row is a heading and a sideways scroll of `titleCard` nodes each carrying its `focusData`, ending in a
+ * "Ver más" card when the row has a ref (at the end, not in the heading: one press less on a remote); without it, Kino's titleRail.
  */
 export function railNode(row, { wide = false, focus } = {}) {
   const items = railItems(row.items, wide);
   const key = "rail-" + slug(row.id);
   const titleEn = row.titleEn || row.title;
   if (!focus) return { type: "titleRail", key, title: row.title, titleEn, ...(row.ref ? { ref: row.ref } : {}), items };
+  // «Ver más» es la última tarjeta de la fila, no un botón en su encabezado: desde la última tarjeta se llega con la flecha
+  // derecha, sin subir (un paso menos con el control). Ancha en una fila de tarjetas anchas.
+  const more = row.ref ? [{ type: "Column", key: key + "-more", w: wide ? 240 : 120, h: wide ? 160 : 200, radius: "medium", background: "surfaceVariant",
+    mainAxisAlignment: "center", crossAxisAlignment: "center", gap: 8, onTap: { go: { browse: { ref: row.ref, title: row.title, titleEn } } }, children: [
+      { type: "Icon", key: key + "-moreI", name: "arrow_forward", color: "primary" },
+      { type: "Text", key: key + "-moreT", style: "label", bold: true, textAlign: "center", ...twin("Ver más", "See more") },
+    ] }] : [];
   return { type: "Column", key, gap: 8, children: [
-    { type: "Row", key: key + "-head", gap: 8, crossAxisAlignment: "center", children: [
-      { type: "Text", key: key + "-title", style: "h5", bold: true, flex: 1, ...twin(row.title, titleEn) },
-      ...(row.ref ? [{ type: "TextButton", key: key + "-more", ...twin("Ver todo", "See all", "labelText"), onPressed: { go: { browse: { ref: row.ref, title: row.title, titleEn } } } }] : []),
+    { type: "Text", key: key + "-title", style: "h5", bold: true, ...twin(row.title, titleEn) },
+    { type: "SingleChildScrollView", key: key + "-row", direction: "horizontal", gap: 12, children: [
+      ...items.map((it, i) => ({ type: "titleCard", key: `${key}-${it.id}`, item: it, size: wide ? "large" : "medium", focusData: focus(row.items[i]) })),
+      ...more,
     ] },
-    { type: "SingleChildScrollView", key: key + "-row", direction: "horizontal", gap: 12, children: items.map((it, i) => ({
-      type: "titleCard", key: `${key}-${it.id}`, item: it, size: wide ? "large" : "medium", focusData: focus(row.items[i]) })) },
   ] };
 }
 
