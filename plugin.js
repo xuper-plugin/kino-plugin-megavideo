@@ -460,11 +460,12 @@ function cleanHome(doc) {
   while (rows.length && JSON.stringify(rows).length > HOME_MAX_BYTES) rows[rows.length - 1].ids.length > 1 ? rows[rows.length - 1].ids.pop() : rows.pop();
   return rows;
 }
+var LOGOS_MAX = 3e3;
 function cleanLogos(doc) {
   const raw = doc && doc.logos && typeof doc.logos === "object" && !Array.isArray(doc.logos) ? doc.logos : {};
   const out = {};
   for (const [id, path] of Object.entries(raw)) {
-    if (Object.keys(out).length >= 100) break;
+    if (Object.keys(out).length >= LOGOS_MAX) break;
     if (/^[^:\s]{1,100}$/.test(id) && typeof path === "string" && /^\/[A-Za-z0-9._-]{1,80}$/.test(path)) out[id] = path;
   }
   return out;
@@ -3304,7 +3305,7 @@ async function loadHome() {
   }
   const paths = (stored("home", null) || {}).logos || {};
   const logo = {};
-  for (const c of [...rows.filter((r) => /^home[.][123]$/.test(r.id)).flatMap((r) => r.items), ...slides]) {
+  for (const c of [...rows.flatMap((r) => r.items), ...slides]) {
     const p = paths[c.ref.slice(2)];
     if (typeof p === "string") logo[c.id] = "https://image.tmdb.org/t/p/w500" + p;
   }

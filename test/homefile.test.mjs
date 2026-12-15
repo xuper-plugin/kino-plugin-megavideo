@@ -255,7 +255,7 @@ test("a new curated file that the catch-up reads asks for the home data again (t
   assert.equal(r.state.homeLoad, true, "the data is read again with the new curated rows");
 });
 
-test("the curated file's logos ({ title id: TMDB file_path }) are checked, kept with the rows, and reach the hero data only for hero-eligible titles", async () => {
+test("the curated file's logos ({ title id: TMDB file_path }) are checked, kept with the rows, and reach the data of every title the home shows", async () => {
   assert.deepEqual(cleanLogos({ logos: { 1: "/abc.png", 2: "/ok-1_2.svg", 3: "https://evil.test/x.png", 4: "x.png", 5: 7, "a:b": "/z.png" } }), { 1: "/abc.png", 2: "/ok-1_2.svg" });
   assert.deepEqual(cleanLogos({}), {});
   assert.deepEqual(cleanLogos({ logos: [1] }), {});
@@ -267,7 +267,7 @@ test("the curated file's logos ({ title id: TMDB file_path }) are checked, kept 
   const data = await homeData();
   assert.equal(data.logo.m1, "https://image.tmdb.org/t/p/w500/l1.png");
   assert.equal(data.logo.m2, "https://image.tmdb.org/t/p/w500/l2.png");
-  assert.ok(!("s21" in data.logo) && !("m11" in data.logo), "only what the hero can show (Tendencias and the newest with a backdrop)");
+  assert.equal(data.logo.s21, "https://image.tmdb.org/t/p/w500/l21.png", "every title the home shows: the TV draws its logo on focus");
   // a file with no logos, or an index that does not name the file, leaves the last ones
   publish({ v: 1, at: 2, rows: [{ r: 1, ids: ["1", "2", "3", "4"] }] });
   await ensureFresh({ force: true, key });
