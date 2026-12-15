@@ -341,7 +341,7 @@ function hash(url) {
 }
 
 /**
- * The preferred language first, then the faster (kbps), then the host that played more often lately (the index's `hosts`, famili's
+ * The preferred language first, then Latino > Castellano > Subtitulado, then the faster (kbps), then the host that played more often lately (the index's `hosts`, famili's
  * share of plays that worked: most copies have no measured speed), then the better quality; the catalog's order breaks ties.
  */
 function ranked(list) {
@@ -350,9 +350,10 @@ function ranked(list) {
   let hs = {};
   try { hs = hostScores(); } catch { /* no index: the old order */ }
   const host = (sv) => (typeof hs[sv[5]] === "number" ? hs[sv[5]] : 0.5);
+  const lang = (sv) => ({ L: 3, E: 2, S: 1 })[sv[1]] || 0; // Subtitulado usually has burned-in subtitles: last unless preferred
   return list
     .map((sv, at) => ({ sv, at }))
-    .sort((a, b) => Number(b.sv[1] === pref) - Number(a.sv[1] === pref) || speed(b.sv) - speed(a.sv) || host(b.sv) - host(a.sv) || (b.sv[2] || 0) - (a.sv[2] || 0) || a.at - b.at)
+    .sort((a, b) => Number(b.sv[1] === pref) - Number(a.sv[1] === pref) || lang(b.sv) - lang(a.sv) || speed(b.sv) - speed(a.sv) || host(b.sv) - host(a.sv) || (b.sv[2] || 0) - (a.sv[2] || 0) || a.at - b.at)
     .map((x) => x.sv);
 }
 
@@ -414,7 +415,8 @@ async function tryCopy(sv) {
       return { stream: { source: "plugin", handle: saveDescriptor({ ...b, headers }), size: b.size, mime: b.mime } };
     } catch { return { state: "failed" }; }
   }
-  return { stream: { url: s.url, mime: s.kind === "hls" ? "application/x-mpegURL" : "video/mp4", headers, expiresInSeconds: 3600 } };
+  const subtitles = (Array.isArray(res.subtitles) ? res.subtitles : []).filter((x) => x && x.lang && x.url);
+  return { stream: { url: s.url, mime: s.kind === "hls" ? "application/x-mpegURL" : "video/mp4", headers, expiresInSeconds: 3600, ...(subtitles.length ? { subtitles } : {}) } };
 }
 
 /** ZappTV servers with several qualities: one more copy per lower quality, the URL's last `/<n>p/` folder swapped. */
