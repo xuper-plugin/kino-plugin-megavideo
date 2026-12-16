@@ -43,10 +43,10 @@ export function paywallView(ctx) {
         { type: "Text", key: "pwScan", style: "caption", color: "muted", textAlign: "center", text: w.scan },
         { type: "Row", key: "pwQrs", mainAxisAlignment: "center", gap: 24, children: [
           { type: "Column", key: "pwQrK", crossAxisAlignment: "center", gap: 4, children: [
-            { type: "QrImage", key: "pwQr", value: KOFI, size: 140 },
+            { type: "QrImage", key: "pwQr", value: KOFI, size: "medium" },
             { type: "Text", key: "pwUrl", style: "caption", color: "muted", text: "Ko-fi" }] },
           { type: "Column", key: "pwQrC", crossAxisAlignment: "center", gap: 4, children: [
-            { type: "QrImage", key: "pwQr2", value: CAFECITO, size: 140 },
+            { type: "QrImage", key: "pwQr2", value: CAFECITO, size: "medium" },
             { type: "Text", key: "pwUrl2", style: "caption", color: "muted", text: "Cafecito" }] }] }
   ];
   const children = [

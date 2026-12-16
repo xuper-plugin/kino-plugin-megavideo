@@ -26,7 +26,7 @@ function setup() {
 test("the manifest no longer asks for the Telegram identity nor the flow host", () => {
   assert.ok(!manifest.capabilities.includes("identity"));
   assert.ok(!manifest.hosts.includes("flow.xkplugins.site"));
-  assert.equal(manifest.version, "0.5.35");
+  assert.equal(manifest.version, "0.5.36");
 });
 
 test("Ingresar lets the person in at once, with no payment and no request", async () => {
@@ -60,6 +60,7 @@ test("the welcome passes the SDK check, phone and TV: voluntary support, Ko-fi, 
     assert.doesNotMatch(s, /"enabled":false/, "Ingresar is always on");
     assert.doesNotMatch(s, /Verificar aporte|Paso \d/);
     assert.equal(/QrImage/.test(s), device === "tv");
+    if (device === "tv") { assert.equal((s.match(/"type":"QrImage"/g) || []).length, 2); assert.ok(!/"type":"QrImage"[^}]*"size":140/.test(s)); assert.equal((s.match(/"type":"QrImage"[^}]*"size":"medium"/g) || []).length, 2); }
   }
 });
 

@@ -26,7 +26,7 @@ import { navSection, isSection } from "./ui/shell.js";
 import { HOME_TICK, HOME_RETRY, isHomeTick, nextHomeGen } from "./ui/home.js";
 import { sectionTree } from "./ui/section.js";
 import { menuView, fromOf } from "./ui/menu.js";
-import { readHome, loadHome, homeStale, fetchPreHome } from "./data/home.js";
+import { readHome, loadHome, homeStale, fetchPreHome, preItem } from "./data/home.js";
 import { isEs, MIN_GENRE, stored, hiddenSet, noteFailed, forgetFailed, bucketOf, recentBucket, unique, getAll, titles, yearOf, idsOf, genresOf, card, cards, HOME_ROW_NAMES, curatedRows, curatedSpecs, noteSeen, seenSpec, rowIds, genreNames, genreSpec, dress } from "./data/rows.js";
 
 // ---- texts ----
@@ -275,7 +275,12 @@ export async function details(ref) {
   const r = parseRef(ref);
   if (!r) return null;
   const m = await titleOf(r.id, r.kind === "s" ? "s" : "m");
-  if (!m) throw notIn("not in catalog: " + ref);
+  if (!m) {
+    // not imported yet: answer from famili's Home card, if it has one
+    const c = preItem(ref);
+    if (!c) throw notIn("not in catalog: " + ref);
+    return Object.fromEntries(Object.entries({ title: c.title, poster: c.poster, backdrop: c.backdrop, year: c.year, ids: c.ids }).filter(([, v]) => v !== undefined && v !== null));
+  }
   return { ...info(m), ...(m.o && m.o !== m.t ? { originalTitle: m.o } : {}) };
 }
 

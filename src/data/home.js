@@ -43,6 +43,13 @@ export function readHome() {
   return memo;
 }
 
+/** The card of famili's Home (kept data: rows and fresh) with this ref, or null; only our own refs (m:<id> / s:<id>). */
+export function preItem(ref) {
+  const d = readHome();
+  if (!d || !/^[ms]:[^:]+$/.test(String(ref || ""))) return null;
+  return [...d.rows.flatMap((r) => r.items || []), ...d.fresh].find((c) => c && c.ref === ref) || null;
+}
+
 /**
  * The home data has to be read again: none yet, a copy too old, a trimmed one (it kept less than it read: after a restart only the
  * copy is there), or the history, the hidden titles, the catalog, the curated rows or the language changed since.

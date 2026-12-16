@@ -2207,11 +2207,11 @@ function paywallView(ctx) {
     { type: "Text", key: "pwScan", style: "caption", color: "muted", textAlign: "center", text: w.scan },
     { type: "Row", key: "pwQrs", mainAxisAlignment: "center", gap: 24, children: [
       { type: "Column", key: "pwQrK", crossAxisAlignment: "center", gap: 4, children: [
-        { type: "QrImage", key: "pwQr", value: KOFI, size: 140 },
+        { type: "QrImage", key: "pwQr", value: KOFI, size: "medium" },
         { type: "Text", key: "pwUrl", style: "caption", color: "muted", text: "Ko-fi" }
       ] },
       { type: "Column", key: "pwQrC", crossAxisAlignment: "center", gap: 4, children: [
-        { type: "QrImage", key: "pwQr2", value: CAFECITO, size: 140 },
+        { type: "QrImage", key: "pwQr2", value: CAFECITO, size: "medium" },
         { type: "Text", key: "pwUrl2", style: "caption", color: "muted", text: "Cafecito" }
       ] }
     ] }
@@ -3259,6 +3259,11 @@ function readHome2() {
   if (d && Array.isArray(d.rows) && Array.isArray(d.fresh)) memo = d;
   return memo;
 }
+function preItem(ref) {
+  const d = readHome2();
+  if (!d || !/^[ms]:[^:]+$/.test(String(ref || ""))) return null;
+  return [...d.rows.flatMap((r) => r.items || []), ...d.fresh].find((c) => c && c.ref === ref) || null;
+}
 function homeStale() {
   const d = readHome2();
   if (d) {
@@ -3661,7 +3666,11 @@ async function details(ref) {
   const r = parseRef(ref);
   if (!r) return null;
   const m = await titleOf2(r.id, r.kind === "s" ? "s" : "m");
-  if (!m) throw notIn("not in catalog: " + ref);
+  if (!m) {
+    const c = preItem(ref);
+    if (!c) throw notIn("not in catalog: " + ref);
+    return Object.fromEntries(Object.entries({ title: c.title, poster: c.poster, backdrop: c.backdrop, year: c.year, ids: c.ids }).filter(([, v]) => v !== void 0 && v !== null));
+  }
   return { ...info(m), ...m.o && m.o !== m.t ? { originalTitle: m.o } : {} };
 }
 async function keysOf2(m) {

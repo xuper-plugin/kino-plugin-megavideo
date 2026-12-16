@@ -300,7 +300,19 @@ test("famili's Home: a new install opens on it at once, the catalog imports behi
   assert.match(wait.toast.text, /La búsqueda se activa al terminar/);
   // a title of the Home not imported yet says so
   const { details } = await import("../src/plugin.js");
-  await assert.rejects(details("m:101"), (e) => e.code === "unavailable" && /todavía se está importando/.test(e.userMessage));
+  await assert.rejects(details("m:999999"), (e) => e.code === "unavailable" && /todavía se está importando/.test(e.userMessage));
+  // ...but one that has a card in famili's Home answers from the card
+  const { readHome: pre, preItem } = await import("../src/data/home.js");
+  const card = pre().rows.flatMap((r) => r.items).find((c) => /^m:/.test(c.ref));
+  assert.equal(preItem(card.ref), card);
+  assert.equal(preItem("m:999999"), null);
+  assert.equal(preItem("x:1"), null);
+  const d = await details(card.ref);
+  assert.equal(d.title, card.title);
+  assert.equal(d.poster, card.poster);
+  assert.equal(d.backdrop, card.backdrop);
+  assert.equal(d.year, card.year);
+  assert.deepEqual(d.ids, card.ids);
   let last;
   for (let n = 0; n < 80 && state.catchUp; n++) {
     last = await screenEvent(ev("catchUp", state));
