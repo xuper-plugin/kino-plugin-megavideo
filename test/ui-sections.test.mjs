@@ -218,8 +218,8 @@ test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force:
 
 const GENRES = ["Drama", "Comedia", "Anime, Acción", "Dorama, Romance", "Documental, Historia", "Animados, Comedia", "Donghua, Acción", "Terror"];
 const title = (i) => (i % 3 === 0
-  ? { i: String(i), k: "s", t: `Serie ${i}`, y: 2000 + (i % 25), g: gc(GENRES[i % GENRES.length]), p: [0, `${i}.jpg`], b: [1, `${i}.jpg`], e: [[1, 1, [[0, `s${i}`, "L8"]]]] }
-  : { i: String(i), k: "m", t: `Peli ${i}`, y: 2000 + (i % 25), g: gc(GENRES[i % GENRES.length]), ...(i % 5 === 0 ? { ok: 1 } : {}), p: [0, `${i}.jpg`], b: [1, `${i}.jpg`], s: [[0, `m${i}`, "L8"]] });
+  ? { i: String(i), k: "s", tm: 900000 + Number(i), t: `Serie ${i}`, y: 2000 + (i % 25), g: gc(GENRES[i % GENRES.length]), p: [0, `${i}.jpg`], b: [1, `${i}.jpg`], e: [[1, 1, [[0, `s${i}`, "L8"]]]] }
+  : { i: String(i), k: "m", tm: 900000 + Number(i), t: `Peli ${i}`, y: 2000 + (i % 25), g: gc(GENRES[i % GENRES.length]), ...(i % 5 === 0 ? { ok: 1 } : {}), p: [0, `${i}.jpg`], b: [1, `${i}.jpg`], s: [[0, `m${i}`, "L8"]] });
 
 async function setup(n, curated) {
   const rel = release();
@@ -457,7 +457,7 @@ test("nav names: only the five categories; a section the state names wrongly is 
 });
 
 test("a category section: its history first, its movies and series, Donghua inside Anime, then at most 6 genre rows (the most populated first)", async () => {
-  const anime = (i, g, k = "s") => ({ i: String(i), k, t: `Anime ${i}`, y: 2020, g: gc("Anime, " + g), p: [0, `${i}.jpg`], b: [1, `${i}.jpg`], ...(k === "s" ? { e: [[1, 1, [[0, `s${i}`, "L8"]]]] } : { s: [[0, `m${i}`, "L8"]] }) });
+  const anime = (i, g, k = "s") => ({ i: String(i), k, tm: 900000 + i, t: `Anime ${i}`, y: 2020, g: gc("Anime, " + g), p: [0, `${i}.jpg`], b: [1, `${i}.jpg`], ...(k === "s" ? { e: [[1, 1, [[0, `s${i}`, "L8"]]]] } : { s: [[0, `m${i}`, "L8"]] }) });
   const GEN = ["Acción", "Aventura", "Comedia", "Drama", "Fantasía", "Terror", "Misterio", "Romance"];
   const titles = GEN.flatMap((g, n) => range(1, 3 + (GEN.length - n)).map((j) => anime(100 * (n + 1) + j, g, j % 2 ? "s" : "m")));
   const plugin = await setup(titles);

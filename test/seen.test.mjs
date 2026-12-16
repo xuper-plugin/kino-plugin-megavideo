@@ -93,6 +93,15 @@ test("home(): Seguir viendo is the first row; a series card says T<season> · E<
   assert.deepEqual(row.items[0].badges, ["S2 · E5"]);
 });
 
+test("Seguir viendo keeps a title with no poster and no id (the other rows leave it out)", async () => {
+  const bare = { ...mv(9), t: "Sin poster" }; delete bare.p;
+  const { plugin } = await setup({ titles: [...TITLES, bare] });
+  await plugin.resolve("m:9");
+  const rows = await plugin.home();
+  assert.deepEqual(rows[0].items.map((i) => i.ref), ["m:9"]);
+  assert.ok(rows.slice(1).every((r) => !r.items.some((i) => i.ref === "m:9")));
+});
+
 test("the sections: movies shows the movies watched, series the series, a category its own titles; Seguir viendo has all of them", async () => {
   const { plugin } = await setup();
   for (const r of ["m:1", "e:21:1:1", "m:4", "e:23:1:1", "e:24:1:2"]) await plugin.resolve(r);

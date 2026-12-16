@@ -1790,8 +1790,8 @@ function exploreTree({ ex, genres, items, total, now = Date.now(), ctx }) {
       ] }
     ]
   };
-  const shown = items ? items.slice(0, ex.n) : [];
-  const body = !items ? { type: "Column", key: "exWait", mainAxisAlignment: "center", children: [{ type: "Text", key: "exWaitText", ...T("loading"), color: "muted" }], flex: 1 } : shown.length === 0 ? { type: "Text", key: "exNone", ...T("empty"), color: "muted", padding: 16 } : { type: "titleGrid", key: "exGrid", items: shown, flex: 1, onEndReached: { event: "exMore" }, done: shown.length >= Math.min(total, EX_MAX) };
+  const shown2 = items ? items.slice(0, ex.n) : [];
+  const body = !items ? { type: "Column", key: "exWait", mainAxisAlignment: "center", children: [{ type: "Text", key: "exWaitText", ...T("loading"), color: "muted" }], flex: 1 } : shown2.length === 0 ? { type: "Text", key: "exNone", ...T("empty"), color: "muted", padding: 16 } : { type: "titleGrid", key: "exGrid", items: shown2, flex: 1, onEndReached: { event: "exMore" }, done: shown2.length >= Math.min(total, EX_MAX) };
   const every = items ? [] : [{ ms: 1e3, event: "exLoad" }];
   if (ctx) return shell(ctx, { section: "explore", body: [...importingRows(ctx.state), filters, body], root: every.length ? { every } : {}, leading: "back" });
   return {
@@ -1976,6 +1976,7 @@ var MIN_GENRE = 3;
 var GET_BATCH = 500;
 var HOME_ROW = 12;
 var MIN_OK = 6;
+var ROW_SPARE = 12;
 var SLIDES = 8;
 var SLIDE_CANDIDATES = 24;
 var FAILED_KEY = "noCopy";
@@ -2043,6 +2044,8 @@ var idsOf = (m) => {
   return ids;
 };
 var genresOf2 = (m) => codesOf(m.g).map((c) => nameOf(c, isEs()));
+var hasId = (m) => Object.keys(idsOf(m)).length > 0;
+var shown = (m) => !!m.p && hasId(m);
 function card(m) {
   const tv = m.k === "s";
   return {
@@ -2103,7 +2106,7 @@ function seenSpec(hidden, kind, cats) {
   const list = seenList().filter((x) => !hidden.has(x.id));
   const badges = {};
   for (const x of list) if (x.kind === "s" && x.s != null && x.e != null) badges[x.id] = (isEs() ? "T" : "S") + `${x.s} \xB7 E${x.e}`;
-  return { id: "seen", title: "Seguir viendo", titleEn: "Continue watching", ids: list.map((x) => x.id), only: kind || "", has: cats || null, min: 1, badges };
+  return { id: "seen", title: "Seguir viendo", titleEn: "Continue watching", ids: list.map((x) => x.id), only: kind || "", has: cats || null, min: 1, badges, bare: true };
 }
 function latestBadge(m) {
   if (!m || m.k !== "s" || typeof m.e !== "string") return "";
@@ -2114,7 +2117,7 @@ function latestBadge(m) {
   }
   return best ? (isEs() ? "T" : "S") + `${best[0]} \xB7 E${best[1]}` : "";
 }
-var rowIds = (bucket, hidden) => pick(bucket, hidden, HOME_ROW, MIN_OK);
+var rowIds = (bucket, hidden) => pick(bucket, hidden, HOME_ROW + ROW_SPARE, MIN_OK);
 function genreNames(B, prefix, min = MIN_GENRE) {
   const size = (code) => {
     const [o, r] = bucketOf(B, prefix + code);
@@ -2131,10 +2134,10 @@ async function dress(specs, candidates = []) {
   const cardsOf = (ids) => ids.map((i) => byId.get(i)).filter(Boolean).map(card);
   const fits = (spec, i) => {
     const m = byId.get(i);
-    return !!m && (!spec.only || m.k === spec.only) && (!spec.has || codesOf(m.g).some((c) => spec.has.includes(c)));
+    return !!m && (spec.bare || shown(m)) && (!spec.only || m.k === spec.only) && (!spec.has || codesOf(m.g).some((c) => spec.has.includes(c)));
   };
-  const rows = specs.map(({ ids, only, has: has2, min, badges, badge: badge2, max, ...r }) => {
-    const spec = { only, has: has2 };
+  const rows = specs.map(({ ids, only, has: has2, min, badges, badge: badge2, max, bare, ...r }) => {
+    const spec = { only, has: has2, bare };
     const items = ids.filter((i) => fits(spec, i)).slice(0, max || HOME_ROW).map((i) => {
       const m = byId.get(i);
       const b = badges && badges[i] ? badges[i] : badge2 ? badge2(m) : "";
@@ -2152,7 +2155,7 @@ async function dress(specs, candidates = []) {
       }
     }
   }
-  const slides = candidates.map((i) => byId.get(i)).filter((m) => m && m.b).slice(0, SLIDES).map(card);
+  const slides = candidates.map((i) => byId.get(i)).filter((m) => m && m.b && hasId(m)).slice(0, SLIDES).map(card);
   return { rows, slides, byId };
 }
 function slideIds(bucket, hidden) {
@@ -2521,7 +2524,7 @@ function browseView(cfg2, { tab, data, recent, pending: pending2, failed, search
 }
 function resultsView(cfg2, { q, order, names, pending: pending2, found, device = "phone" }) {
   const body = [];
-  let shown = 0;
+  let shown2 = 0;
   order.forEach((repo, i) => {
     const name = [names[repo] || repo, names[repo] || repo];
     if (pending2.includes(repo)) {
@@ -2534,10 +2537,10 @@ function resultsView(cfg2, { q, order, names, pending: pending2, found, device =
       return;
     }
     if (!r.items.length) return;
-    shown++;
+    shown2++;
     body.push(rail({ items: r.items }, "found-" + i, twin4("resultsIn", "title", { name }), cfg2.imageHeaders));
   });
-  if (!pending2.length && shown === 0 && order.some((r) => {
+  if (!pending2.length && shown2 === 0 && order.some((r) => {
     const x = found.get(r);
     return x && x.ok;
   })) body.unshift({ type: "Text", key: "noResults", ...twin4("noResults") });

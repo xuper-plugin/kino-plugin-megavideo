@@ -3358,7 +3358,11 @@ function catalogImports(state, host) {
       if ((state.generation ?? 0) !== gen) fail("cancelled", "the catalog was cleared during the import");
       const before = { rows: new Map(state.rows), bytes: state.bytes };
       try {
-        const removed = catalogOp(state, "remove", { ids: [...new Set(remove)] }).count;
+        // In batches, as the app's PluginCatalogDb.bulkWrite deletes them (remove.chunked(MAX_UPSERT_BATCH), one transaction):
+        // a file may remove any number of ids (published chunks remove thousands); only a plugin's own remove call is capped.
+        const ids = [...new Set(remove)];
+        let removed = 0;
+        for (let i = 0; i < ids.length; i += CAT.maxUpsertBatch) removed += catalogOp(state, "remove", { ids: ids.slice(i, i + CAT.maxUpsertBatch) }).count;
         for (let i = 0; i < items.length; i += CAT.maxUpsertBatch) catalogOp(state, "upsert", { items: items.slice(i, i + CAT.maxUpsertBatch) });
         j.status = { state: "done", result: { upserted: items.length, removed, summary: JSON.parse(summaryText) } };
       } catch (e) {

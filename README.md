@@ -107,6 +107,9 @@ gone from the release or with a wrong hash makes the plugin read the index again
   completed with the newest unverified. A movie whose copies ALL failed on this phone (not for lack of time) is hidden for
   7 days (`noCopy` in `kino.storage`, at most 500, cleared when it plays). That error carries
   `tried: [{ url, referer, state: "dead" | "failed" | "timeout" }]` (at most 12) for Kino to report.
+- **Only what TMDB knows**: a row (the curated ones too), home() and the hero show only titles with a TMDB or an IMDb id and a
+  poster, the rule of every Home famili makes; the next titles of the list take their place (a row reads 12 more than it shows).
+  Seguir viendo keeps whatever played.
 - **Lists** (`src/catalog/lists.js`): besides `recentM`, `recentS` and `genres`, sync keeps `buckets` (`{ key: [okIds,
   restIds] }`, each part newest first and cut to 150: a row never needs more, and "ver todo" of a genre inside a category
   tab pages at most 300) and `cats` (counts, to know the tabs). "Ver todo" of a genre of a kind goes through its bucket

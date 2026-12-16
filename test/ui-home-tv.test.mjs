@@ -195,7 +195,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
 const installed = { "xuper-plugin/kino-plugin-kino-resolver": true };
 const main = { name: "main", params: {} };
-const mv = (i) => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2000, g: gc("Drama"), l: "LE", p: [0, `${i}.jpg`], b: [1, `${i}.jpg`], s: [[0, `m${i}`, "L8"]] });
+const mv = (i) => ({ i: String(i), k: "m", tm: 900000 + Number(i), t: `Peli ${i}`, y: 2000, g: gc("Drama"), l: "LE", p: [0, `${i}.jpg`], b: [1, `${i}.jpg`], s: [[0, `m${i}`, "L8"]] });
 let dir, seq = 0;
 test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-uitv-")); });
 test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
