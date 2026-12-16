@@ -1536,8 +1536,9 @@ function railNode(row, { wide = false, focus } = {}) {
   const more = row.ref ? [{
     type: "Column",
     key: key + "-more",
-    w: wide ? 240 : 120,
-    h: wide ? 160 : 200,
+    w: wide ? 240 : 200,
+    h: wide ? 160 : 120,
+    // como la tarjeta horizontal de TV (mediana ~224x126, grande ~288x162)
     radius: "medium",
     background: "surfaceVariant",
     mainAxisAlignment: "center",

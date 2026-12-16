@@ -43,7 +43,8 @@ export function railNode(row, { wide = false, focus } = {}) {
   if (!focus) return { type: "titleRail", key, title: row.title, titleEn, ...(row.ref ? { ref: row.ref } : {}), items };
   // «Ver más» es la última tarjeta de la fila, no un botón en su encabezado: desde la última tarjeta se llega con la flecha
   // derecha, sin subir (un paso menos con el control). Ancha en una fila de tarjetas anchas.
-  const more = row.ref ? [{ type: "Column", key: key + "-more", w: wide ? 240 : 120, h: wide ? 160 : 200, radius: "medium", background: "surfaceVariant",
+  const more = row.ref ? [{ type: "Column", key: key + "-more", w: wide ? 240 : 200, h: wide ? 160 : 120, // como la tarjeta horizontal de TV (mediana ~224x126, grande ~288x162)
+    radius: "medium", background: "surfaceVariant",
     mainAxisAlignment: "center", crossAxisAlignment: "center", gap: 8, onTap: { go: { browse: { ref: row.ref, title: row.title, titleEn } } }, children: [
       { type: "Icon", key: key + "-moreI", name: "arrow_forward", color: "primary" },
       { type: "Text", key: key + "-moreT", style: "label", bold: true, textAlign: "center", ...twin("Ver más", "See more") },
