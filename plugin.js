@@ -3812,6 +3812,20 @@ function withQualities(list) {
   }
   return out;
 }
+var PARALLEL = 3;
+function firstThatPlays(wave, failed, tried) {
+  return new Promise((done, fail3) => {
+    let left = wave.length;
+    for (const sv of wave) {
+      tryCopy(sv).then((r) => {
+        if (r.stream) return done({ sv, stream: r.stream });
+        failed.add(sv);
+        tried.push({ url: sv[0], referer: sv[4] || null, state: r.state });
+        if (--left === 0) done(null);
+      }, fail3);
+    }
+  });
+}
 async function play(sv) {
   const r = await tryCopy(sv);
   if (r.stream) return r.stream;
@@ -3874,18 +3888,17 @@ async function resolve(ref) {
   const failed = /* @__PURE__ */ new Set();
   const tried = [];
   const most = Math.min(list.length, MAX_TRIES);
-  for (let i = 0; i < most && Date.now() - started < TRY_BUDGET_MS; i++) {
-    const r = await tryCopy(list[i]);
-    if (!r.stream) {
-      failed.add(list[i]);
-      tried.push({ url: list[i][0], referer: list[i][4] || null, state: r.state });
-      continue;
-    }
+  for (let i = 0; i < most && Date.now() - started < TRY_BUDGET_MS; ) {
+    let n = 1;
+    while (n < PARALLEL && i + n < most && list[i + n][1] === list[i][1]) n++;
+    const won = await firstThatPlays(list.slice(i, i + n), failed, tried);
+    i += n;
+    if (!won) continue;
     if (p.kind === "m") forgetFailed(p.id);
     noteSeen(p);
-    const rest = list.filter((_, j) => j !== i);
+    const rest = list.filter((sv) => sv !== won.sv);
     const order = [...rest.filter((sv) => !failed.has(sv)), ...rest.filter((sv) => failed.has(sv))];
-    return { ...r.stream, label: r.stream.label || label(list[i]), alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
+    return { ...won.stream, label: won.stream.label || label(won.sv), alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
   }
   const allDead = tried.length === list.length && tried.every((x) => x.state === "dead") && p.kind === "m";
   throw await noCopy(s, t0, tried.slice(0, TRIED_MAX), (online) => {

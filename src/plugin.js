@@ -443,6 +443,26 @@ function withQualities(list) {
   return out;
 }
 
+const PARALLEL = 3; // copies of one language asked at once (the resolver allows 30 calls in 10 s)
+
+/**
+ * The first of [wave]'s copies that plays, as { sv, stream }, without waiting for the slower ones; null once every one has
+ * failed, each added to [failed] and [tried]. Only a missing resolver rejects.
+ */
+function firstThatPlays(wave, failed, tried) {
+  return new Promise((done, fail) => {
+    let left = wave.length;
+    for (const sv of wave) {
+      tryCopy(sv).then((r) => {
+        if (r.stream) return done({ sv, stream: r.stream });
+        failed.add(sv);
+        tried.push({ url: sv[0], referer: sv[4] || null, state: r.state });
+        if (--left === 0) done(null);
+      }, fail);
+    }
+  });
+}
+
 /** One copy's stream; throws when it does not play. */
 async function play(sv) {
   const r = await tryCopy(sv);
@@ -505,16 +525,21 @@ export async function resolve(ref) {
   const failed = new Set();
   const tried = [];
   const most = Math.min(list.length, MAX_TRIES);
-  for (let i = 0; i < most && Date.now() - started < TRY_BUDGET_MS; i++) {
-    const r = await tryCopy(list[i]);
-    if (!r.stream) { failed.add(list[i]); tried.push({ url: list[i][0], referer: list[i][4] || null, state: r.state }); continue; }
+  for (let i = 0; i < most && Date.now() - started < TRY_BUDGET_MS;) {
+    // the next copies of the same language are asked at once: one slow host (Voe's proof of work can take the resolver's
+    // whole 10 s) no longer uses up the time the others needed
+    let n = 1;
+    while (n < PARALLEL && i + n < most && list[i + n][1] === list[i][1]) n++;
+    const won = await firstThatPlays(list.slice(i, i + n), failed, tried);
+    i += n;
+    if (!won) continue;
     if (p.kind === "m") forgetFailed(p.id);
     noteSeen(p);
     // the copies that failed here go last, so Kino does not try known-dead ones first
-    const rest = list.filter((_, j) => j !== i);
+    const rest = list.filter((sv) => sv !== won.sv);
     const order = [...rest.filter((sv) => !failed.has(sv)), ...rest.filter((sv) => failed.has(sv))];
     // the copy that plays gets its name too: without it Kino shows "Opción 1" next to the named alternatives
-    return { ...r.stream, label: r.stream.label || label(list[i]), alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
+    return { ...won.stream, label: won.stream.label || label(won.sv), alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
   }
   // every copy of the title was tried and each one answered dead (never a timeout, the network, a limit), and this resolve
   // proved the phone is online (the index read worked): only then it hides the movie for a week. Offline, the resolver too
