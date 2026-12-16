@@ -215,7 +215,7 @@ test("readFile: verifies, decrypts, unzips; a changed byte is bad_hash without d
   const s = sealed(base, key);
   let served = s.body;
   const index = { schema: 1, cipher: "aes-256-gcm", head: 10, base: { id: 1 } };
-  const fetchImpl = async (url) => String(url).endsWith("index.json")
+  const fetchImpl = async (url) => String(url).startsWith("https://raw.githubusercontent.com/") ? new Response("not in this fake", { status: 404 }) : String(url).endsWith("index.json")
     ? new Response(JSON.stringify(index), { status: 200, headers: { "content-type": "application/json" } })
     : new Response(served, { status: 200, headers: { "content-type": "application/octet-stream" } });
   const { kino } = createKino(manifest, { fetchImpl });
@@ -261,12 +261,13 @@ test("the index is read with an 8 s timeout and a file with 15 s at most (a step
   const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
   const key = randomBytes(32);
   const s = sealed(base, key);
-  const fetchImpl = async (url) => String(url).endsWith("index.json")
+  const fetchImpl = async (url) => String(url).startsWith("https://raw.githubusercontent.com/") ? new Response("not in this fake", { status: 404 }) : String(url).endsWith("index.json")
     ? new Response(JSON.stringify({ base: { id: 1 } }), { status: 200, headers: { "content-type": "application/json" } })
     : new Response(s.body, { status: 200, headers: { "content-type": "application/octet-stream" } });
   const { kino } = createKino(manifest, { fetchImpl });
   const asked = [];
-  globalThis.kino = { ...kino, fetch: (url, o) => { asked.push([String(url).split("/").pop(), o && o.timeoutMs]); return kino.fetch(url, o); } };
+  // the Release reads only (fetchRelease tries the `data` copy by raw first, with its own short limit: not served here)
+  globalThis.kino = { ...kino, fetch: (url, o) => { if (!String(url).startsWith("https://raw.githubusercontent.com/")) asked.push([String(url).split("/").pop(), o && o.timeoutMs]); return kino.fetch(url, o); } };
   try {
     await fetchIndex();
     await fetchIndex({ timeoutMs: 4000 });

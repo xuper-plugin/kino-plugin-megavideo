@@ -371,7 +371,8 @@ test("a catch-up tick reads the index at most once, even with a read owed and th
   const state = (await tickUntilReady((await open()).state)).state;
   kino.storage.set("refreshDue", "1");
   let reads = 0;
-  globalThis.kino = { ...kino, fetch: async (u, o) => { if (String(u).endsWith("index.json")) { reads++; throw Object.assign(new Error("timeout"), { code: "timeout" }); } return kino.fetch(u, o); } };
+  globalThis.kino = { ...kino, fetch: async (u, o) => { if (String(u).startsWith("https://raw.githubusercontent.com/")) return kino.fetch(u, o); // the raw try: not a read of the Release
+    if (String(u).endsWith("index.json")) { reads++; throw Object.assign(new Error("timeout"), { code: "timeout" }); } return kino.fetch(u, o); } };
   await screenEvent({ name: "catchUp", state, route: main, device: "phone" });
   assert.equal(reads, 1);
   assert.ok(rel);

@@ -10,6 +10,31 @@ function fail(code, message) {
 /** The schema-2 index (files in Kino's import format, for kino.catalog.importFile): the asset beside index.json. */
 export const INDEX_V2_URL = INDEX_URL.replace(/index\.json$/, "index-v2.json");
 
+// The files famili also publishes on each repo's `data` branch, served by raw.githubusercontent.com: no github.com 302 (it took
+// 4-7 s in Kino; raw answers in ~0,06 s). The content-named parts and chunks are not there: they go straight to the Release.
+const DATA_FILES = /^(index(-v2)?\.json|home-[0-9a-f]{6,64}\.json\.gz\.enc|home-screen\.json\.gz|colecciones\.json\.gz|live-[a-z]+\.json\.gz)$/;
+const RAW_TIMEOUT_MS = 3000;
+/** The raw.githubusercontent.com copy (`data` branch) of one of this account's Release assets, or null when it has none. */
+export function rawOf(url) {
+  const m = /^https:\/\/github\.com\/xuper-plugin\/([A-Za-z0-9._-]+)\/releases\/download\/[^/]+\/([^/?#]+)$/.exec(String(url));
+  return m && DATA_FILES.test(m[2]) ? `https://raw.githubusercontent.com/xuper-plugin/${m[1]}/data/${m[2]}` : null;
+}
+/**
+ * kino.fetch of a Release asset: its `data` copy by raw first (a short limit), the Release when raw fails, is slow or
+ * answers anything but 2xx (a 404 while raw's 5-minute cache still has the old branch). Never throws more than kino.fetch.
+ */
+export async function fetchRelease(url, opts = {}) {
+  const raw = rawOf(url);
+  if (!raw) return kino.fetch(url, opts);
+  const t0 = Date.now();
+  const t = Math.min(RAW_TIMEOUT_MS, Math.floor((opts.timeoutMs || RAW_TIMEOUT_MS * 2) / 2));
+  try { const r = await kino.fetch(raw, { ...opts, timeoutMs: t }); if (r.ok) return r; } catch { /* the Release next */ }
+  if (!opts.timeoutMs) return kino.fetch(url, opts);
+  // the Release gets what is left of the caller's limit (a step still ends inside Kino's 20 s), in tenths of a second
+  const left = Math.min(opts.timeoutMs, Math.ceil((opts.timeoutMs - (Date.now() - t0)) / 100) * 100);
+  return kino.fetch(url, { ...opts, timeoutMs: Math.max(1000, left) });
+}
+
 export const INDEX_TIMEOUT_MS = 8000;
 export const FILE_TIMEOUT_MS = 15000; // a step (index, download, open) has to fail cleanly inside Kino's 20 s
 
@@ -19,7 +44,7 @@ export const FILE_TIMEOUT_MS = 15000; // a step (index, download, open) has to f
  */
 export async function fetchIndex({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
   try {
-    const r = await kino.fetch(INDEX_URL, { timeoutMs: Math.min(INDEX_TIMEOUT_MS, timeoutMs) });
+    const r = await fetchRelease(INDEX_URL, { timeoutMs: Math.min(INDEX_TIMEOUT_MS, timeoutMs) });
     if (!r.ok) return null;
     const ix = r.json();
     return ix && typeof ix === "object" && ix.base ? ix : null;
@@ -31,7 +56,7 @@ export async function fetchIndex({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
 /** The schema-2 index, or null when there is none (not published yet, or unreadable): the caller falls back to index.json. */
 export async function fetchIndexV2({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
   try {
-    const r = await kino.fetch(INDEX_V2_URL, { timeoutMs: Math.min(INDEX_TIMEOUT_MS, timeoutMs) });
+    const r = await fetchRelease(INDEX_V2_URL, { timeoutMs: Math.min(INDEX_TIMEOUT_MS, timeoutMs) });
     if (!r.ok) return null;
     const ix = r.json();
     return ix && typeof ix === "object" && ix.schema === 2 && ix.base ? ix : null;
@@ -47,7 +72,7 @@ export async function fetchIndexV2({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
  * @param {{timeoutMs?:number}} [opts] timeoutMs: at most FILE_TIMEOUT_MS.
  */
 export async function fetchFile(file, { timeoutMs = FILE_TIMEOUT_MS } = {}) {
-  const r = await kino.fetch(file.url, { timeoutMs: Math.min(FILE_TIMEOUT_MS, timeoutMs) });
+  const r = await fetchRelease(file.url, { timeoutMs: Math.min(FILE_TIMEOUT_MS, timeoutMs) });
   if (!r.ok) throw Object.assign(fail("download_failed", "download_failed " + r.status), { status: r.status });
   return r.base64();
 }

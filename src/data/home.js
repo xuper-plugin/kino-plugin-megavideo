@@ -1,6 +1,7 @@
 // What the Cine home draws, read from the local catalog: the rows (history, curated, newest, categories), the newest titles with a
 // backdrop (the hero's fallback) and each lead title's first genre. The screen is a pure view, so the data is loaded by an event
 // (loadHome), kept in memory and as a copy in kino.storage, and read back synchronously (readHome).
+import { fetchRelease } from "../catalog/release.js";
 import { CATS, merge, langsOf } from "../catalog/lists.js";
 import { status } from "../catalog/sync.js";
 import { isCat, nameOf, codesOf } from "../genres.js";
@@ -116,7 +117,7 @@ export async function loadHome() {
 export async function fetchPreHome() {
   if (readHome()) return true;
   try {
-    const r = await kino.fetch(PRE_URL, { timeoutMs: PRE_TIMEOUT_MS });
+    const r = await fetchRelease(PRE_URL, { timeoutMs: PRE_TIMEOUT_MS });
     if (!r.ok) return false;
     const d = JSON.parse(kino.crypto.gunzip(r.base64()));
     if (!d || !Array.isArray(d.rows) || !Array.isArray(d.fresh) || !d.rows.length) return false;

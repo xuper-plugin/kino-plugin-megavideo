@@ -6,11 +6,31 @@ function fail(code, message) {
   return Object.assign(new Error(message || code), { code });
 }
 var INDEX_V2_URL = INDEX_URL.replace(/index\.json$/, "index-v2.json");
+var DATA_FILES = /^(index(-v2)?\.json|home-[0-9a-f]{6,64}\.json\.gz\.enc|home-screen\.json\.gz|colecciones\.json\.gz|live-[a-z]+\.json\.gz)$/;
+var RAW_TIMEOUT_MS = 3e3;
+function rawOf(url) {
+  const m = /^https:\/\/github\.com\/xuper-plugin\/([A-Za-z0-9._-]+)\/releases\/download\/[^/]+\/([^/?#]+)$/.exec(String(url));
+  return m && DATA_FILES.test(m[2]) ? `https://raw.githubusercontent.com/xuper-plugin/${m[1]}/data/${m[2]}` : null;
+}
+async function fetchRelease(url, opts = {}) {
+  const raw = rawOf(url);
+  if (!raw) return kino.fetch(url, opts);
+  const t0 = Date.now();
+  const t2 = Math.min(RAW_TIMEOUT_MS, Math.floor((opts.timeoutMs || RAW_TIMEOUT_MS * 2) / 2));
+  try {
+    const r = await kino.fetch(raw, { ...opts, timeoutMs: t2 });
+    if (r.ok) return r;
+  } catch {
+  }
+  if (!opts.timeoutMs) return kino.fetch(url, opts);
+  const left = Math.min(opts.timeoutMs, Math.ceil((opts.timeoutMs - (Date.now() - t0)) / 100) * 100);
+  return kino.fetch(url, { ...opts, timeoutMs: Math.max(1e3, left) });
+}
 var INDEX_TIMEOUT_MS = 8e3;
 var FILE_TIMEOUT_MS = 15e3;
 async function fetchIndex({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
   try {
-    const r = await kino.fetch(INDEX_URL, { timeoutMs: Math.min(INDEX_TIMEOUT_MS, timeoutMs) });
+    const r = await fetchRelease(INDEX_URL, { timeoutMs: Math.min(INDEX_TIMEOUT_MS, timeoutMs) });
     if (!r.ok) return null;
     const ix = r.json();
     return ix && typeof ix === "object" && ix.base ? ix : null;
@@ -20,7 +40,7 @@ async function fetchIndex({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
 }
 async function fetchIndexV2({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
   try {
-    const r = await kino.fetch(INDEX_V2_URL, { timeoutMs: Math.min(INDEX_TIMEOUT_MS, timeoutMs) });
+    const r = await fetchRelease(INDEX_V2_URL, { timeoutMs: Math.min(INDEX_TIMEOUT_MS, timeoutMs) });
     if (!r.ok) return null;
     const ix = r.json();
     return ix && typeof ix === "object" && ix.schema === 2 && ix.base ? ix : null;
@@ -29,7 +49,7 @@ async function fetchIndexV2({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
   }
 }
 async function fetchFile(file, { timeoutMs = FILE_TIMEOUT_MS } = {}) {
-  const r = await kino.fetch(file.url, { timeoutMs: Math.min(FILE_TIMEOUT_MS, timeoutMs) });
+  const r = await fetchRelease(file.url, { timeoutMs: Math.min(FILE_TIMEOUT_MS, timeoutMs) });
   if (!r.ok) throw Object.assign(fail("download_failed", "download_failed " + r.status), { status: r.status });
   return r.base64();
 }
@@ -3308,7 +3328,7 @@ async function loadHome() {
 async function fetchPreHome() {
   if (readHome2()) return true;
   try {
-    const r = await kino.fetch(PRE_URL, { timeoutMs: PRE_TIMEOUT_MS });
+    const r = await fetchRelease(PRE_URL, { timeoutMs: PRE_TIMEOUT_MS });
     if (!r.ok) return false;
     const d = JSON.parse(kino.crypto.gunzip(r.base64()));
     if (!d || !Array.isArray(d.rows) || !Array.isArray(d.fresh) || !d.rows.length) return false;

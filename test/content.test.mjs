@@ -248,7 +248,7 @@ test("resolve: index read with a 4 s limit while there is time; after ~13 s it i
   Date.now = () => clock;
   const asked = [];
   const k = globalThis.kino;
-  globalThis.kino = { ...k, fetch: (u, o) => { asked.push(o && o.timeoutMs); return k.fetch(u, o); },
+  globalThis.kino = { ...k, fetch: (u, o) => { if (!String(u).startsWith("https://raw.githubusercontent.com/")) asked.push(o && o.timeoutMs); return k.fetch(u, o); },
     plugins: { call: async () => { clock += 7000; throw Object.assign(new Error("slow"), { code: "timeout" }); } } };
   try {
     await assert.rejects(resolve("m:1"), (e) => e.code === "not_found" && e.userMessage === "Este título no tiene una copia que cargue ahora.");

@@ -503,7 +503,8 @@ test("a file download gets the time left of the step (17 s from its start), neve
   let extra = 0;
   Date.now = () => real() + extra;
   const asked = [];
-  globalThis.kino = { ...k, fetch: async (url, o) => { const name = String(url).split("/").pop(); asked.push([name, o.timeoutMs]); if (name === "index.json") extra += 8000; return k.fetch(url, o); } };
+  globalThis.kino = { ...k, fetch: async (url, o) => { if (String(url).startsWith("https://raw.githubusercontent.com/")) return k.fetch(url, o); // the raw try (404 in this fake)
+    const name = String(url).split("/").pop(); asked.push([name, o.timeoutMs]); if (name === "index.json") extra += 8000; return k.fetch(url, o); } };
   try { await step(SMALL); } finally { Date.now = real; }
   assert.equal(asked[0][1], 8000);
   assert.ok(asked[1][1] <= 9000 && asked[1][1] >= 8500, "the part gets what is left: " + asked[1][1]);

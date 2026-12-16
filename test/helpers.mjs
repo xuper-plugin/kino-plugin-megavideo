@@ -21,6 +21,8 @@ export function release() {
   let fetches = {};
   let index = null;
   const fetchImpl = async (url) => {
+    // the `data` copy by raw (src/catalog/release.js fetchRelease): not in this fake, so every read falls back to the Release
+    if (String(url).startsWith("https://raw.githubusercontent.com/")) return new Response("not in this fake", { status: 404 });
     const name = String(url).slice(REL.length);
     fetches[name] = (fetches[name] || 0) + 1;
     if (name === "index.json") return new Response(JSON.stringify(index), { status: 200, headers: { "content-type": "application/json" } });
