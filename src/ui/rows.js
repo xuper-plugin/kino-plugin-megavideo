@@ -43,12 +43,11 @@ export function railNode(row, { wide = false, focus } = {}) {
   if (!focus) return { type: "titleRail", key, title: row.title, titleEn, ...(row.ref ? { ref: row.ref } : {}), items };
   // «Ver más» es la última tarjeta de la fila, no un botón en su encabezado: desde la última tarjeta se llega con la flecha
   // derecha, sin subir (un paso menos con el control). Ancha en una fila de tarjetas anchas.
-  const more = row.ref ? [{ type: "Column", key: key + "-more", w: wide ? 240 : 200, h: wide ? 160 : 120, // como la tarjeta horizontal de TV (mediana ~224x126, grande ~288x162)
-    radius: "medium", background: "surfaceVariant",
-    mainAxisAlignment: "center", crossAxisAlignment: "center", gap: 8, onTap: { go: { browse: { ref: row.ref, title: row.title, titleEn } } }, children: [
-      { type: "Icon", key: key + "-moreI", name: "arrow_forward", color: "primary" },
-      { type: "Text", key: key + "-moreT", style: "label", bold: true, textAlign: "center", ...twin("Ver más", "See more") },
-    ] }] : [];
+  // Es un titleCard de Kino con arte propio (assets/ de este repo): toma el tamaño y la forma de las demás (póster u horizontal,
+  // según lo que eligió la persona en Ajustes › Inicio).
+  const ART = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-megavideo/main/assets/";
+  const more = row.ref ? [{ type: "titleCard", key: key + "-more", size: wide ? "large" : "medium", onTap: { go: { browse: { ref: row.ref, title: row.title, titleEn } } },
+    item: { id: key + "-more", ref: key + "-more", title: "Ver más", kind: "movie", poster: ART + "more-poster.png", backdrop: ART + "more-backdrop.png" } }] : [];
   return { type: "Column", key, gap: 8, children: [
     { type: "Text", key: key + "-title", style: "h5", bold: true, ...twin(row.title, titleEn) },
     { type: "SingleChildScrollView", key: key + "-row", direction: "horizontal", gap: 12, children: [

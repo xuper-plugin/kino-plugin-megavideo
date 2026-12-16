@@ -1533,22 +1533,13 @@ function railNode(row, { wide = false, focus } = {}) {
   const key = "rail-" + slug(row.id);
   const titleEn = row.titleEn || row.title;
   if (!focus) return { type: "titleRail", key, title: row.title, titleEn, ...row.ref ? { ref: row.ref } : {}, items };
+  const ART = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-megavideo/main/assets/";
   const more = row.ref ? [{
-    type: "Column",
+    type: "titleCard",
     key: key + "-more",
-    w: wide ? 240 : 200,
-    h: wide ? 160 : 120,
-    // como la tarjeta horizontal de TV (mediana ~224x126, grande ~288x162)
-    radius: "medium",
-    background: "surfaceVariant",
-    mainAxisAlignment: "center",
-    crossAxisAlignment: "center",
-    gap: 8,
+    size: wide ? "large" : "medium",
     onTap: { go: { browse: { ref: row.ref, title: row.title, titleEn } } },
-    children: [
-      { type: "Icon", key: key + "-moreI", name: "arrow_forward", color: "primary" },
-      { type: "Text", key: key + "-moreT", style: "label", bold: true, textAlign: "center", ...twin3("Ver m\xE1s", "See more") }
-    ]
+    item: { id: key + "-more", ref: key + "-more", title: "Ver m\xE1s", kind: "movie", poster: ART + "more-poster.png", backdrop: ART + "more-backdrop.png" }
   }] : [];
   return { type: "Column", key, gap: 8, children: [
     { type: "Text", key: key + "-title", style: "h5", bold: true, ...twin3(row.title, titleEn) },

@@ -35,7 +35,7 @@ const full = () => ({
 const check = (tree) => checkScreenTree(tree, "es", undefined, { apiVersion: 35 });
 const SLOTS = ["backdrop", "title", "subtitle"];
 /** The cards of a TV home: with focusDetails they are titleCard nodes (an item with the node's focusData), else a titleRail's items. */
-const cards = (tree) => [...nodes(tree).filter((n) => n.type === "titleCard").map((n) => ({ ...n.item, focusData: n.focusData })), ...nodes(tree).filter((n) => n.type === "titleRail").flatMap((r) => r.items)];
+const cards = (tree) => [...nodes(tree).filter((n) => n.type === "titleCard" && !n.key.endsWith("-more")).map((n) => ({ ...n.item, focusData: n.focusData })), ...nodes(tree).filter((n) => n.type === "titleRail").flatMap((r) => r.items)];
 
 for (const [label, caps] of [["caps on", ON], ["caps off", null], ["only focusDetails", ["focusDetails"]], ["only immersive", ["immersive"]]]) {
   test(`tvHomeView, ${label}: valid tree, no drops, within the limits and Kino's depth with room to spare`, () => {
@@ -270,7 +270,7 @@ test("the backdrop slot is always there with focusDetails: the first backdrop of
 test("with focusDetails no row that drives the slots is a titleRail (its items are no nodes); every card is a focusable titleCard node with focusData; without it Kino's titleRail stays", () => {
   const on = nodes(tvHomeView(ctx(ON), full()));
   assert.equal(on.filter((n) => n.type === "titleRail" || n.type === "titleGrid").length, 0);
-  const cs = on.filter((n) => n.type === "titleCard");
+  const cs = on.filter((n) => n.type === "titleCard" && !n.key.endsWith("-more")); // «Ver más» opens the row: no focusData
   assert.ok(cs.length >= 30, "cards " + cs.length);
   for (const c of cs) {
     const f = c.focusData;
@@ -285,6 +285,8 @@ test("with focusDetails no row that drives the slots is a titleRail (its items a
   const withMore = scrolls.filter((r) => { const last = r.children[r.children.length - 1]; return last.key.endsWith("-more") && last.onTap.go.browse.ref; });
   assert.ok(withMore.length >= 1, "Ver más at the end of a row");
   assert.ok(!on.some((n) => n.type === "TextButton" && n.key && n.key.endsWith("-more")), "no Ver todo button in a heading");
+  for (const r of scrolls) { const last = r.children[r.children.length - 1];
+    if (last.key.endsWith("-more") && last.type !== "Column" && last.item) assert.match(last.item.backdrop, /\/assets\/more-backdrop\.png$/, "Ver más: a titleCard with its own art, shaped like its neighbours"); }
   const off = nodes(tvHomeView(ctx(null), full()));
   assert.ok(off.filter((n) => n.type === "titleRail").length >= 5 && !off.some((n) => n.type === "titleCard"));
 });
