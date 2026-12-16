@@ -80,6 +80,7 @@ function setup({ index = indexV2(), native = true, polls = 1, script = {}, v2 = 
       return { state: "done", result: { upserted: j.f.doc.upsert.length, removed: 0, summary: j.f.doc.summary } };
     },
   };
+  catalog.importFile.__mock = true;
   if (!native) delete catalog.importFile;
   globalThis.kino = { ...kino, catalog };
   return { rel, kino: globalThis.kino, starts, polled, jobs, pub, republish };

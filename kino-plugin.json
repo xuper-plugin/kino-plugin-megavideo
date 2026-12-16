@@ -1,7 +1,7 @@
 {
   "id": "megavideo",
   "name": "MegaVideo",
-  "version": "0.5.33",
+  "version": "0.5.34",
   "telemetry": true,
   "apiVersion": 35,
   "entry": "plugin.js",
@@ -31,7 +31,8 @@
     "github.com",
     "release-assets.githubusercontent.com",
     "objects.githubusercontent.com",
-    "image.tmdb.org"
+    "image.tmdb.org",
+    "imdb-video.media-imdb.com"
   ],
   "streamHosts": "any",
   "fetchHosts": "any",
@@ -119,6 +120,14 @@
         "resolve",
         "rank"
       ]
+    },
+    "imdb": {
+      "repo": "kinotvapp/kino-plugin-imdb-api",
+      "door": "imdb",
+      "calls": [
+        "fromTmdb",
+        "trailer"
+      ]
     }
   },
   "secrets": {
@@ -128,11 +137,19 @@
       "encoding": "hex"
     }
   },
+  "bundles": [
+    "xuper-plugin/kino-plugin-kino-resolver",
+    "kinotvapp/kino-plugin-imdb-api"
+  ],
+  "enhancements": {
+    "40": {
+      "capabilities": [
+        "trailer"
+      ]
+    }
+  },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "a57128d327e293a802337653c2eacf639afe578d516bb038201b0ae9c716305ad75c81b2bc17fafa2f0c834b301bac8dbbdf148167f401f8a18c8df475d9da0f"
-  },
-  "bundles": [
-    "xuper-plugin/kino-plugin-kino-resolver"
-  ]
+    "value": "d0dcac570a13fdfcc1f9fb085bc2c5b92007544cb69b6c5cf726906d2ae622c27974a6ea42b3e5ac07f6b1d8e08c7b206ab56b026933f53dabcb5513f666970b"
+  }
 }

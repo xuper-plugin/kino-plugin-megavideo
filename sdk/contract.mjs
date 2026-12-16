@@ -348,14 +348,19 @@ export function applyImageThemeGoOf(v, allowData, bad) {
     outImage = { url: image.url };
   } else {
     if (!allowData) { bad("image.data is accepted only in the answer to a press, not in a node's own action"); return null; }
-    if (typeof image.mime !== "string" || !A.mimes.includes(image.mime)) { bad(`image.mime must be ${A.mimes.join(", ")}`); return null; }
     if (typeof image.data !== "string") { bad("image.data must be base64 text"); return null; }
+    // A `data:image/<type>;base64,` prefix carries the mime; an explicit mime must agree with it.
+    const prefixed = /^data:([a-z]+\/[a-z0-9.+-]+);base64,/.exec(image.data);
+    const text = prefixed ? image.data.slice(prefixed[0].length) : image.data;
+    if (prefixed && Object.hasOwn(image, "mime") && image.mime !== prefixed[1]) { bad("image.mime does not match the data: prefix"); return null; }
+    const mime = prefixed ? prefixed[1] : image.mime;
+    if (typeof mime !== "string" || !A.mimes.includes(mime)) { bad(`image.mime must be ${A.mimes.join(", ")}`); return null; }
     // Rejected before decoding what could not fit: base64 is 4 characters per 3 bytes.
-    if (image.data.length > Math.floor((A.maxDataBytes + 2) / 3) * 4) { bad(`image.data is over ${A.maxDataBytes} bytes`); return null; }
-    const size = base64Size(image.data);
+    if (text.length > Math.floor((A.maxDataBytes + 2) / 3) * 4) { bad(`image.data is over ${A.maxDataBytes} bytes`); return null; }
+    const size = base64Size(text);
     if (size === null || size === 0) { bad("image.data is not base64"); return null; }
     if (size > A.maxDataBytes) { bad(`image.data is over ${A.maxDataBytes} bytes`); return null; }
-    outImage = { data: image.data, mime: image.mime };
+    outImage = { data: text, mime };
   }
   let fit = A.defaultFit;
   if (v.fit !== undefined && v.fit !== null) {
@@ -372,10 +377,12 @@ export function applyImageThemeGoOf(v, allowData, bad) {
     const roles = Object.keys(contract.manifest.appThemes.tokens).filter((t) => t.startsWith("colors.")).map((t) => t.slice(7));
     const colors = {};
     const pattern = new RegExp(A.colorPattern);
+    if (Object.hasOwn(v.colors, "primary") && Object.hasOwn(v.colors, "accent")) { bad("colors: primary is accent: give one"); return null; }
     for (const key of Object.keys(v.colors)) {
-      if (!roles.includes(key)) { bad(`colors.${key.slice(0, 40)} is not a colour role`); return null; }
+      const role = key === "primary" ? "accent" : key; // `primary` is the common name for the accent colour
+      if (!roles.includes(role)) { bad(`colors.${key.slice(0, 40)} is not a colour role`); return null; }
       if (typeof v.colors[key] !== "string" || !pattern.test(v.colors[key])) { bad(`colors.${key} must look like #RRGGBB`); return null; }
-      colors[key] = v.colors[key];
+      colors[role] = v.colors[key];
     }
     if (Object.keys(colors).length > 0) out.colors = colors;
   }
@@ -889,6 +896,21 @@ function validateManifestObject(o, { knownPermissions = contract.permissions } =
       if (!seen.has(repo.toLowerCase())) { seen.add(repo.toLowerCase()); bundles.push(repo); }
     }
   }
+  // "bundleVersions" (apiVersion 31, contract.manifest.bundleVersions): owner/name -> minimum version of a bundled plugin; a key not in bundles is ignored.
+  const bv = m.bundleVersions;
+  let bundleVersions = {};
+  if (o.bundleVersions !== undefined && o.bundleVersions !== null) {
+    if (typeof o.bundleVersions !== "object" || Array.isArray(o.bundleVersions)) return bad("bundleVersions", bv.badMessage);
+    if (o.apiVersion < bv.apiVersion) return bad("bundleVersions", bv.apiMessage);
+    const entries = Object.entries(o.bundleVersions);
+    if (entries.length > bv.max) return bad("bundleVersions", bv.badMessage);
+    for (const [key, min] of entries) {
+      const repo = bareRepoOf(key, bv.maxRepoChars);
+      if (repo === null || typeof min !== "string" || !SEMVER.test(min)) return bad("bundleVersions", bv.badMessage);
+      const declared = bundles.find((b) => b.toLowerCase() === repo.toLowerCase());
+      if (declared !== undefined) bundleVersions[declared] = min;
+    }
+  }
   // "catalogOnly": true (Kino 0.9.54, additive: valid at every apiVersion, ignored by older apps) lists titles and plays none:
   // `resolve` is not required, one of its own atLeastOneOf is, and nothing that only serves playback may be declared.
   const co = m.catalogOnly;
@@ -1138,7 +1160,9 @@ function validateManifestObject(o, { knownPermissions = contract.permissions } =
         elements.push({ id: e.id, kind: e.kind, mode: e.mode });
       }
       if (new Set(elements.map((e) => e.id)).size !== elements.length) return bad("slot", P.duplicateIdMessage);
-      slot = { elements, hasFixed: elements.some((e) => e.mode === "fixed") };
+      // apiVersion 38: where it is drawn; absent, empty or only unknown values mean the TV, duplicates collapse.
+      const known = o.apiVersion >= P.surfaces.apiVersion && Array.isArray(o.slot.surfaces) ? [...new Set(o.slot.surfaces.filter((v) => P.surfaces.values.includes(v)))] : [];
+      slot = { elements, hasFixed: elements.some((e) => e.mode === "fixed"), surfaces: known.length ? known : [...P.surfaces.default] };
     }
   }
   // apiVersion 20: the screen routes other plugins' cards may open (PluginManifest.kt openFromRoutes). They are this plugin's own
@@ -1306,6 +1330,7 @@ function validateManifestObject(o, { knownPermissions = contract.permissions } =
   if (recommends.length) out.recommends = recommends; else delete out.recommends;
   // The parsed `bundles` (apiVersion 31), as written; none when it declares none.
   if (bundles.length) out.bundles = bundles; else delete out.bundles;
+  if (Object.keys(bundleVersions).length) out.bundleVersions = bundleVersions; else delete out.bundleVersions;
   // Task 8q: the parsed jobs (labels scrubbed, options sorted); none below apiVersion 14 or without `schedule`.
   if (o.apiVersion >= contract.kinoJobs.apiVersion) out.jobs = jobs; else delete out.jobs;
   // apiVersion 15: the parsed `pluginStore` block ({ mode, name }); none without the capability.
@@ -2079,11 +2104,11 @@ function items(list, max, ctx, drop) {
  * The app's PluginOutput.screenItems: the items of a plugin screen's title components (apiVersion 14 allows every item
  * kind and `adult`), read by the same item parser as `home` rows, with its drop lines; at most [max].
  */
-export function screenItems(list, max, drop, allowSeries = true, allowOrigin = false) {
+export function screenItems(list, max, drop, allowSeries = true, allowOrigin = false, imageRefs = false) {
   // A poster or backdrop follows the Home rule (imageVerdict: http or https on a public host, never the home network), so an IPTV
   // panel's http channel logo shows (additive, contract.manifest.screen.httpImages; https only before); a refused one is blank and
   // Kino's placeholder shows. The node's headers never go with an http picture.
-  return items(list, max, { allowSeries, allowLive: true, allowAudio: true, allowAdult: true, servers: [], allowOrigin }, drop);
+  return items(list, max, { allowSeries, allowLive: true, allowAudio: true, allowAdult: true, servers: [], allowOrigin, imageRefs }, drop);
 }
 
 /**
@@ -2296,6 +2321,11 @@ function homeWidgetAnswer(value, drop, manifest) {
       image = widgetImage(e.image, manifest.hosts ?? []);
       if (image === null) return no("image must be an https picture on a host the plugin declares");
     }
+    let backdrop = null;
+    if ("backdrop" in e) {
+      backdrop = widgetImage(e.backdrop, manifest.hosts ?? []);
+      if (backdrop === null) return no("backdrop must be an https picture on a host the plugin declares");
+    }
     let id = `w${i}`;
     if ("id" in e) {
       if (typeof e.id !== "string" || !idRule.test(e.id)) return no("id is not a card id");
@@ -2303,7 +2333,7 @@ function homeWidgetAnswer(value, drop, manifest) {
     }
     if (seen.has(id)) return;
     seen.add(id);
-    items.push({ title: t, ...(subtitle !== null ? { subtitle } : {}), ...(image !== null ? { image } : {}), ref: e.ref, kind: e.kind, id });
+    items.push({ title: t, ...(subtitle !== null ? { subtitle } : {}), ...(image !== null ? { image } : {}), ref: e.ref, kind: e.kind, id, ...(backdrop !== null ? { backdrop } : {}) });
   });
   if (!items.length) drop("widget: no item holds");
   return { title, items };
@@ -2573,6 +2603,23 @@ export function lyricsAnswer(value, drop = () => {}) {
     return null;
   }
   const whole = (v) => typeof v === "number" && Number.isInteger(v) && Math.abs(v) <= 1e15;
+  /** The line's words when `words` is an array that is all valid and spells [text]; else undefined (one drop message when it was an array). */
+  const wordsOf = (e, text, i) => {
+    if (!Array.isArray(e.words)) return undefined;
+    const bad = (why) => { drop(`lyrics: line ${i}: the words were dropped (${why})`); return undefined; };
+    if (e.words.length < 1 || e.words.length > c.maxWordsPerLine) return bad(`expected 1 to ${c.maxWordsPerLine} words`);
+    const out = [];
+    let prev = 0;
+    for (const [j, w] of e.words.entries()) {
+      if (w === null || typeof w !== "object" || Array.isArray(w)) return bad(`word ${j} is not an object`);
+      if (!whole(w.ms) || w.ms < prev) return bad(`word ${j}: ms must be a whole number, not below the previous word's`);
+      const t = lyricsClean(typeof w.text === "string" ? w.text : "").replace(/\n/g, " ");
+      if (!t.trim()) return bad(`word ${j}: the text is empty`);
+      out.push({ ms: w.ms, endMs: whole(w.endMs) && w.endMs > w.ms ? w.endMs : null, text: t });
+      prev = w.ms;
+    }
+    return out.map((x) => x.text).join("").trim() === text ? out : bad("they do not spell the line");
+  };
   const lines = [];
   if (Array.isArray(value.synced)) {
     let last = -1;
@@ -2583,7 +2630,11 @@ export function lyricsAnswer(value, drop = () => {}) {
       const text = lyricsClean(typeof e.text === "string" ? e.text : "").replace(/\n/g, " ").trim().slice(0, c.maxLineChars).trim();
       if (!text) { drop(`lyrics: line ${i}: the text is empty`); continue; }
       if (e.ms < last) { drop(`lyrics: line ${i} is out of order`); continue; }
-      lines.push({ ms: e.ms, text });
+      const line = { ms: e.ms, text };
+      if (whole(e.endMs) && e.endMs > e.ms) line.endMs = e.endMs;
+      const words = wordsOf(e, text, i);
+      if (words) line.words = words;
+      lines.push(line);
       last = e.ms;
     }
   }
@@ -2669,7 +2720,7 @@ function subtitleTracks(value, { manifest, servers }, drop) {
     if (out.some((t) => t.url === s.url)) continue;
     const text = (v, max) => (typeof v === "string" || typeof v === "number" ? String(v).trim().slice(0, max) : "");
     const track = { lang: text(s.lang, 20) || "und", url: s.url };
-    if (s.format === "vtt" || s.format === "srt") track.format = s.format;
+    if (["vtt", "srt", "ass", "ssa"].includes(s.format)) track.format = s.format;
     const label = text(s.label, o().maxSubtitleLabelChars);
     if (label) track.label = label;
     if (s.translated === true) track.translated = true;
@@ -2802,7 +2853,7 @@ function stream(value, { manifest, servers, allowDrm, liveChannel = false, inlin
     if (allowed && hls) portable = { url: u, mime: "application/x-mpegURL" };
     else drop("resolve: portable dropped (it needs an HLS url that passes the same host rules as url)");
   }
-  const { signing: _signing, signContext: _signContext, alternateHosts: _alternateHosts, alternatives: _alternatives, label: _label, portable: _portable, ...rest } = value;
+  const { signing: _signing, signContext: _signContext, alternateHosts: _alternateHosts, alternatives: _alternatives, label: _label, portable: _portable, startAtMs: _startAtMs, ...rest } = value;
   if (labels) {
     const label = labelOf(value, "resolve: label", drop);
     if (label) rest.label = label;
@@ -2819,6 +2870,8 @@ function stream(value, { manifest, servers, allowDrm, liveChannel = false, inlin
     }
   }
   if (skip) out.skip = skip; else delete out.skip;
+  // apiVersion 37 (PluginOutput.START_AT_MS_FIELD): a live channel's start position in ms; read outside `rest` so a bad value never slips through.
+  if (liveChannel && Number.isInteger(value.startAtMs) && value.startAtMs > 0 && value.startAtMs <= o().startAtMs.max) out.startAtMs = value.startAtMs;
   const media = mediaOf(value.media);
   if (media) out.media = media; else delete out.media;
   if (portable) out.portable = portable;

@@ -103,6 +103,7 @@ const GENRE_SCANS = 10; // reads at most per page (a page may come short; its cu
 
 /** Kino's home: recent movies and series, a row per category, a row per genre (both kinds mixed), all ok first. */
 export { widget } from "./widget.js";
+export { trailer } from "./trailer.js";
 /** Kino's byteSource: the parts of a file the resolver gave as bytes (src/bytes.js). */
 export const read = (arg) => readBytes(arg);
 

@@ -3336,7 +3336,7 @@ function trimmed(data, rows) {
 
 // src/widget.js
 var WIDGET_MAX = 6;
-var WIDGET_HOSTS = ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "image.tmdb.org"];
+var WIDGET_HOSTS = ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "image.tmdb.org", "imdb-video.media-imdb.com"];
 var cut2 = (s, n) => String(s).length > n ? String(s).slice(0, n) : String(s);
 var hostOk = (url) => {
   const m = /^https:\/\/([^/:?#]+)[/:?#]?/i.exec(String(url));
@@ -3375,6 +3375,40 @@ async function widget() {
     if (items.length) break;
   }
   return { title: cut2(name, 40), items };
+}
+
+// src/trailer.js
+var asNum = (v) => Number.isFinite(Number(v)) ? Number(v) : void 0;
+async function lookup(ref) {
+  const r = /^([ms]):([^:]+)$/.exec(String(ref || ""));
+  if (!r) return null;
+  const [m] = await titles([r[2]]);
+  if (!m || m.k !== r[1]) return null;
+  let id = /^tt\d{5,10}$/.test(String(m.im || "")) ? m.im : null;
+  if (!id) {
+    const tmdb = asNum(m.tm);
+    if (!(tmdb > 0)) return null;
+    const f = await kino.plugins.call("imdb", "fromTmdb", { tmdb, kind: r[1] === "s" ? "series" : "movie" });
+    id = f && f.id;
+  }
+  if (!id) return null;
+  const a = await kino.plugins.call("imdb", "trailer", { id });
+  if (!a) return null;
+  const sources = Array.isArray(a.sources) && a.sources.length ? a.sources : a.url ? [{ url: a.url, ...a.mime ? { mime: a.mime } : {} }] : [];
+  if (!sources.length) return null;
+  return {
+    sources,
+    ...asNum(a.expiresInSeconds) > 0 ? { expiresInSeconds: Number(a.expiresInSeconds) } : {},
+    ...a.thumbnail ? { thumbnail: a.thumbnail } : {},
+    title: a.name || m.t
+  };
+}
+async function trailer(ref) {
+  try {
+    return await lookup(ref);
+  } catch {
+    return null;
+  }
 }
 
 // src/plugin.js
@@ -4201,5 +4235,6 @@ export {
   settingsStatus,
   setupRun,
   setupStatus,
+  trailer,
   widget
 };
