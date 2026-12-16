@@ -155,6 +155,14 @@ test("resolve a movie: the catalog URL and referer go to the resolver as they ar
   assert.equal(sub.url, "https://cdn.test/ddd.m3u8");
 });
 
+test("resolve a copy: dead -> not_found with copyGone; a transient failure -> unavailable", async () => {
+  const dead = "https://dood.test/d/bbb", flaky = "https://voe.test/e/ddd";
+  await setup({ answers: { [dead]: { streams: [], error: "dead" }, [flaky]: new Error("boom") } });
+  const r = await resolve("m:1");
+  await assert.rejects(resolve(r.alternatives[0].ref), (e) => e.code === "not_found" && e.userMessage === "Esta copia fue borrada del servidor. Elige otra.");
+  await assert.rejects(resolve(r.alternatives[2].ref), (e) => e.code === "unavailable");
+});
+
 test("resolve: the preferred language (setting audio) goes first", async () => {
   const { calls } = await setup({ config: { audio: "E" } });
   const r = await resolve("m:1");

@@ -37,6 +37,7 @@ const T = {
     recentTv: "Series agregadas a MegaVideo",
     episode: "Episodio",
     noStreams: "Este título no tiene una copia que cargue ahora.",
+    copyGone: "Esta copia fue borrada del servidor. Elige otra.",
     needResolver: "Para reproducir, abre MegaVideo desde el menú e instala el motor de reproducción que te pedirá.",
     notFound: "No encontramos ese título.",
     notYet: "Este título todavía se está importando. Prueba en un momento.",
@@ -57,6 +58,7 @@ const T = {
     recentTv: "Series added to MegaVideo",
     episode: "Episode",
     noStreams: "This title has no copy that loads right now.",
+    copyGone: "This copy was deleted from its server. Pick another one.",
     needResolver: "To play, open MegaVideo from the menu and install the playback engine it asks for.",
     notFound: "We could not find that title.",
     notYet: "This title is still being imported. Try again in a moment.",
@@ -447,7 +449,7 @@ function withQualities(list) {
 async function play(sv) {
   const r = await tryCopy(sv);
   if (r.stream) return r.stream;
-  throw kino.error("unavailable", "copy " + r.state);
+  throw kino.error(r.state === "dead" ? "not_found" : "unavailable", "copy " + r.state); // not_found = the resolver says it is deleted
 }
 
 /** ref -> { kind, id, key, copy } where copy is the alternative's hash ("" for a title or an episode). */
@@ -497,6 +499,7 @@ export async function resolve(ref) {
     if (!sv) throw kino.error("not_found", "copy gone: " + s, { userMessage: t("notFound") });
     try { const stream = await play(sv); if (p.kind === "m") forgetFailed(p.id); noteSeen(p); return stream; } catch (e) {
       if (missing(e)) throw e;
+      if (e && e.code === "not_found") throw kino.error("not_found", "copy dead", { userMessage: t("copyGone") });
       throw kino.error("unavailable", "copy failed", { userMessage: t("noStreams") });
     }
   }
