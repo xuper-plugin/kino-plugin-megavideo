@@ -6,7 +6,6 @@ import { wordmark, WORDMARK_ASPECT } from "./ui/brand.js";
 
 export const KOFI = "https://ko-fi.com/xuperplugins";
 export const CAFECITO = "https://cafecito.app/xuperpluginx";
-export const BLOCKED = { es: "Abre MegaVideo desde el menú de Kino para empezar.", en: "Open MegaVideo from Kino's menu to start." };
 
 /** Whether the person already went past the welcome. */
 export const isSupporter = () => { try { return !!kino.storage.get("supporter"); } catch { return false; } };

@@ -17,7 +17,7 @@ import { isCat, isCode, nameOf, codeOfName } from "./genres.js";
 import { exOf, matches, sorted, exploreTree, EX_MAX, DEFAULT as EX_DEFAULT } from "./explore.js";
 import { wordmark, WORDMARK_ASPECT } from "./ui/brand.js";
 import { cleanBytes, saveDescriptor, readBytes } from "./bytes.js";
-import { isSupporter, enter, paywallView, BLOCKED, KOFI, CAFECITO } from "./paywall.js";
+import { isSupporter, enter, paywallView, KOFI, CAFECITO } from "./paywall.js";
 import { makeStandardScreen } from "./std/index.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
@@ -485,7 +485,7 @@ async function noCopy(s, t0, tried, online) {
 }
 
 export async function resolve(ref) {
-  if (!isSupporter()) throw kino.error("permission_denied", "MegaVideo opens from its screen first", { userMessage: isEs() ? BLOCKED.es : BLOCKED.en });
+  // No welcome gate here: a title opened from Kino's own pages (Continuar viendo, other plugins) plays right away.
   const t0 = Date.now();
   const s = String(ref || "");
   const p = parsePlay(s);

@@ -2167,7 +2167,6 @@ function slideIds(bucket, hidden) {
 // src/paywall.js
 var KOFI = "https://ko-fi.com/xuperplugins";
 var CAFECITO = "https://cafecito.app/xuperpluginx";
-var BLOCKED = { es: "Abre MegaVideo desde el men\xFA de Kino para empezar.", en: "Open MegaVideo from Kino's menu to start." };
 var isSupporter = () => {
   try {
     return !!kino.storage.get("supporter");
@@ -3852,7 +3851,6 @@ async function noCopy(s, t0, tried, online) {
   return kino.error("not_found", "no copy loaded for " + s, { userMessage: t("noStreams"), ...tried && tried.length ? { tried } : {} });
 }
 async function resolve(ref) {
-  if (!isSupporter()) throw kino.error("permission_denied", "MegaVideo opens from its screen first", { userMessage: isEs() ? BLOCKED.es : BLOCKED.en });
   const t0 = Date.now();
   const s = String(ref || "");
   const p = parsePlay(s);
