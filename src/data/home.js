@@ -4,6 +4,7 @@
 import { fetchRelease } from "../catalog/release.js";
 import { CATS, merge, langsOf } from "../catalog/lists.js";
 import { status } from "../catalog/sync.js";
+import { makeMetaCache } from "../std/metaCache.js";
 import { isCat, nameOf, codesOf } from "../genres.js";
 import {
   stored, hiddenSet, bucketOf, recentBucket, seenList, seenSpec, curatedSpecs, rowIds, slideIds, dress, latestBadge, SEEN_MAX,
@@ -111,10 +112,48 @@ export async function loadHome() {
     const p = paths[c.ref.slice(2)];
     if (typeof p === "string") logo[c.id] = "https://image.tmdb.org/t/p/w500" + p;
   }
+  // a title with no curated logo gets the one TMDB gave when it was asked (learnLogos), if any
+  const meta = logoMeta();
+  for (const c of [...rows.flatMap((r) => r.items), ...slides]) {
+    if (logo[c.id]) continue;
+    const l = meta.known(c.id).logo;
+    if (l) logo[c.id] = l;
+  }
   /** @type {HomeData} */
   const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, cat: catKey(), cur: curKey(), ln: lnKey(), rows, fresh: slides, genre, lang, logo };
   keep(data);
   return data;
+}
+
+const LOGO_KEY = "homeMeta"; // its own book: the ids here are this plugin's card ids
+const LOGO_TICK_CARDS = 6; // titles asked of TMDB per tick (the screen's events wait behind it)
+const LOGO_TICK_MS = 3000;
+const logoMeta = () => makeMetaCache({ kino, key: LOGO_KEY });
+/** The titles still to ask for a logo: "Seguir viendo" first, then the first row and the slides; none the curated file or TMDB answered. */
+function logosOwed(d, meta) {
+  const seen = d.rows.find((r) => r.id === "seen"), first = d.rows[0];
+  const cards = [...(seen ? seen.items : []), ...(first && first !== seen ? first.items : []), ...d.fresh];
+  return cards.filter((c) => c && !(d.logo && d.logo[c.id]) && !meta.asked(c.id));
+}
+/** Whether a tick of learnLogos has something to ask (and Kino can answer): the screen keeps its timer on while so. */
+export function logosWanted() {
+  try { const d = readHome(), meta = logoMeta(); return !!d && meta.usable() && logosOwed(d, meta).length > 0; } catch { return false; }
+}
+/**
+ * Asks TMDB (kino.meta, from a tick of the screen: a call the person started) for the logos of a few titles that have none, keeps
+ * what it learns and puts it in the home data. Never throws. Returns whether another tick is worth it.
+ */
+export async function learnLogos() {
+  try {
+    const d = readHome(), meta = logoMeta();
+    if (!d || !meta.usable()) return false;
+    const todo = logosOwed(d, meta).slice(0, LOGO_TICK_CARDS);
+    if (!todo.length || (await meta.fill(todo, LOGO_TICK_MS)) === 0) return false; // nothing answered: not asked again until the next opening
+    d.logo = d.logo || {};
+    for (const c of todo) { const l = meta.known(c.id).logo; if (l) d.logo[c.id] = l; }
+    keep(d);
+    return logosOwed(d, meta).length > 0;
+  } catch { return false; }
 }
 
 /**

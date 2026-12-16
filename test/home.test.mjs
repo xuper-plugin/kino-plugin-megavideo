@@ -39,7 +39,7 @@ async function setup(titles, { answers = {} } = {}) {
     if (a instanceof Error) throw a;
     return a || { streams: [{ url: "https://cdn.test/" + arg.url.split("/").pop() + ".m3u8", kind: "hls" }] };
   } };
-  const g = { ...kino, plugins, secret: () => key, error: (code, msg, opts) => { errors.push({ code, msg, opts }); return kino.error(code, msg, opts); } };
+  const g = { ...kino, meta: undefined, plugins, secret: () => key, error: (code, msg, opts) => { errors.push({ code, msg, opts }); return kino.error(code, msg, opts); } };
   globalThis.kino = g;
   for (let n = 0; n < 500; n++) if ((await step({ key })).done) break;
   const plugin = await import(`../src/plugin.js?n=${++seq}`);

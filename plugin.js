@@ -632,10 +632,10 @@ var reinstallDue = () => sGet(K.seq) != null && sGet(K.importBase) == null && sG
 async function ensureFresh({ force = false, timeoutMs = 0, key, home: home2 = true, deadline = 0 } = {}) {
   const at = int(sGet(K.indexAt));
   const kept = home2 ? parse(sGet(K.home), null) : null;
-  const logosOwed = !!kept && !kept.logos && Date.now() - int(sGet("homeLogosTry")) > HOME_LOGOS_RETRY_MS;
-  if (logosOwed) sSet("homeLogosTry", Date.now());
+  const logosOwed2 = !!kept && !kept.logos && Date.now() - int(sGet("homeLogosTry")) > HOME_LOGOS_RETRY_MS;
+  if (logosOwed2) sSet("homeLogosTry", Date.now());
   const maxAge = home2 ? Math.min(REFRESH_MS, HOME_INDEX_MS) : REFRESH_MS;
-  if (!force && sGet(K.refreshDue) == null && !reinstallDue() && !logosOwed && at && Date.now() - at < maxAge) {
+  if (!force && sGet(K.refreshDue) == null && !reinstallDue() && !logosOwed2 && at && Date.now() - at < maxAge) {
     if (home2) {
       const ix = storedIndex();
       if (ix) await readHome(ix, key, deadline);
@@ -1633,7 +1633,7 @@ var gen = (state) => {
 var homeTickEvent = (state) => gen(state) > 0 ? `${HOME_TICK}.${gen(state)}` : HOME_TICK;
 var isHomeTick = (name) => /^homeTick(\.\d+)?$/.test(String(name));
 var nextHomeGen = (state) => gen(state) + 1;
-var loadRoot = (state, waiting = false) => state && state.homeLoad || waiting ? { every: { ms: LOAD_MS, event: homeTickEvent(state) } } : {};
+var loadRoot = (state, waiting = false) => state && (state.homeLoad || state.homeLogo) || waiting ? { every: { ms: LOAD_MS, event: homeTickEvent(state) } } : {};
 var railSkeleton = (n) => ({ type: "Column", key: "skel" + n, gap: 8, children: [
   { type: "Skeleton", key: `skelT${n}`, shape: "line", width: 120 },
   { type: "Row", key: `skelR${n}`, gap: 12, children: [1, 2, 3].map((i) => ({ type: "Skeleton", key: `sk${n}c${i}`, shape: "card", flex: 1 })) }
@@ -2575,12 +2575,12 @@ function gateView(cfg2, device = "phone") {
 }
 
 // src/std/metaCache.js
-var KEY = "meta3";
+var DEFAULT_KEY = "meta3";
 var MAX = 160;
 var CONCURRENCY = 3;
 var OVERVIEW_MAX = 160;
 var HTTPS2 = /^https:\/\//;
-function makeMetaCache({ kino: kino2, titleOf: titleOf3 = (c) => c.title, typeOf = (c) => c.kind === "series" ? "series" : "movie", tmdbPictures = false, clock = { now: () => Date.now() } }) {
+function makeMetaCache({ kino: kino2, key: KEY2 = DEFAULT_KEY, titleOf: titleOf3 = (c) => c.title, typeOf = (c) => c.kind === "series" ? "series" : "movie", tmdbPictures = false, clock = { now: () => Date.now() } }) {
   const usable = () => {
     try {
       return typeof kino2.meta === "function" && kino2.meta.byTitle === true;
@@ -2592,7 +2592,7 @@ function makeMetaCache({ kino: kino2, titleOf: titleOf3 = (c) => c.title, typeOf
   function read2() {
     if (book) return book;
     try {
-      const o = JSON.parse(kino2.storage.get(KEY) || "null");
+      const o = JSON.parse(kino2.storage.get(KEY2) || "null");
       book = o && typeof o === "object" && !Array.isArray(o) ? o : {};
     } catch (_) {
       book = {};
@@ -2603,7 +2603,7 @@ function makeMetaCache({ kino: kino2, titleOf: titleOf3 = (c) => c.title, typeOf
     try {
       const ids = Object.keys(book);
       if (ids.length > MAX) for (const id of ids.slice(0, ids.length - MAX)) delete book[id];
-      kino2.storage.set(KEY, JSON.stringify(book));
+      kino2.storage.set(KEY2, JSON.stringify(book));
     } catch (_) {
     }
   }
@@ -3182,7 +3182,7 @@ function seenView(ctx, data) {
 }
 var CACHE_MAX = 24;
 var cache = /* @__PURE__ */ new Map();
-var dataVersion = (data) => data ? JSON.stringify([data.at, data.cat, data.cur, data.seenAt, data.hidden]) : "none";
+var dataVersion = (data) => data ? JSON.stringify([data.at, data.cat, data.cur, data.seenAt, data.hidden, Object.keys(data.logo || {}).length]) : "none";
 var cacheKey = (ctx, section2, data) => JSON.stringify([section2, ctx && ctx.device || "phone", caps(ctx), dataVersion(data)]);
 function sectionTree(ctx, data, section2) {
   if (section2 !== "home" && section2 !== "seen" && !KIND[section2] && !CAT_RE.test(section2)) section2 = "home";
@@ -3233,7 +3233,7 @@ function menuView(ctx) {
 }
 
 // src/data/home.js
-var KEY2 = "ui1:home";
+var KEY = "ui1:home";
 var MAX_AGE_MS = 10 * 60 * 1e3;
 var limits = { maxChars: 9e5 };
 var CURATED = /* @__PURE__ */ new Set(["home.1", "home.2", "home.3", "home.4", "home.5"]);
@@ -3257,7 +3257,7 @@ var seenAt = () => {
 };
 function readHome2() {
   if (memo) return memo;
-  const d = stored(KEY2, null);
+  const d = stored(KEY, null);
   if (d && Array.isArray(d.rows) && Array.isArray(d.fresh)) memo = d;
   return memo;
 }
@@ -3328,9 +3328,49 @@ async function loadHome() {
     const p = paths[c.ref.slice(2)];
     if (typeof p === "string") logo[c.id] = "https://image.tmdb.org/t/p/w500" + p;
   }
+  const meta = logoMeta();
+  for (const c of [...rows.flatMap((r) => r.items), ...slides]) {
+    if (logo[c.id]) continue;
+    const l = meta.known(c.id).logo;
+    if (l) logo[c.id] = l;
+  }
   const data = { at: Date.now(), seenAt: seenAt(), hidden: hidden.size, cat: catKey(), cur: curKey(), ln: lnKey(), rows, fresh: slides, genre, lang, logo };
   keep(data);
   return data;
+}
+var LOGO_KEY = "homeMeta";
+var LOGO_TICK_CARDS = 6;
+var LOGO_TICK_MS = 3e3;
+var logoMeta = () => makeMetaCache({ kino, key: LOGO_KEY });
+function logosOwed(d, meta) {
+  const seen = d.rows.find((r) => r.id === "seen"), first = d.rows[0];
+  const cards2 = [...seen ? seen.items : [], ...first && first !== seen ? first.items : [], ...d.fresh];
+  return cards2.filter((c) => c && !(d.logo && d.logo[c.id]) && !meta.asked(c.id));
+}
+function logosWanted() {
+  try {
+    const d = readHome2(), meta = logoMeta();
+    return !!d && meta.usable() && logosOwed(d, meta).length > 0;
+  } catch {
+    return false;
+  }
+}
+async function learnLogos() {
+  try {
+    const d = readHome2(), meta = logoMeta();
+    if (!d || !meta.usable()) return false;
+    const todo = logosOwed(d, meta).slice(0, LOGO_TICK_CARDS);
+    if (!todo.length || await meta.fill(todo, LOGO_TICK_MS) === 0) return false;
+    d.logo = d.logo || {};
+    for (const c of todo) {
+      const l = meta.known(c.id).logo;
+      if (l) d.logo[c.id] = l;
+    }
+    keep(d);
+    return logosOwed(d, meta).length > 0;
+  } catch {
+    return false;
+  }
 }
 async function fetchPreHome() {
   if (readHome2()) return true;
@@ -3351,7 +3391,7 @@ function keep(data) {
     let text = JSON.stringify(data);
     if (text.length > limits.maxChars) text = JSON.stringify(trimmed(data, data.rows.filter((r) => !/^sec[.]/.test(r.id))));
     if (text.length > limits.maxChars) text = JSON.stringify(trimmed(data, data.rows.filter((r) => !/^sec[.]/.test(r.id)).slice(0, 6)));
-    if (text.length <= limits.maxChars) kino.storage.set(KEY2, text);
+    if (text.length <= limits.maxChars) kino.storage.set(KEY, text);
   } catch {
   }
 }
@@ -3959,7 +3999,7 @@ async function navigate(ev, section2) {
   const under = state.section === "menu" ? fromOf(state) : fromOf({ from: state.section });
   if (section2 === "explore") return route === "explore" ? { state: {} } : { route: { push: "explore" }, state: { ex: exState(state), section: under } };
   const from = under;
-  const out = { state: { section: section2, homeLoad: homeStale(), homeFailed: false, ...section2 === "menu" ? { from } : {} } };
+  const out = { state: { section: section2, homeLoad: homeStale(), homeLogo: logosWanted(), homeFailed: false, ...section2 === "menu" ? { from } : {} } };
   return route ? { ...out, route: { pop: true } } : out;
 }
 async function screen(arg) {
@@ -4069,7 +4109,7 @@ var progressNow = () => {
   return s.total ? Math.min(1, s.cursor / s.total) : 0;
 };
 function ready(ev, extra = {}) {
-  return { state: { ...extra, ready: true, ...homeStale() ? { homeLoad: true } : {} } };
+  return { state: { ...extra, ready: true, ...homeStale() ? { homeLoad: true } : {}, homeLogo: logosWanted() } };
 }
 async function screenEvent(ev) {
   const raw = ev && (ev.name != null ? ev.name : ev.event);
@@ -4195,9 +4235,10 @@ async function screenEvent(ev) {
       case "close_screen":
         return { close: true };
       case HOME_TICK:
+        if (ev.state && ev.state.homeLogo && !ev.state.homeLoad && readHome2() && !homeStale()) return { state: { homeLogo: await learnLogos() } };
         try {
           await loadHome();
-          return { state: { homeLoad: false, homeFailed: false } };
+          return { state: { homeLoad: false, homeFailed: false, homeLogo: logosWanted() } };
         } catch (e) {
           try {
             kino.log("home failed: " + (e && (e.code || e.message) || e));

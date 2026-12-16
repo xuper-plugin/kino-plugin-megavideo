@@ -5,13 +5,13 @@
 // `titleOf` / `typeOf` shape what is asked (an anime site's titles carry words TMDB does not know); `tmdbPictures` puts TMDB's
 // poster on the cards (and index.js its backdrop on the slides) for a site whose own pictures do not load.
 // A source with posters only gets its slides from what is learned here (a backdrop and a synopsis per title).
-const KEY = "meta3"; // v3 also keeps the poster, the backdrop and the synopsis
+const DEFAULT_KEY = "meta3"; // v3 also keeps the poster, the backdrop and the synopsis
 const MAX = 160; // ~450 bytes each: about 70 KB of the plugin's shared storage
 const CONCURRENCY = 3; // lookups at a time: the first slides do not wait for the titles before them one by one
 const OVERVIEW_MAX = 160;
 const HTTPS = /^https:\/\//;
 
-export function makeMetaCache({ kino, titleOf = (c) => c.title, typeOf = (c) => (c.kind === "series" ? "series" : "movie"), tmdbPictures = false, clock = { now: () => Date.now() } }) {
+export function makeMetaCache({ kino, key: KEY = DEFAULT_KEY, titleOf = (c) => c.title, typeOf = (c) => (c.kind === "series" ? "series" : "movie"), tmdbPictures = false, clock = { now: () => Date.now() } }) {
   const usable = () => { try { return typeof kino.meta === "function" && kino.meta.byTitle === true; } catch (_) { return false; } };
   let book = null; // id -> { t: tmdb id | 0, l: logo, p: poster, b: backdrop, o: synopsis }, 0 / "" = asked and nothing found
 

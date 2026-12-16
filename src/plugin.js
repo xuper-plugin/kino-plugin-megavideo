@@ -26,7 +26,7 @@ import { navSection, isSection } from "./ui/shell.js";
 import { HOME_TICK, HOME_RETRY, isHomeTick, nextHomeGen } from "./ui/home.js";
 import { sectionTree } from "./ui/section.js";
 import { menuView, fromOf } from "./ui/menu.js";
-import { readHome, loadHome, homeStale, fetchPreHome, preItem } from "./data/home.js";
+import { readHome, loadHome, homeStale, fetchPreHome, preItem, learnLogos, logosWanted } from "./data/home.js";
 import { isEs, MIN_GENRE, stored, hiddenSet, noteFailed, forgetFailed, bucketOf, recentBucket, unique, getAll, titles, yearOf, idsOf, genresOf, card, cards, HOME_ROW_NAMES, curatedRows, curatedSpecs, noteSeen, seenSpec, rowIds, genreNames, genreSpec, dress } from "./data/rows.js";
 
 // ---- texts ----
@@ -620,7 +620,7 @@ async function navigate(ev, section) {
   if (section === "explore") return route === "explore" ? { state: {} } : { route: { push: "explore" }, state: { ex: exState(state), section: under } };
   // the menu remembers where it was opened (Back returns there); from Explorar that is the section under it
   const from = under;
-  const out = { state: { section, homeLoad: homeStale(), homeFailed: false, ...(section === "menu" ? { from } : {}) } };
+  const out = { state: { section, homeLoad: homeStale(), homeLogo: logosWanted(), homeFailed: false, ...(section === "menu" ? { from } : {}) } };
   return route ? { ...out, route: { pop: true } } : out;
 }
 
@@ -726,7 +726,7 @@ const progressNow = () => { const s = status(); return s.total ? Math.min(1, s.c
 
 /** The catalog is ready: the flags of the step, and the home data to be read when it is not in (or is stale). */
 function ready(ev, extra = {}) {
-  return { state: { ...extra, ready: true, ...(homeStale() ? { homeLoad: true } : {}) } };
+  return { state: { ...extra, ready: true, ...(homeStale() ? { homeLoad: true } : {}), homeLogo: logosWanted() } };
 }
 
 export async function screenEvent(ev) {
@@ -836,7 +836,9 @@ export async function screenEvent(ev) {
       case "close_screen":
         return { close: true };
       case HOME_TICK:
-        try { await loadHome(); return { state: { homeLoad: false, homeFailed: false } }; } catch (e) {
+        // a tick with nothing to load only learns logos from TMDB (a few per tick)
+        if (ev.state && ev.state.homeLogo && !ev.state.homeLoad && readHome() && !homeStale()) return { state: { homeLogo: await learnLogos() } };
+        try { await loadHome(); return { state: { homeLoad: false, homeFailed: false, homeLogo: logosWanted() } }; } catch (e) {
           try { kino.log("home failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
           return { state: { homeLoad: false, homeFailed: true } };
         }

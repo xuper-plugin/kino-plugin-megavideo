@@ -79,7 +79,7 @@ export function seenView(ctx, data) {
 const CACHE_MAX = 24;
 const cache = new Map();
 /** What the tree of [data] depends on: the load (at), the catalog (cat), the curated rows (cur), the history (seenAt) and the hidden titles. */
-export const dataVersion = (data) => (data ? JSON.stringify([data.at, data.cat, data.cur, data.seenAt, data.hidden]) : "none");
+export const dataVersion = (data) => (data ? JSON.stringify([data.at, data.cat, data.cur, data.seenAt, data.hidden, Object.keys(data.logo || {}).length]) : "none");
 const cacheKey = (ctx, section, data) => JSON.stringify([section, (ctx && ctx.device) || "phone", caps(ctx), dataVersion(data)]);
 /** Forgets the kept trees (tests start clean). */
 export const clearTreeCache = () => cache.clear();

@@ -196,7 +196,7 @@ async function setup(titles, curated) {
   const f = curated ? rel.put("home.json.gz.enc", { v: 1, at: 1, rows: curated }, { at: "2026-12-01T00:00:00Z" }) : null;
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5, ...(f ? { home: f } : {}) });
   const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`) });
-  globalThis.kino = { ...kino, secret: () => key };
+  globalThis.kino = { ...kino, secret: () => key, meta: undefined };
   for (let n = 0; n < 100; n++) if ((await step({ key })).done) break;
   return { plugin: await import(`../src/plugin.js?ui=${++seq}`), data: await import(`../src/data/home.js?ui=${seq}`) };
 }

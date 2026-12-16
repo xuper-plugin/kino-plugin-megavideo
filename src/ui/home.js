@@ -21,7 +21,7 @@ export const isHomeTick = (name) => /^homeTick(\.\d+)?$/.test(String(name));
 export const nextHomeGen = (state) => gen(state) + 1;
 
 /** The root fields of a home screen: the load timer while `state.homeLoad` is set, or `waiting` (no data and no failure: a draw that never had one asked for). */
-export const loadRoot = (state, waiting = false) => (state && state.homeLoad) || waiting ? { every: { ms: LOAD_MS, event: homeTickEvent(state) } } : {};
+export const loadRoot = (state, waiting = false) => (state && (state.homeLoad || state.homeLogo)) || waiting ? { every: { ms: LOAD_MS, event: homeTickEvent(state) } } : {};
 
 const railSkeleton = (n) => ({ type: "Column", key: "skel" + n, gap: 8, children: [
   { type: "Skeleton", key: `skelT${n}`, shape: "line", width: 120 },
