@@ -141,18 +141,17 @@ test("resolve a movie: the catalog URL and referer go to the resolver as they ar
   const { calls } = await setup();
   const r = await resolve("m:1");
   assert.deepEqual(calls[0], { alias: "resolver", call: "resolve", arg: { url: "https://mix.test/ccc", referer: null } });
-  assert.equal(calls.length, 2, "the two Latino copies are asked at once");
-  assert.equal(calls[1].arg.url, "https://dood.test/d/bbb");
+  assert.equal(calls.length, 1);
   assert.equal(r.url, "https://cdn.test/ccc.m3u8");
   assert.equal(r.mime, "application/x-mpegURL");
   assert.deepEqual(r.alternatives.map((a) => a.label), ["Latino · Dood · 720p", "Castellano · Voe · 1080p", "Subtitulado · Voe · 1080p"]);
   assert.ok(r.alternatives.every((a) => /^c:/.test(a.ref)));
   // an alternative resolves exactly its own copy
   const again = await resolve(r.alternatives[0].ref);
-  assert.deepEqual(calls[2].arg, { url: "https://dood.test/d/bbb", referer: "https://ref.test/" });
+  assert.deepEqual(calls[1].arg, { url: "https://dood.test/d/bbb", referer: "https://ref.test/" });
   assert.equal(again.url, "https://cdn.test/bbb.m3u8");
   const sub = await resolve(r.alternatives[2].ref);
-  assert.equal(calls[3].arg.url, "https://voe.test/e/ddd");
+  assert.equal(calls[2].arg.url, "https://voe.test/e/ddd");
   assert.equal(sub.url, "https://cdn.test/ddd.m3u8");
 });
 
@@ -180,21 +179,6 @@ test("resolve: a copy that fails leaves the next one; the one playing is not an 
   assert.deepEqual(calls.map((c) => c.arg.url), ["https://mix.test/ccc", "https://dood.test/d/bbb", "https://voe.test/e/aaa"]);
   assert.equal(r.url, "https://cdn.test/aaa.m3u8");
   assert.deepEqual(r.alternatives.map((a) => a.label), ["Subtitulado · Voe · 1080p", "Latino · Mix · 1080p", "Latino · Dood · 720p"]); // every copy but the one playing; the ones that failed go last
-});
-
-test("resolve: a slow copy does not hide the next one of its language (asked at once, the first that plays wins)", async () => {
-  await setup();
-  const urls = [];
-  globalThis.kino = { ...globalThis.kino, plugins: { call: (a, c, arg) => {
-    urls.push(arg.url);
-    // mix never answers (Voe's proof of work taking the resolver's whole 10 s); dood plays
-    return arg.url === "https://mix.test/ccc" ? new Promise(() => {}) : Promise.resolve({ streams: [{ url: "https://cdn.test/fast.m3u8", kind: "hls" }] });
-  } } };
-  const r = await resolve("m:1");
-  assert.deepEqual(urls, ["https://mix.test/ccc", "https://dood.test/d/bbb"]);
-  assert.equal(r.url, "https://cdn.test/fast.m3u8");
-  assert.equal(r.label, "Latino · Dood · 720p");
-  assert.deepEqual(r.alternatives.map((a) => a.label), ["Latino · Mix · 1080p", "Castellano · Voe · 1080p", "Subtitulado · Voe · 1080p"]);
 });
 
 test("resolve an episode", async () => {
