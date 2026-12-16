@@ -20,7 +20,7 @@ const installed = { [RESOLVER]: true };
 const main = { name: "main", params: {} };
 const PRE = [["https://voe.test/e/", "voe.test", null]];
 const IMG = ["https://img.test/p/"];
-const mv = (i, g = "Drama") => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2000, g: gc(g), p: [0, `${i}.jpg`], s: [[0, `m${i}`, "L8"]] });
+const mv = (i, g = "Drama") => ({ i: String(i), k: "m", tm: 900000 + Number(i), t: `Peli ${i}`, y: 2000, g: gc(g), p: [0, `${i}.jpg`], s: [[0, `m${i}`, "L8"]] });
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, n) => a + n);
 
 let dir;

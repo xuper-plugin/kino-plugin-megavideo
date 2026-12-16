@@ -10,6 +10,7 @@ export const MIN_GENRE = 3; // a genre row needs at least this many titles
 export const GET_BATCH = 500; // kino.catalog.get's most ids per call
 export const HOME_ROW = 12; // titles in a row
 export const MIN_OK = 6; // a row with fewer verified titles is completed with the newest of the rest
+export const ROW_SPARE = 12; // ids a row reads past HOME_ROW, so that the titles it leaves out (no id, no poster) are made up by the next ones
 export const SLIDES = 8; // slides kept from the candidates (the hero shows at most 5)
 export const SLIDE_CANDIDATES = 24; // of each kind (ok, then the rest) read to find the slides with a backdrop
 export const FAILED_KEY = "noCopy"; // [[title id, when]] the titles whose copies all failed on this phone
@@ -76,6 +77,10 @@ export const idsOf = (m) => {
 /** A title's genre names in the language (its `g` is codes: genres.js). */
 export const genresOf = (m) => codesOf(m.g).map((c) => nameOf(c, isEs()));
 
+/** A title TMDB knows (a TMDB or an IMDb id), and one a Home row shows: such a title with a poster. */
+export const hasId = (m) => Object.keys(idsOf(m)).length > 0;
+export const shown = (m) => !!m.p && hasId(m);
+
 /** A card from a title record. */
 export function card(m) {
   const tv = m.k === "s";
@@ -140,7 +145,8 @@ export function seenSpec(hidden, kind, cats) {
   const list = seenList().filter((x) => !hidden.has(x.id));
   const badges = {};
   for (const x of list) if (x.kind === "s" && x.s != null && x.e != null) badges[x.id] = (isEs() ? "T" : "S") + `${x.s} · E${x.e}`;
-  return { id: "seen", title: "Seguir viendo", titleEn: "Continue watching", ids: list.map((x) => x.id), only: kind || "", has: cats || null, min: 1, badges };
+  // `bare`: what played stays in it even with no TMDB / IMDb id or no poster (every other row shows only titles with both)
+  return { id: "seen", title: "Seguir viendo", titleEn: "Continue watching", ids: list.map((x) => x.id), only: kind || "", has: cats || null, min: 1, badges, bare: true };
 }
 
 /** "T2 · E5" of a series' latest episode (its record's episode keys "S.E"), or "" for a movie or a record with none kept in it. */
@@ -154,8 +160,11 @@ export function latestBadge(m) {
   return best ? (isEs() ? "T" : "S") + `${best[0]} · E${best[1]}` : "";
 }
 
-/** A row's ids, of a bucket: the ok ones first, completed with the newest when there are few; never a title that failed here. */
-export const rowIds = (bucket, hidden) => pick(bucket, hidden, HOME_ROW, MIN_OK);
+/**
+ * A row's ids, of a bucket: the ok ones first, completed with the newest when there are few; never a title that failed here.
+ * ROW_SPARE more than a row shows: dress leaves out the titles with no id or no poster and keeps the first HOME_ROW of the others.
+ */
+export const rowIds = (bucket, hidden) => pick(bucket, hidden, HOME_ROW + ROW_SPARE, MIN_OK);
 
 /** The genre codes (after `prefix`) of the buckets, the most populated first, with at least `min` titles. */
 export function genreNames(B, prefix, min = MIN_GENRE) {
@@ -169,15 +178,17 @@ export const genreSpec = (code, ref, ids) => ({ id: "genre." + code, title: name
 
 /**
  * Rows from specs { id, title, titleEn, ref, ids } and the slides from candidate ids (ok first, then the newest): every title
- * is read once. Slides: the first SLIDES candidates with a backdrop.
+ * is read once. A row shows only titles with a TMDB or IMDb id and a poster (the rule of every Home famili makes: a title
+ * TMDB does not know, or a card with no picture, stays out), unless its spec says `bare` ("Seguir viendo"). Slides: the first
+ * SLIDES candidates with a backdrop (and an id).
  */
 export async function dress(specs, candidates = []) {
   const all = unique([...specs.flatMap((r) => r.ids), ...candidates]);
   const byId = new Map((await titles(all)).map((m) => [m.i, m]));
   const cardsOf = (ids) => ids.map((i) => byId.get(i)).filter(Boolean).map(card);
-  const fits = (spec, i) => { const m = byId.get(i); return !!m && (!spec.only || m.k === spec.only) && (!spec.has || codesOf(m.g).some((c) => spec.has.includes(c))); };
-  const rows = specs.map(({ ids, only, has, min, badges, badge, max, ...r }) => {
-    const spec = { only, has };
+  const fits = (spec, i) => { const m = byId.get(i); return !!m && (spec.bare || shown(m)) && (!spec.only || m.k === spec.only) && (!spec.has || codesOf(m.g).some((c) => spec.has.includes(c))); };
+  const rows = specs.map(({ ids, only, has, min, badges, badge, max, bare, ...r }) => {
+    const spec = { only, has, bare };
     const items = ids.filter((i) => fits(spec, i)).slice(0, max || HOME_ROW).map((i) => {
       const m = byId.get(i);
       const b = badges && badges[i] ? badges[i] : badge ? badge(m) : "";
@@ -192,7 +203,7 @@ export async function dress(specs, candidates = []) {
     const kept = seen.filter((x) => byId.has(x.id) || !specs.find((s) => s.id === "seen").ids.includes(x.id));
     if (kept.length !== seen.length) { try { kino.storage.set(SEEN_KEY, JSON.stringify(kept)); } catch { /* no storage */ } }
   }
-  const slides = candidates.map((i) => byId.get(i)).filter((m) => m && m.b).slice(0, SLIDES).map(card);
+  const slides = candidates.map((i) => byId.get(i)).filter((m) => m && m.b && hasId(m)).slice(0, SLIDES).map(card);
   return { rows, slides, byId };
 }
 /** The ids a slider reads: ok first, then the newest, hidden ones left out. */

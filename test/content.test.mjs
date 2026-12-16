@@ -25,13 +25,13 @@ const MATRIX = {
   i: "1", k: "m", t: "Matrix", o: "The Matrix", y: 1999, tm: 603, im: "tt0133093", g: [10], p: [0, "1.jpg"], b: [1, "1.jpg"],
   s: [[0, "aaa", "E8"], [1, "bbb", "L4", 500], [2, "ccc", "L8", 900], [0, "ddd", "S8"]],
 };
-const ZAPP = { i: "90", k: "m", t: "Zapp", y: 2020, g: [10], p: [0, "90.jpg"], s: [[0, "movie/3b5d1c50/1080p/index.m3u8", "LC"]] };
+const ZAPP = { i: "90", k: "m", tm: 900090, t: "Zapp", y: 2020, g: [10], p: [0, "90.jpg"], s: [[0, "movie/3b5d1c50/1080p/index.m3u8", "LC"]] };
 const DARK = {
-  i: "2", k: "s", t: "Dark", y: 2017, g: [15], p: [0, "2.jpg"],
+  i: "2", k: "s", tm: 70523, t: "Dark", y: 2017, g: [15], p: [0, "2.jpg"],
   e: [[2, 1, [[0, "d21", "L8"]]], [1, 2, [[0, "d12a", "L8"], [1, "d12b", "E8"]]], [1, 1, [[0, "d11", "L8"]]]],
 };
-const OTRA = { i: "28", k: "s", t: "Otra serie", y: 2020, g: [10], p: [0, "28.jpg"], e: [[1, 1, [[0, "o11", "L8"]]]] };
-const fill = (n) => ({ i: String(n), k: "m", t: `Relleno ${n}`, y: 2000, g: [15], p: [0, `${n}.jpg`], s: [[0, `f${n}`, "L8"]] });
+const OTRA = { i: "28", k: "s", tm: 900028, t: "Otra serie", y: 2020, g: [10], p: [0, "28.jpg"], e: [[1, 1, [[0, "o11", "L8"]]]] };
+const fill = (n) => ({ i: String(n), k: "m", tm: 900000 + Number(n), t: `Relleno ${n}`, y: 2000, g: [15], p: [0, `${n}.jpg`], s: [[0, `f${n}`, "L8"]] });
 const TITLES = [MATRIX, DARK, ...Array.from({ length: 25 }, (_, n) => fill(n + 3)), OTRA];
 
 let dir;
@@ -271,7 +271,7 @@ test("resolve: an episode or title with no server says noStreams and reads the i
 
 test("labels: an unknown language, no quality, and a host under a second-level domain", async () => {
   const pre = [...PRE, ["https://www.streamz.co.uk/e/", "www.streamz.co.uk", null], ["https://up.fast.com.br/", "up.fast.com.br", null]];
-  const titles = [{ i: "90", k: "m", t: "Sin idioma", y: 2001, g: [15], s: [[3, "x1", "?8"], [4, "x2", "L0"], [0, "x3", "L2"]] }];
+  const titles = [{ i: "90", k: "m", tm: 900090, t: "Sin idioma", y: 2001, g: [15], s: [[3, "x1", "?8"], [4, "x2", "L0"], [0, "x3", "L2"]] }];
   await setup({ pre, titles });
   const r = await resolve("m:90");
   assert.equal(r.url, "https://cdn.test/x3.m3u8");
@@ -296,9 +296,9 @@ test("browse a genre per tab: browse:genre:m:<name> only movies, browse:genre:s:
 });
 
 test("a movie with more than 500 server blocks and a series with more than 500 episodes (key pages) play", async () => {
-  const many = { i: "95", k: "m", t: "Muchas copias", y: 2001, g: [15], s: Array.from({ length: 2100 }, (_, n) => [0, "z".repeat(1000) + n, "L8"]) };
+  const many = { i: "95", k: "m", tm: 900095, t: "Muchas copias", y: 2001, g: [15], s: Array.from({ length: 2100 }, (_, n) => [0, "z".repeat(1000) + n, "L8"]) };
   const eps = Array.from({ length: 1200 }, (_, n) => [1 + Math.floor(n / 100), 1 + (n % 100), [[0, `ep${n}`, "L8"]]]);
-  const long = { i: "96", k: "s", t: "Serie larga", y: 2001, g: [15], e: eps };
+  const long = { i: "96", k: "s", tm: 900096, t: "Serie larga", y: 2001, g: [15], e: eps };
   await setup({ titles: [many, long] });
   const t95 = (await globalThis.kino.catalog.get(["t:95"]))[0].data;
   assert.ok(t95.vb > 500, "blocks: " + t95.vb);

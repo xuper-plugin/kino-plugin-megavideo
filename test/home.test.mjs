@@ -19,8 +19,8 @@ const main = { name: "main", params: {} };
 const PRE = [["https://voe.test/e/", "voe.test", null]];
 const IMG = ["https://img.test/p/", "https://img.test/b/"];
 
-const mv = (i, g, o = {}) => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2000, g: gc(g), ...(o.ok ? { ok: 1 } : {}), p: [0, `${i}.jpg`], ...(o.nob ? {} : { b: [1, `${i}.jpg`] }), s: [[0, `m${i}a`, "L8"], [0, `m${i}b`, "E4"]] });
-const sr = (i, g, o = {}) => ({ i: String(i), k: "s", t: `Serie ${i}`, y: 2010, g: gc(g), ...(o.ok ? { ok: 1 } : {}), p: [0, `${i}.jpg`], ...(o.nob ? {} : { b: [1, `${i}.jpg`] }), e: [[1, 1, [[0, `s${i}`, "L8"]]]] });
+const mv = (i, g, o = {}) => ({ i: String(i), k: "m", ...(o.noid ? {} : o.im ? { im: o.im } : { tm: 900000 + Number(i) }), t: `Peli ${i}`, y: 2000, g: gc(g), ...(o.ok ? { ok: 1 } : {}), ...(o.nop ? {} : { p: [0, `${i}.jpg`] }), ...(o.nob ? {} : { b: [1, `${i}.jpg`] }), s: [[0, `m${i}a`, "L8"], [0, `m${i}b`, "E4"]] });
+const sr = (i, g, o = {}) => ({ i: String(i), k: "s", ...(o.noid ? {} : o.im ? { im: o.im } : { tm: 900000 + Number(i) }), t: `Serie ${i}`, y: 2010, g: gc(g), ...(o.ok ? { ok: 1 } : {}), ...(o.nop ? {} : { p: [0, `${i}.jpg`] }), ...(o.nob ? {} : { b: [1, `${i}.jpg`] }), e: [[1, 1, [[0, `s${i}`, "L8"]]]] });
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, n) => a + n);
 
 let dir, seq = 0;
@@ -98,6 +98,33 @@ test("a row with fewer than 6 ok titles is completed with the newest unverified 
   const { plugin } = await setup(titles);
   const rs = rails(await draw(plugin, await load(plugin, "kind.m")));
   assert.deepEqual(refsOf(rs.find((r) => r.key === "rail-recent")), ["m:301", "m:300", ...range(11, 20).reverse().map((i) => "m:" + i)]);
+});
+
+test("a title with no poster is left out of the rows and the next one takes its place; the row still has 12", async () => {
+  const titles = [...range(1, 30).map((i) => mv(i, "Drama")), ...range(31, 34).map((i) => mv(i, "Drama", { nop: true, nob: true }))];
+  const { plugin } = await setup(titles);
+  const rs = rails(await draw(plugin, await load(plugin, "kind.m")));
+  assert.deepEqual(refsOf(rs.find((r) => r.key === "rail-recent")), range(19, 30).reverse().map((i) => "m:" + i));
+  assert.deepEqual(refsOf(rs.find((r) => r.key === keyOf("genre:15"))), range(19, 30).reverse().map((i) => "m:" + i));
+  const home = await plugin.home();
+  assert.ok(home.every((r) => r.items.every((i) => Number(i.ref.slice(2)) <= 30)), "home() too");
+  assert.equal(home.find((r) => r.id === "recent").items.length, 12);
+});
+
+test("a title with no TMDB or IMDb id is left out of the rows, home() and the slider; an IMDb id alone is enough", async () => {
+  const titles = [...range(1, 30).map((i) => mv(i, "Drama")), ...range(31, 33).map((i) => mv(i, "Drama", { noid: true })), mv(34, "Drama", { im: "tt0133093" })];
+  const { plugin } = await setup(titles);
+  const tree = await draw(plugin, await load(plugin, "kind.m"));
+  assert.deepEqual(refsOf(rails(tree).find((r) => r.key === "rail-recent")), ["m:34", ...range(20, 30).reverse().map((i) => "m:" + i)]);
+  const slides = nodes(tree).filter((n) => /^slide-[ms][0-9]+$/.test(n.key)).map((n) => n.key);
+  assert.ok(slides.length && slides.every((k) => !["slide-m31", "slide-m32", "slide-m33"].includes(k)), slides.join(","));
+  assert.ok((await plugin.home()).every((r) => r.items.every((i) => ![31, 32, 33].includes(Number(i.ref.slice(2))))));
+});
+
+test("a row of only titles with no poster is not drawn", async () => {
+  const { plugin } = await setup([...range(1, 3).map((i) => sr(i, "Donghua, Acción", { nop: true })), mv(10, "Drama")]);
+  const ids = (await plugin.home()).map((r) => r.id);
+  assert.ok(!ids.includes("cat.5") && !ids.includes("recentTv") && ids.includes("recent"), ids.join(","));
 });
 
 test("the slider: titles with a backdrop, ok first, then the newest", async () => {

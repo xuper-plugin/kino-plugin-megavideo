@@ -20,8 +20,8 @@ const installed = { [RESOLVER]: true };
 const main = { name: "main", params: {} };
 const PRE = [["https://voe.test/e/", "voe.test", null]];
 const IMG = ["https://img.test/p/"];
-const mv = (i) => ({ i: String(i), k: "m", t: `Peli ${i}`, y: 2000, g: [15], p: [0, `${i}.jpg`], s: [[0, `m${i}a`, "L8"], [0, `m${i}b`, "E4"]] });
-const sr = (i) => ({ i: String(i), k: "s", t: `Serie ${i}`, y: 2010, g: [15], p: [0, `${i}.jpg`], e: [[1, 1, [[0, `s${i}`, "L8"]]]] });
+const mv = (i) => ({ i: String(i), k: "m", tm: 900000 + Number(i), t: `Peli ${i}`, y: 2000, g: [15], p: [0, `${i}.jpg`], s: [[0, `m${i}a`, "L8"], [0, `m${i}b`, "E4"]] });
+const sr = (i) => ({ i: String(i), k: "s", tm: 900000 + Number(i), t: `Serie ${i}`, y: 2010, g: [15], p: [0, `${i}.jpg`], e: [[1, 1, [[0, `s${i}`, "L8"]]]] });
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, n) => a + n);
 const TITLES = [...range(1, 12).map(mv), ...range(21, 30).map(sr)];
 
