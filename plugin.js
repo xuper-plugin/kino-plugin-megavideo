@@ -2034,7 +2034,7 @@ var num2 = (x) => {
 };
 var yearOf = (y) => {
   const n = num2(y);
-  return n !== void 0 && n > 0 ? Math.trunc(n) : void 0;
+  return n !== void 0 && n >= 1900 && n <= (/* @__PURE__ */ new Date()).getFullYear() + 1 ? Math.trunc(n) : void 0;
 };
 var idsOf = (m) => {
   const ids = {};
@@ -2257,7 +2257,10 @@ function cardOf(item) {
   if (item.badges) out.badges = item.badges;
   if (item.rating !== void 0) out.rating = item.rating;
   if (item.year !== void 0) out.year = item.year;
-  if (item.ids && item.ids.tmdb) out.ids = { tmdb: item.ids.tmdb };
+  const ids = {};
+  if (item.ids && item.ids.tmdb) ids.tmdb = item.ids.tmdb;
+  if (item.ids && item.ids.imdb) ids.imdb = item.ids.imdb;
+  if (ids.tmdb || ids.imdb) out.ids = ids;
   if (item.lang) out.lang = item.lang;
   if (item.adult === true) out.adult = true;
   return out;

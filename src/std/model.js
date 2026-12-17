@@ -15,7 +15,10 @@ export function cardOf(item) {
   if (item.badges) out.badges = item.badges;
   if (item.rating !== undefined) out.rating = item.rating;
   if (item.year !== undefined) out.year = item.year;
-  if (item.ids && item.ids.tmdb) out.ids = { tmdb: item.ids.tmdb };
+  const ids = {}; // Kino reports playbacks with these: keep both (a title with only an IMDb id must not lose it)
+  if (item.ids && item.ids.tmdb) ids.tmdb = item.ids.tmdb;
+  if (item.ids && item.ids.imdb) ids.imdb = item.ids.imdb;
+  if (ids.tmdb || ids.imdb) out.ids = ids;
   if (item.lang) out.lang = item.lang;
   if (item.adult === true) out.adult = true; // Kino shows it only while the 18+ code is unlocked
   return out;
