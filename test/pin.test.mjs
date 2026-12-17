@@ -1,0 +1,42 @@
+// The "add MegaVideo to your home screen" card: phone only, once, at the top of the home; Add pins the shortcut.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { homeView } from "../src/ui/home.js";
+import { sectionTree, clearTreeCache } from "../src/ui/section.js";
+import { screenEvent } from "../src/plugin.js";
+
+const mem = new Map();
+globalThis.kino = { storage: { get: (k) => (mem.has(k) ? mem.get(k) : null), set: (k, v) => mem.set(k, v) }, log() {} };
+const data = { at: 1, seenAt: 0, hidden: 0, genre: {}, fresh: [], rows: [] };
+const has = (t) => JSON.stringify(t).includes('"home-pin"');
+const firstRow = (t) => JSON.stringify(t).indexOf('"home-pin"') < JSON.stringify(t).indexOf('"importing"') || !JSON.stringify(t).includes('"importing"');
+
+test("pin card: phone shows it once at the top, TV never", () => {
+  mem.clear();
+  const t = homeView({ device: "phone", state: {} }, data);
+  assert.equal(JSON.stringify(t).split('"home-pin"').length - 1, 1);
+  assert.ok(firstRow(homeView({ device: "phone", state: { importing: true } }, data)));
+  assert.equal(has(homeView({ device: "tv", state: {} }, data)), false);
+  assert.equal(has(homeView({ device: "phone", state: {} }, data, { section: "kind.m" })), false);
+});
+
+test("pinYes answers go.addShortcut and the card is gone next draw (cache cleared)", async () => {
+  mem.clear();
+  clearTreeCache();
+  const ctx = { device: "phone", state: {} };
+  assert.ok(has(sectionTree(ctx, data, "home")));
+  const r = await screenEvent({ name: "pinYes", state: {} });
+  assert.deepEqual(r, { state: {}, go: { addShortcut: true } });
+  assert.equal(mem.get("pin1"), "1");
+  assert.equal(has(sectionTree(ctx, data, "home")), false);
+});
+
+test("pinNo answers a state patch without go and the card is gone", async () => {
+  mem.clear();
+  clearTreeCache();
+  const ctx = { device: "phone", state: {} };
+  assert.ok(has(sectionTree(ctx, data, "home")));
+  const r = await screenEvent({ name: "pinNo", state: {} });
+  assert.deepEqual(r, { state: {} });
+  assert.equal(has(sectionTree(ctx, data, "home")), false);
+});

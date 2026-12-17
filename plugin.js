@@ -1623,6 +1623,26 @@ function homeRows(data, kind, { focus, topH, moodsRow = false, keepSeen = false 
 }
 
 // src/ui/home.js
+var PIN_YES = "pinYes";
+var PIN_NO = "pinNo";
+var askPin = (ctx) => !(ctx && ctx.device === "tv") && (() => {
+  try {
+    return !kino.storage.get("pin1");
+  } catch {
+    return false;
+  }
+})();
+var pinInvite = () => ({ type: "Column", key: "home-pin", background: "surfaceVariant", radius: "large", padding: 16, gap: 12, children: [
+  { type: "Row", key: "home-pin-r", crossAxisAlignment: "center", gap: 12, children: [
+    { type: "Icon", key: "home-pin-av", name: "home", color: "primary" },
+    { type: "Text", key: "home-pin-h", style: "p", bold: true, flex: 1, text: "Agrega MegaVideo a tu pantalla de inicio", textEn: "Add MegaVideo to your home screen" }
+  ] },
+  { type: "Text", key: "home-pin-s", style: "caption", color: "muted", text: "\xC1brelo de un toque, sin buscarlo en Kino.", textEn: "Open it with one tap, without looking for it in Kino." },
+  { type: "Row", key: "home-pin-b", fill: true, justify: "end", gap: 8, children: [
+    { type: "TextButton", key: "home-pin-no", labelText: "Ahora no", labelTextEn: "Not now", onPressed: { event: PIN_NO } },
+    { type: "Button", variant: "primary", key: "home-pin-yes", icon: "add", labelText: "Agregar", labelTextEn: "Add", onPressed: { event: PIN_YES } }
+  ] }
+] });
 var HOME_TICK = "homeTick";
 var HOME_RETRY = "homeRetry";
 var LOAD_MS = 1e3;
@@ -1678,7 +1698,7 @@ function homeView(ctx, data, { section: section2 = "home", kind } = {}) {
   const slides = data ? heroSlides(data, kind) : [];
   const failed = !data && state.homeFailed === true;
   const head = slides.length ? heroView(ctx, slides) : data || failed ? { type: "Spacer", key: "heroGap", h: snap(c.insets.top + 56) } : heroSkeleton();
-  const rows = [...importingRows(state), ...data ? homeRows(data, kind) : failed ? [{
+  const rows = [...section2 === "home" && askPin(ctx) ? [pinInvite()] : [], ...importingRows(state), ...data ? homeRows(data, kind) : failed ? [{
     type: "MaterialBanner",
     key: "loadFailed",
     role: "error",
@@ -3187,6 +3207,7 @@ var CACHE_MAX = 24;
 var cache = /* @__PURE__ */ new Map();
 var dataVersion = (data) => data ? JSON.stringify([data.at, data.cat, data.cur, data.seenAt, data.hidden, Object.keys(data.logo || {}).length]) : "none";
 var cacheKey = (ctx, section2, data) => JSON.stringify([section2, ctx && ctx.device || "phone", caps(ctx), dataVersion(data)]);
+var clearTreeCache = () => cache.clear();
 function sectionTree(ctx, data, section2) {
   if (section2 !== "home" && section2 !== "seen" && !KIND[section2] && !CAT_RE.test(section2)) section2 = "home";
   const build = () => section2 === "home" ? (ctx && ctx.device) === "tv" ? tvHomeView(ctx, data) : homeView(ctx, data) : section2 === "seen" ? seenView(ctx, data) : sectionView(ctx, data, section2);
@@ -4125,6 +4146,15 @@ async function screenEvent(ev) {
       case "pwEnter":
         if (!isSupporter()) enter();
         return screenEvent({ ...ev, name: "open" });
+      case PIN_YES:
+      case PIN_NO: {
+        try {
+          kino.storage.set("pin1", "1");
+        } catch {
+        }
+        clearTreeCache();
+        return name === PIN_YES ? { state: {}, go: { addShortcut: true } } : { state: {} };
+      }
       case "searchWait": {
         const s = status();
         const pct = Math.min(99, s.total ? Math.floor(s.cursor / s.total * 100) : 0);

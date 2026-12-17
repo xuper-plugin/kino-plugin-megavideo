@@ -1,7 +1,7 @@
 {
   "id": "megavideo",
   "name": "MegaVideo",
-  "version": "0.5.44",
+  "version": "0.5.45",
   "telemetry": true,
   "apiVersion": 35,
   "entry": "plugin.js",

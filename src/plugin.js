@@ -23,8 +23,8 @@ import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
 import { caps } from "./ui/caps.js";
 import { navSection, isSection } from "./ui/shell.js";
-import { HOME_TICK, HOME_RETRY, isHomeTick, nextHomeGen } from "./ui/home.js";
-import { sectionTree } from "./ui/section.js";
+import { HOME_TICK, HOME_RETRY, PIN_YES, PIN_NO, isHomeTick, nextHomeGen } from "./ui/home.js";
+import { sectionTree, clearTreeCache } from "./ui/section.js";
 import { menuView, fromOf } from "./ui/menu.js";
 import { readHome, loadHome, homeStale, fetchPreHome, preItem, learnLogos, logosWanted } from "./data/home.js";
 import { isEs, MIN_GENRE, stored, hiddenSet, noteFailed, forgetFailed, bucketOf, recentBucket, unique, getAll, titles, yearOf, idsOf, genresOf, card, cards, HOME_ROW_NAMES, curatedRows, curatedSpecs, noteSeen, seenSpec, rowIds, genreNames, genreSpec, dress } from "./data/rows.js";
@@ -740,6 +740,12 @@ export async function screenEvent(ev) {
       case "pwEnter": // no payment required (owner's decision, 2026-12-02): the welcome is only an invitation
         if (!isSupporter()) enter();
         return screenEvent({ ...ev, name: "open" });
+      case PIN_YES:
+      case PIN_NO: { // the "add MegaVideo to your home screen" card (home, phone): asked once; Add pins Kino's launcher shortcut
+        try { kino.storage.set("pin1", "1"); } catch { /* no storage: the card stays */ }
+        clearTreeCache();
+        return name === PIN_YES ? { state: {}, go: { addShortcut: true } } : { state: {} };
+      }
       case "searchWait": {
         const s = status();
         const pct = Math.min(99, s.total ? Math.floor((s.cursor / s.total) * 100) : 0);

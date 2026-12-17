@@ -5,6 +5,23 @@ import { shell, snap, sp } from "./shell.js";
 import { heroSlides, heroView, heroSkeleton } from "./hero.js";
 import { homeRows } from "./rows.js";
 
+export const PIN_YES = "pinYes";
+export const PIN_NO = "pinNo";
+/** Once, on a phone: invite the person to pin MegaVideo to Android's home screen (Kino's go.addShortcut; the launcher confirms). */
+export const askPin = (ctx) => !(ctx && ctx.device === "tv") && (() => { try { return !kino.storage.get("pin1"); } catch { return false; } })();
+// flat on purpose (a Column, no Card): Kino's node depth limit
+const pinInvite = () => ({ type: "Column", key: "home-pin", background: "surfaceVariant", radius: "large", padding: 16, gap: 12, children: [
+  { type: "Row", key: "home-pin-r", crossAxisAlignment: "center", gap: 12, children: [
+    { type: "Icon", key: "home-pin-av", name: "home", color: "primary" },
+    { type: "Text", key: "home-pin-h", style: "p", bold: true, flex: 1, text: "Agrega MegaVideo a tu pantalla de inicio", textEn: "Add MegaVideo to your home screen" },
+  ] },
+  { type: "Text", key: "home-pin-s", style: "caption", color: "muted", text: "Ábrelo de un toque, sin buscarlo en Kino.", textEn: "Open it with one tap, without looking for it in Kino." },
+  { type: "Row", key: "home-pin-b", fill: true, justify: "end", gap: 8, children: [
+    { type: "TextButton", key: "home-pin-no", labelText: "Ahora no", labelTextEn: "Not now", onPressed: { event: PIN_NO } },
+    { type: "Button", variant: "primary", key: "home-pin-yes", icon: "add", labelText: "Agregar", labelTextEn: "Add", onPressed: { event: PIN_YES } },
+  ] },
+] });
+
 export const HOME_TICK = "homeTick"; // the timer event that loads the data (a state flag `homeLoad` keeps it running)
 export const HOME_RETRY = "homeRetry";
 const LOAD_MS = 1000; // Kino's shortest timer
@@ -74,7 +91,7 @@ export function homeView(ctx, data, { section = "home", kind } = {}) {
   const slides = data ? heroSlides(data, kind) : [];
   const failed = !data && state.homeFailed === true;
   const head = slides.length ? heroView(ctx, slides) : data || failed ? { type: "Spacer", key: "heroGap", h: snap(c.insets.top + 56) } : heroSkeleton();
-  const rows = [...importingRows(state), ...(data ? homeRows(data, kind)
+  const rows = [...(section === "home" && askPin(ctx) ? [pinInvite()] : []), ...importingRows(state), ...(data ? homeRows(data, kind)
     : failed ? [{ type: "MaterialBanner", key: "loadFailed", role: "error", text: "No pudimos cargar el catálogo.", textEn: "We could not load the catalog.",
       action: { label: "Reintentar", labelEn: "Retry", onTap: HOME_RETRY } }]
       : [railSkeleton(1), railSkeleton(2)])];
