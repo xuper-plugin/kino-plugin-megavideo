@@ -103,7 +103,7 @@ test("search: only titles, found by name without accents; blank gives nothing", 
   await setup();
   const r = await search({ q: "matrix" });
   assert.deepEqual(refs(r), ["m:1"]);
-  assert.equal(r[0].year, 1999);
+  assert.equal(r[0].year, "1999");
   assert.equal(r[0].poster, "https://img.test/p/1.jpg");
   assert.deepEqual(refs(await search("dark")), ["s:2"]);
   assert.deepEqual(refs(await search({ q: "OTRA SERIE" })), ["s:28"]);
@@ -116,7 +116,7 @@ test("details: a movie and a series", async () => {
   const m = await details("m:1");
   assert.equal(m.title, "Matrix");
   assert.equal(m.originalTitle, "The Matrix");
-  assert.equal(m.year, 1999);
+  assert.equal(m.year, "1999");
   assert.deepEqual(m.genres, ["Acción"]);
   assert.equal(m.poster, "https://img.test/p/1.jpg");
   assert.equal(m.backdrop, "https://img.test/b/1.jpg");

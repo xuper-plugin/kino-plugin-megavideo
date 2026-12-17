@@ -2034,7 +2034,7 @@ var num2 = (x) => {
 };
 var yearOf = (y) => {
   const n = num2(y);
-  return n !== void 0 && n >= 1900 && n <= (/* @__PURE__ */ new Date()).getFullYear() + 1 ? Math.trunc(n) : void 0;
+  return n !== void 0 && n >= 1900 && n <= (/* @__PURE__ */ new Date()).getFullYear() + 1 ? String(Math.trunc(n)) : void 0;
 };
 var idsOf = (m) => {
   const ids = {};

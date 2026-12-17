@@ -12,8 +12,8 @@ test("cardOf keeps tmdb and imdb ids", () => {
 });
 
 test("yearOf only gives a plausible year; idsOf reads tm / im", () => {
-  assert.equal(yearOf(1999), 1999);
-  assert.equal(yearOf("2026"), 2026);
+  assert.equal(yearOf(1999), "1999");
+  assert.equal(yearOf("2026"), "2026");
   assert.equal(yearOf(37854), undefined);
   assert.equal(yearOf(0), undefined);
   assert.deepEqual(idsOf({ tm: 5, im: "tt1234567" }), { tmdb: 5, imdb: "tt1234567" });
