@@ -744,7 +744,7 @@ export async function screenEvent(ev) {
       case PIN_NO: { // the "add MegaVideo to your home screen" card (home, phone): asked once; Add pins Kino's launcher shortcut
         try { kino.storage.set("pin1", "1"); } catch { /* no storage: the card stays */ }
         clearTreeCache();
-        return name === PIN_YES ? { state: {}, go: { addShortcut: true } } : { state: {} };
+        return name === PIN_YES ? { state: { pinDone: 1 }, go: { addShortcut: true } } : { state: { pinDone: 1 } }; // a changed state redraws without the card
       }
       case "searchWait": {
         const s = status();

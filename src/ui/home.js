@@ -8,7 +8,10 @@ import { homeRows } from "./rows.js";
 export const PIN_YES = "pinYes";
 export const PIN_NO = "pinNo";
 /** Once, on a phone: invite the person to pin MegaVideo to Android's home screen (Kino's go.addShortcut; the launcher confirms). */
-export const askPin = (ctx) => !(ctx && ctx.device === "tv") && (() => { try { return !kino.storage.get("pin1"); } catch { return false; } })();
+export const askPin = (ctx) => !(ctx && ctx.device === "tv") && !homeBusy(ctx) && (() => { try { return !kino.storage.get("pin1"); } catch { return false; } })();
+// Kino runs one call at a time and drops a go.addShortcut answered more than 5 s after the tap: the card waits until no homeTick is
+// due (the home's load or its TMDB logos), so an "Agregar" never queues behind one.
+const homeBusy = (ctx) => { const s = (ctx && ctx.state) || {}; return !!(s.homeLoad || s.homeLogo); };
 // flat on purpose (a Column, no Card): Kino's node depth limit
 const pinInvite = () => ({ type: "Column", key: "home-pin", background: "surfaceVariant", radius: "large", padding: 16, gap: 12, children: [
   { type: "Row", key: "home-pin-r", crossAxisAlignment: "center", gap: 12, children: [
@@ -91,7 +94,7 @@ export function homeView(ctx, data, { section = "home", kind } = {}) {
   const slides = data ? heroSlides(data, kind) : [];
   const failed = !data && state.homeFailed === true;
   const head = slides.length ? heroView(ctx, slides) : data || failed ? { type: "Spacer", key: "heroGap", h: snap(c.insets.top + 56) } : heroSkeleton();
-  const rows = [...(section === "home" && askPin(ctx) ? [pinInvite()] : []), ...importingRows(state), ...(data ? homeRows(data, kind)
+  const rows = [...(section === "home" && data && askPin(ctx) ? [pinInvite()] : []), ...importingRows(state), ...(data ? homeRows(data, kind)
     : failed ? [{ type: "MaterialBanner", key: "loadFailed", role: "error", text: "No pudimos cargar el catálogo.", textEn: "We could not load the catalog.",
       action: { label: "Reintentar", labelEn: "Retry", onTap: HOME_RETRY } }]
       : [railSkeleton(1), railSkeleton(2)])];

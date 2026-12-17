@@ -1625,13 +1625,17 @@ function homeRows(data, kind, { focus, topH, moodsRow = false, keepSeen = false 
 // src/ui/home.js
 var PIN_YES = "pinYes";
 var PIN_NO = "pinNo";
-var askPin = (ctx) => !(ctx && ctx.device === "tv") && (() => {
+var askPin = (ctx) => !(ctx && ctx.device === "tv") && !homeBusy(ctx) && (() => {
   try {
     return !kino.storage.get("pin1");
   } catch {
     return false;
   }
 })();
+var homeBusy = (ctx) => {
+  const s = ctx && ctx.state || {};
+  return !!(s.homeLoad || s.homeLogo);
+};
 var pinInvite = () => ({ type: "Column", key: "home-pin", background: "surfaceVariant", radius: "large", padding: 16, gap: 12, children: [
   { type: "Row", key: "home-pin-r", crossAxisAlignment: "center", gap: 12, children: [
     { type: "Icon", key: "home-pin-av", name: "home", color: "primary" },
@@ -1698,7 +1702,7 @@ function homeView(ctx, data, { section: section2 = "home", kind } = {}) {
   const slides = data ? heroSlides(data, kind) : [];
   const failed = !data && state.homeFailed === true;
   const head = slides.length ? heroView(ctx, slides) : data || failed ? { type: "Spacer", key: "heroGap", h: snap(c.insets.top + 56) } : heroSkeleton();
-  const rows = [...section2 === "home" && askPin(ctx) ? [pinInvite()] : [], ...importingRows(state), ...data ? homeRows(data, kind) : failed ? [{
+  const rows = [...section2 === "home" && data && askPin(ctx) ? [pinInvite()] : [], ...importingRows(state), ...data ? homeRows(data, kind) : failed ? [{
     type: "MaterialBanner",
     key: "loadFailed",
     role: "error",
@@ -4153,7 +4157,7 @@ async function screenEvent(ev) {
         } catch {
         }
         clearTreeCache();
-        return name === PIN_YES ? { state: {}, go: { addShortcut: true } } : { state: {} };
+        return name === PIN_YES ? { state: { pinDone: 1 }, go: { addShortcut: true } } : { state: { pinDone: 1 } };
       }
       case "searchWait": {
         const s = status();

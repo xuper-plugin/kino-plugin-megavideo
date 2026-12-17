@@ -20,13 +20,21 @@ test("pin card: phone shows it once at the top, TV never", () => {
   assert.equal(has(homeView({ device: "phone", state: {} }, data, { section: "kind.m" })), false);
 });
 
+test("pin card: not while a homeTick is due or with no data yet (Kino would drop the shortcut of a tap queued behind it)", () => {
+  mem.clear();
+  assert.equal(has(homeView({ device: "phone", state: { homeLoad: true } }, data)), false);
+  assert.equal(has(homeView({ device: "phone", state: { homeLogo: true } }, data)), false);
+  assert.equal(has(homeView({ device: "phone", state: {} }, null)), false);
+  assert.equal(has(homeView({ device: "phone", state: {} }, data)), true);
+});
+
 test("pinYes answers go.addShortcut and the card is gone next draw (cache cleared)", async () => {
   mem.clear();
   clearTreeCache();
   const ctx = { device: "phone", state: {} };
   assert.ok(has(sectionTree(ctx, data, "home")));
   const r = await screenEvent({ name: "pinYes", state: {} });
-  assert.deepEqual(r, { state: {}, go: { addShortcut: true } });
+  assert.deepEqual(r, { state: { pinDone: 1 }, go: { addShortcut: true } });
   assert.equal(mem.get("pin1"), "1");
   assert.equal(has(sectionTree(ctx, data, "home")), false);
 });
@@ -37,6 +45,6 @@ test("pinNo answers a state patch without go and the card is gone", async () => 
   const ctx = { device: "phone", state: {} };
   assert.ok(has(sectionTree(ctx, data, "home")));
   const r = await screenEvent({ name: "pinNo", state: {} });
-  assert.deepEqual(r, { state: {} });
+  assert.deepEqual(r, { state: { pinDone: 1 } });
   assert.equal(has(sectionTree(ctx, data, "home")), false);
 });
