@@ -60,7 +60,7 @@
 - [ ] **Step 1:** Old TV, with the owner's permission before any data is cleared: Kino version, time to the Home, to a playable Home title and to search, and the time per step. Base 5 must be live. Record in `docs/superpowers/specs/2026-12-18-medicion-tv.md`.
 - [ ] **Step 2:** Create the public repo `xuper-plugin/megavideo-data` and push Task S1's output.
 - [ ] **Step 3:** From the TV's network, read 200 title files in a row from raw. Pass: no refusal, and 95 % under 1 s. A new push is visible in under 15 minutes.
-- [ ] **Step 4:** Test a second host for title files with the same 200 reads. Record the URL form that works.
+- [ ] **Step 4:** Test a second host, outside GitHub, that holds everything (index, parts, chunks, `lists`, title files), with the same 200 reads. Record the URL form that works. The owner picks the host.
 
 If the TV shows that the slow part is not the import, stop and revisit the spec. If Step 3 fails, switch to the 500 KB packs named in the spec.
 
@@ -112,7 +112,8 @@ test("buildLists gives what sync stores for the same titles", () => {
 - [ ] **Step 2:** Implement behind a `--v3` flag, with `--dry`. Title files are cached by `(id, sv)`, so an unchanged title reuses its sealed bytes.
 - [ ] **Step 3:** Upload order: title files, parts, chunks and `lists`, and `index-v3.json` in the last commit. Daily commits keep their parent; past ~100 MB of history, one orphan commit replaces it. The index, parts, chunks and `lists` also go to the Release `catalog`, the index last. Files of titles that left stay at least 30 days.
 - [ ] **Step 4:** `index.json`, `index-v2.json`, their files and `data-branch-push.sh` stay as they are: compare their output before and after with `--dry`.
-- [ ] **Step 5:** Run one dry publication and report: count, total size, number and size of parts, `lists` size, time. Publish only after the review of that report.
+- [ ] **Step 5:** Two publications a day (owner, 2026-12-18), at hours chosen from when famili's data changes; `nextAt` names the next one.
+- [ ] **Step 6:** Run one dry publication and report: count, total size, number and size of parts, `lists` size, time. Publish only after the review of that report.
 
 ### Task 2: One title's file
 
@@ -242,4 +243,4 @@ test("buildLists gives what sync stores for the same titles", () => {
 
 ## Order
 
-Task 1 → Task S1 → Task 0 Steps 2-4, with Task 0 Step 1 as soon as the TV is paired. Tasks 2 → 3 → 4 → 5 → 6 use fixtures and do not wait for the server, but Task 6 Step 5 needs all of it.
+Task 1 → Task S1 → Task 0 Steps 2-4, with Task 0 Step 1 as soon as the TV is paired. Tasks 2 → 5 → 3 → 4 → 6 (5 before 3: an index with no links needs the title files already wired in, or nothing plays in between) use fixtures and do not wait for the server, but Task 6 Step 5 needs all of it.
