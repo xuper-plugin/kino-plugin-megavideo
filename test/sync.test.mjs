@@ -234,7 +234,7 @@ test("a chunk with a wrong sha256 is not applied; the next step downloads it aga
   assert.equal(k.storage.get("refreshDue"), "1", "wrong on both hosts: the index is owed a read");
   rel.tamper.delete(name3);
   await untilDone();
-  assert.equal(rel.fetches[name3], 3, "both hosts the first time, the next one the second");
+  assert.equal(rel.fetches[name3], 4, "the three hosts the first time, the next one the second");
   assert.equal(k.storage.get("seq"), "19");
   assert.equal((await servers(k, "t:9")).sv, 19);
 });
@@ -504,8 +504,8 @@ test("a file download gets its host's share of the time left of the step (17 s f
   globalThis.kino = { ...k, fetch: async (url, o) => {
     const name = String(url).split("/").pop(); asked.push([name, o.timeoutMs]); if (name === "index-v3.json") extra += 8000; return k.fetch(url, o); } };
   try { await step(SMALL); } finally { Date.now = real; }
-  assert.deepEqual(asked[0], ["index-v3.json", 4000], "half of 8 s for the first host");
-  assert.ok(asked[1][1] <= 4500 && asked[1][1] >= 4000, "the lists get half of what is left (9 s): " + asked[1][1]);
+  assert.deepEqual(asked[0], ["index-v3.json", 2666], "a third of 8 s for the first host");
+  assert.ok(asked[1][1] <= 3500 && asked[1][1] >= 3000, "the lists get a third of what is left (9 s): " + asked[1][1]);
 });
 
 test("markRefreshDue: the next ensureFresh and the next step read the index again, once", async () => {
@@ -538,7 +538,7 @@ test("ensureFresh offline: no throw, the stored index and its next read stay; a 
   assert.equal(k.storage.get("refreshDue"), "1");
 });
 
-test("a download that fails (server error or offline) keeps the index and the progress; a 404 on both hosts marks the index owed", async () => {
+test("a download that fails (server error or offline) keeps the index and the progress; a 404 on every host marks the index owed", async () => {
   const { rel, names } = published();
   const k = kinoFor(rel);
   await step(SMALL); // index, the lists, part 0 kept
@@ -556,7 +556,7 @@ test("a download that fails (server error or offline) keeps the index and the pr
   const asked = [];
   globalThis.kino = { ...k, fetch: async (u, o) => { asked.push(String(u)); return String(u).endsWith(names.p1) ? new Response("gone", { status: 404 }) : online(u, o); } };
   await assert.rejects(step(SMALL), (e) => e.code === "download_failed" && e.status === 404);
-  assert.equal(asked.filter((u) => u.endsWith(names.p1)).length, 2, "both hosts asked");
+  assert.equal(asked.filter((u) => u.endsWith(names.p1)).length, 3, "every host asked");
   assert.ok(k.storage.get("index"), "the index is kept");
   assert.equal(k.storage.get("refreshDue"), "1", "and read again");
   assert.equal(k.storage.get("importPart"), "2", "the import's progress is kept");

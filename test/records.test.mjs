@@ -253,7 +253,7 @@ test("openFile lets go of the sealed body and the gzip before the unzip and the 
   finally { delete globalThis.kino; }
 });
 
-test("the index is read with an 8 s timeout for both hosts together and a file with 15 s at most (a step fails cleanly inside Kino's 20 s)", async () => {
+test("the index is read with an 8 s timeout for all hosts together and a file with 15 s at most (a step fails cleanly inside Kino's 20 s)", async () => {
   const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
   const key = randomBytes(32);
   const s = sealed(base, key);
@@ -269,7 +269,7 @@ test("the index is read with an 8 s timeout for both hosts together and a file w
     await fetchIndexV3({ timeoutMs: 4000 });
     await readFile({ url: "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/f.json.gz.enc", sha256: s.sha256, iv: s.iv }, { key: key.toString("hex") });
   } finally { delete globalThis.kino; }
-  assert.deepEqual(asked, [["index-v3.json", 4000], ["index-v3.json", 2000], ["f.json.gz.enc", 15000]], "the first of the two hosts gets half the limit, so the second still has time");
+  assert.deepEqual(asked, [["index-v3.json", 2666], ["index-v3.json", 1333], ["f.json.gz.enc", 15000]], "the first of the three hosts gets a third of the limit, so the others still have time");
 });
 
 // ---- home rico: `ok` (verified) and the richer `g` ----

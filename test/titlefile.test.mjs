@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { ensureTitle, titlePath } from "../src/catalog/titlefile.js";
-import { RAW, REL } from "../src/catalog/release.js";
+import { ROUTER, REL } from "../src/catalog/release.js";
 import { key, sealTitle } from "./helpers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -58,7 +58,7 @@ test("first open: downloads the file, stores its blocks, then is fresh with no r
   assert.deepEqual(await ids(k, ["e:11:0", "e:11:1"]), ["e:11:0", "e:11:1"]);
   assert.equal(await ensureTitle("11", OPT), "fresh");
   assert.equal(hits.length, 1);
-  assert.equal(hits[0], RAW + "t/11/11.enc");
+  assert.equal(hits[0], ROUTER + "t/11/11.enc");
 });
 
 test("a title not in the index yet gets its t: from the file", async () => {
@@ -174,9 +174,9 @@ test("a file not newer than the stored blocks writes nothing: fresh when fresh, 
 });
 
 test("a host that hangs does not use up the time of the next one", async () => {
-  const { hits } = setup({ 54: sealTitle(file("54")) }, { hang: RAW });
+  const { hits } = setup({ 54: sealTitle(file("54")) }, { hang: ROUTER });
   const t0 = Date.now();
-  assert.equal(await ensureTitle("54", { ...OPT, timeoutMs: 2000, hosts: [RAW, REL] }), "updated");
+  assert.equal(await ensureTitle("54", { ...OPT, timeoutMs: 2000, hosts: [ROUTER, REL] }), "updated");
   assert.ok(Date.now() - t0 < 2000);
-  assert.deepEqual(hits.map((h) => h.slice(0, 20)), [RAW.slice(0, 20), REL.slice(0, 20)]);
+  assert.deepEqual(hits.map((h) => h.slice(0, 20)), [ROUTER.slice(0, 20), REL.slice(0, 20)]);
 });

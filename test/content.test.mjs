@@ -258,7 +258,7 @@ test("resolve: the title file is read again with a 4 s limit while there is time
   Date.now = () => clock;
   const asked = [];
   const k = globalThis.kino;
-  globalThis.kino = { ...k, fetch: (u, o) => { if (String(u).startsWith("https://raw.githubusercontent.com/")) asked.push(o && o.timeoutMs); return k.fetch(u, o); },
+  globalThis.kino = { ...k, fetch: (u, o) => { if (String(u).startsWith("https://router.xkplugins.site/")) asked.push(o && o.timeoutMs); return k.fetch(u, o); },
     plugins: { call: async () => { clock += 9000; throw Object.assign(new Error("slow"), { code: "timeout" }); } } };
   try {
     await assert.rejects(resolve("m:1"), (e) => e.code === "not_found" && e.userMessage === "Este título no tiene una copia que cargue ahora.");

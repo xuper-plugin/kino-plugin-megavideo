@@ -7,7 +7,8 @@ import { forgetTitles } from "../src/catalog/titlefile.js";
 
 export const KEY = randomBytes(32);
 export const key = KEY.toString("hex");
-export const RAW = "https://raw.githubusercontent.com/xuper-plugin/megavideo-data/main/";
+export const ROUTER = "https://router.xkplugins.site/";
+export const RAW = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-megavideo/data/";
 export const REL = "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/";
 
 
@@ -33,7 +34,7 @@ const rowOf = (id, recs) => { const d = recs[0].data; return [id, d.k, d.g, d.ok
 const stamp = (recs, sv) => recs.map((r) => (isT(r) && /^t:\d+$/.test(r.id)) || (isBlock(r) && r.id.endsWith(":0")) ? { ...r, data: { ...r.data, sv } } : r);
 
 /**
- * A release in memory, schema 3: its files by name (served by raw and by the Release), the title files (raw only), its index, and
+ * A release in memory, schema 3: its files by name (served by the router, raw and the Release), the title files (the router only), its index, and
  * how many times each name was fetched. `setIndex(ix)` takes the tests' v1 documents (index of `put` files: a base in parts,
  * chunks with titles and servers) and publishes them the way the publisher does: records through titleRecords, lists through
  * buildLists, one title file per title; `setIndexV3` publishes an index as it is.
@@ -41,15 +42,15 @@ const stamp = (recs, sv) => recs.map((r) => (isT(r) && /^t:\d+$/.test(r.id)) || 
 export function release() {
   forgetTitles(); // the title files' 10-minute floor belongs to one test
   const files = new Map(), titles = new Map(), docs = new Map(), sealed = new Map();
-  const tamper = new Set(), down = new Set(); // down: "raw" | "rel"
+  const tamper = new Set(), down = new Set(); // down: "router" | "raw" | "rel"
   let fetches = {}, hits = [];
   let source = null, index = null, date = null;
   const fetchImpl = async (url) => {
     url = String(url);
-    const host = url.startsWith(RAW) ? "raw" : url.startsWith(REL) ? "rel" : null;
+    const host = url.startsWith(ROUTER) ? "router" : url.startsWith(RAW) ? "raw" : url.startsWith(REL) ? "rel" : null;
     // the `data` copy by raw (src/catalog/release.js fetchRelease) of the curated Home: not in this fake, every read falls back to the Release
     if (!host) return new Response("not in this fake", { status: 404 });
-    const name = url.slice((host === "raw" ? RAW : REL).length);
+    const name = url.slice({ router: ROUTER, raw: RAW, rel: REL }[host].length);
     fetches[name] = (fetches[name] || 0) + 1;
     hits.push([host, name]);
     if (down.has(host)) return new Response("down", { status: 404 });
@@ -57,7 +58,7 @@ export function release() {
       if (!index) return new Response("missing", { status: 404 });
       return new Response(JSON.stringify(index), { status: 200, headers: { "content-type": "application/json", ...(date ? { date } : {}) } });
     }
-    let body = name.startsWith("t/") ? (host === "raw" ? titles.get(name) : null) : files.get(name);
+    let body = name.startsWith("t/") ? (host === "router" ? titles.get(name) : null) : files.get(name);
     if (!body) return new Response("missing", { status: 404 });
     if (tamper.has(name)) { body = Buffer.from(body); body[3] ^= 1; }
     return new Response(body, { status: 200, headers: { "content-type": "application/octet-stream" } });

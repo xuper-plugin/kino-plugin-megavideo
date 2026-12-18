@@ -5,7 +5,7 @@
 // `parts`) and the `chunks` after it. Every file goes through ONE step, `fileStep`, on every Kino: Kino's kino.catalog.importFile
 // when it has it (it downloads, checks, decrypts, inflates and writes the file itself), else this plugin does the same (`jsRun`:
 // download, check, decrypt, parse, upsert in batches). Both read the same files: { v: 1, upsert, remove, summary }. A file has no
-// url: the host is RAW + name, then REL + name, alternating by how many times the file failed. Only `t:` and `t:k` records are
+// url: the host is HOSTS[n] + name (router, raw, Release), alternating by how many times the file failed. Only `t:` and `t:k` records are
 // stored here; a title's links come from its own file when the title is opened (titlefile.js).
 //
 // State in kino.storage (keys K below):
@@ -473,6 +473,8 @@ async function jsRun(file, o) {
   const mark = `${file.sha256}:`;
   const at = String(sGet(K.importCursor) || "");
   let cursor = at.startsWith(mark) ? Math.min(int(at.slice(mark.length)), upserts.length) : 0; // another file's cursor is not this one's
+  // Removing first, as the app's own import does: an id in both lists ends stored. A cut before the first cursor save repeats it, which is harmless.
+  if (cursor === 0) await removeAll(Array.isArray(doc.remove) ? doc.remove : []);
   let savedAt = 0, saved = cursor;
   const save = () => { sSet(K.importCursor, mark + cursor); saved = cursor; savedAt = Date.now(); };
   for (let n = 0; cursor < upserts.length && (n === 0 || (n < o.batches && Date.now() < o.end)); n++) {
@@ -486,7 +488,6 @@ async function jsRun(file, o) {
   }
   if (cursor !== saved) save();
   if (cursor < upserts.length) { o.frac = cursor / upserts.length; return null; }
-  await removeAll(Array.isArray(doc.remove) ? doc.remove : []);
   sDel(K.importCursor);
   sDel(K.jobFail);
   dropStash();

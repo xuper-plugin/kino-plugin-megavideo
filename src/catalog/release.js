@@ -1,11 +1,15 @@
 // Reading the catalog release (README "The catalog", "Sealed files"): index-v3.json plain, every other file
 // sha256-checked, AES-256-GCM decrypted and gunzipped. Uses the global `kino`. The key is never stored or logged.
 
-/** Where the publisher's files live (README "The catalog"): raw first, the Release second. */
-export const RAW = "https://raw.githubusercontent.com/xuper-plugin/megavideo-data/main/";
+/** Where the publisher's files live (README "The catalog"): the router first, then this repo's `data` branch, then the Release. */
+export const ROUTER = "https://router.xkplugins.site/";
+export const RAW = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-megavideo/data/";
 export const REL = "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/";
-/** Every host that holds the index and the catalog files, in the order they are tried (title files: titlefile.js leaves out the Release). */
-export const HOSTS = [RAW, REL];
+/** The hosts of the index and of the files it names, in the order they are tried. */
+export const HOSTS = [ROUTER, RAW, REL];
+// The title files live only on the router. shortcut: before the release one main host that holds both will go first in HOSTS and be
+// the only one here; until then a title file has no second place to be read from.
+export const TITLE_HOSTS = [ROUTER];
 
 function fail(code, message) {
   return Object.assign(new Error(message || code), { code });

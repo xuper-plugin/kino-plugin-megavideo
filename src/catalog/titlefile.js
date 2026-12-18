@@ -1,9 +1,8 @@
 // One title's links, downloaded when the title is opened (README "The catalog"). Uses the global `kino`. The key and the
 // links are never logged. A title file is at most ~104 KB sealed and ~703 KB unpacked.
 
-import { HOSTS, REL, FILE_TIMEOUT_MS } from "./release.js";
+import { TITLE_HOSTS, FILE_TIMEOUT_MS } from "./release.js";
 
-const TITLE_HOSTS = HOSTS.filter((h) => h !== REL); // the Release holds no title files
 const FLOOR_MS = 600000; // no new download of one title inside this
 const MAX_RECORDS = 2000, MAX_SEALED = 300000, MAX_TEXT = 3000000, PROBE = 32, BATCH = 500;
 

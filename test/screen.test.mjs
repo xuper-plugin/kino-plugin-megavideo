@@ -374,7 +374,7 @@ test("a catch-up tick reads the index at most once, even with a read owed and th
   globalThis.kino = { ...kino, fetch: async (u, o) => {
     if (String(u).endsWith("index-v3.json")) { reads++; throw Object.assign(new Error("timeout"), { code: "timeout" }); } return kino.fetch(u, o); } };
   await screenEvent({ name: "catchUp", state, route: main, device: "phone" });
-  assert.equal(reads, 2, "one read: each of the two hosts asked once");
+  assert.equal(reads, 3, "one read: each of the three hosts asked once");
   assert.ok(rel);
 });
 

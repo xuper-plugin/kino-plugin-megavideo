@@ -70,7 +70,7 @@ test("a new install: lists, then the parts, then the chunks; only t: records are
   const usable = [];
   for (let n = 0; n < 100; n++) { const r = await step(SMALL); usable.push([status().usable, k.storage.get("importPart")]); if (r.done) break; }
   assert.deepEqual(rel.hits.map(([, name]) => name).filter((x, i, a) => a.indexOf(x) === i), ["index-v3.json", v3.lists.name, v3.base.parts[0].name, v3.base.parts[1].name, v3.chunks[0].name]);
-  assert.ok(rel.hits.every(([host]) => host === "raw"), "raw first, and it had everything");
+  assert.ok(rel.hits.every(([host]) => host === "router"), "the router first, and it had everything");
   // usable from the moment the lists and the first part are in, not before
   assert.ok(usable.some(([u, part]) => u && part === "2"));
   assert.ok(usable.every(([u, part]) => !u || Number(part) >= 2 || part === null));
@@ -149,11 +149,11 @@ test("a cut in the middle of a part goes on from its cursor", async () => {
 test("a part that fails from raw is read from the Release", async () => {
   const rel = published();
   const name = rel.v3.base.parts[1].name;
-  const fetchImpl = async (url, o) => (String(url).includes(name) && String(url).startsWith("https://raw.githubusercontent.com/") ? new Response("no", { status: 503 }) : rel.fetchImpl(url, o));
+  const fetchImpl = async (url, o) => (String(url).includes(name) && /^https:\/\/(router\.xkplugins\.site|raw\.githubusercontent\.com)\//.test(String(url)) ? new Response("no", { status: 503 }) : rel.fetchImpl(url, o));
   const k = kinoFor(rel, { fetchImpl });
   await untilDone();
   assert.equal(status().ready, true);
-  assert.deepEqual(rel.hits.filter(([, n]) => n === name), [["rel", name]], "raw refused it without reaching the fake; the Release gave it");
+  assert.deepEqual(rel.hits.filter(([, n]) => n === name), [["rel", name]], "the router and raw refused it without reaching the fake; the Release gave it");
   assert.equal(k.storage.get("importFail"), null, "a host that failed before the file came is no failure of the file");
   assert.equal(await k.catalog.count() > 0, true);
   // a bad copy on raw is no better than a missing one
@@ -246,4 +246,22 @@ test("index-v3 unreadable: index.json and index-v2.json are never requested", as
   assert.ok(asked.length >= 6);
   assert.ok(asked.every((u) => /\/index-v3\.json$/.test(u)), asked.join("\n"));
   assert.equal(asked.some((u) => /\/index(-v2)?\.json$/.test(u)), false);
+});
+
+test("an id in both remove and upsert of a file ends stored, with and without importFile (the app removes first)", async () => {
+  const build = () => {
+    const rel = published();
+    const v = rel.v3;
+    const rec = { id: "t:1", title: "Película 1 otra vez", sort: 1, data: { k: "m", g: [15], y: 2001, vb: 1 } };
+    const part = rel.file("v3-base-9-part-00", { v: 1, upsert: [rec], remove: ["t:1", "t:555"] }, { titles: 1 });
+    rel.setIndexV3({ ...v, base: { ...v.base, id: 9, parts: [part] }, chunks: [] });
+    return rel;
+  };
+  for (const native of [false, true]) {
+    const rel = build();
+    const k = native ? nativeKino(rel, join(dir, `rm-${Math.random()}.json`)) : kinoFor(rel);
+    await untilDone();
+    const [t] = await k.catalog.get(["t:1"]);
+    assert.equal(t && t.title, "Película 1 otra vez", native ? "importFile" : "the plugin's own import");
+  }
 });

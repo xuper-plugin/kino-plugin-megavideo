@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { step, status } from "../src/catalog/sync.js";
 import { buildLists } from "../src/catalog/lists.js";
-import { RAW, REL, release } from "./helpers.mjs";
+import { ROUTER, RAW, REL, release } from "./helpers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
@@ -48,7 +48,7 @@ function setup({ chunk, native = true, polls = 1, script = {}, storage, phase = 
   publish(rel, docs, { chunk });
   const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: storage || join(dir, `s-${Math.random()}.json`) });
   const jobs = new Map(), starts = [], polled = [];
-  const nameOf = (url) => url.replace(RAW, "").replace(REL, "");
+  const nameOf = (url) => url.replace(ROUTER, "").replace(RAW, "").replace(REL, "");
   let n = 0;
   const catalog = {
     ...kino.catalog,
@@ -94,7 +94,7 @@ async function until(opts = OPTS, max = 60) {
   assert.fail("never done: " + labels.join(" | "));
 }
 const json = (k, name) => JSON.parse(k.storage.get(name));
-const names = (starts) => starts.map((o) => o.url.replace(RAW, "").replace(REL, "").replace(/-[0-9a-f]{12}\.enc$/, ""));
+const names = (starts) => starts.map((o) => o.url.replace(ROUTER, "").replace(RAW, "").replace(REL, "").replace(/-[0-9a-f]{12}\.enc$/, ""));
 
 test("importFile + index-v3: the lists come over HTTP, the parts go through Kino, then the chunk's summary changes the lists", async () => {
   const { kino, starts, rel } = setup();
@@ -105,7 +105,7 @@ test("importFile + index-v3: the lists come over HTTP, the parts go through Kino
   assert.equal(rel.fetches["index.json"], undefined);
   assert.equal(rel.fetches[rel.v3.lists.name], 1, "the lists are read by the plugin");
   assert.deepEqual(names(starts), ["v3-b0", "v3-b1", "v3-c1"]);
-  assert.ok(starts.every((o) => o.url.startsWith(RAW)), "raw first");
+  assert.ok(starts.every((o) => o.url.startsWith(ROUTER)), "the router first");
   assert.equal(starts[0].decrypt.alg, "aes-256-gcm");
   assert.equal(starts[0].gzip, true);
   assert.ok(starts[0].decrypt.key !== undefined && starts[0].decrypt.iv === rel.v3.base.parts[0].iv);
@@ -140,7 +140,7 @@ test("a failed import retries with backoff, from the other host, and then goes o
   const labels = await until(OPTS);
   assert.equal(labels.at(-1), "Catálogo al día");
   const b0 = starts.filter((o) => o.url.includes("v3-b0")).map((o) => o.url.slice(0, o.url.indexOf("v3-b0")));
-  assert.deepEqual(b0, [RAW, REL], "raw first, the Release after its failure");
+  assert.deepEqual(b0, [ROUTER, RAW], "the router first, the next host after its failure");
 });
 
 test("cancelled and busy are not failures: the file is started again", async () => {
@@ -150,7 +150,7 @@ test("cancelled and busy are not failures: the file is started again", async () 
   assert.equal(labels.at(-1), "Catálogo al día");
   const b0 = starts.filter((o) => o.url.includes("v3-b0"));
   assert.equal(b0.length, 3);
-  assert.ok(b0.every((o) => o.url.startsWith(RAW)), "neither counts as a failure: the same host");
+  assert.ok(b0.every((o) => o.url.startsWith(ROUTER)), "neither counts as a failure: the same host");
 });
 
 test("a job Kino no longer knows (not_found) starts that file again", async () => {
@@ -181,10 +181,13 @@ test("a failed status without an error is import_failed and backs off", async ()
 const failOnce = async (opts) => { for (let i = 0; i < 10; i++) { try { await step(opts); } catch { return; } } assert.fail("never failed"); };
 const retry = (kino) => { const f = JSON.parse(kino.storage.get("importFail")); kino.storage.set("importFail", JSON.stringify({ ...f, until: 0 })); };
 
-test("a chunk gone from the release (HTTP 404) marks the index owed only after both hosts failed it, and the renamed chunk is imported", async () => {
-  const { kino, rel, republish } = setup({ script: { "v3-c1": ["network404", "network404"] } });
-  await failOnce(OPTS); // the chunk: started from raw, then failed with HTTP 404
+test("a chunk gone from the release (HTTP 404) marks the index owed only after every host failed it, and the renamed chunk is imported", async () => {
+  const { kino, rel, republish } = setup({ script: { "v3-c1": ["network404", "network404", "network404"] } });
+  await failOnce(OPTS); // the chunk: started from the router, then failed with HTTP 404
   assert.equal(kino.storage.get("refreshDue"), null, "one host is not enough");
+  retry(kino);
+  await failOnce(OPTS); // from raw
+  assert.equal(kino.storage.get("refreshDue"), null, "nor two");
   retry(kino);
   await failOnce(OPTS); // from the Release: gone there too
   assert.ok(kino.storage.get("refreshDue") != null, "the index is owed a read");
@@ -198,10 +201,12 @@ test("a chunk gone from the release (HTTP 404) marks the index owed only after b
   assert.equal((await kino.catalog.get(["t:3"]))[0].title, "Titulo 3 v2");
 });
 
-test("bad_hash on both hosts marks the index to be read again (kept); the next read gives the good file", async () => {
-  const { kino, rel, republish } = setup({ script: { "v3-b0": ["bad_hash", "bad_hash"] } });
+test("bad_hash on every host marks the index to be read again (kept); the next read gives the good file", async () => {
+  const { kino, rel, republish } = setup({ script: { "v3-b0": ["bad_hash", "bad_hash", "bad_hash"] } });
   await failOnce(OPTS);
   assert.equal(kino.storage.get("refreshDue"), null);
+  retry(kino);
+  await failOnce(OPTS);
   retry(kino);
   await failOnce(OPTS);
   assert.ok(kino.storage.get("refreshDue") != null);

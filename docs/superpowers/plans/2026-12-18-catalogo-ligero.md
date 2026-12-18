@@ -4,7 +4,7 @@
 
 **Goal:** Old TVs load MegaVideo's catalog from a ~4 MB title index, and download each title's links only when that title is opened.
 
-**Architecture:** The publisher adds a schema-3 index (`t:` records only) and one sealed file per title, in the `megavideo-data` repo. The plugin imports the index through the existing file-import step (Kino's `importFile`, or JS on older Kinos) and fetches title files through a new module used by `prepare`, `episodes` and `resolve`. The v1 and v2 import paths leave the plugin.
+**Architecture:** The publisher adds a schema-3 index (`t:` records only) and one sealed file per title, on the router, this repo's `data` branch and the Release. The plugin imports the index through the existing file-import step (Kino's `importFile`, or JS on older Kinos) and fetches title files through a new module used by `prepare`, `episodes` and `resolve`. The v1 and v2 import paths leave the plugin.
 
 **Tech Stack:** JavaScript ESM (QuickJS in Kino, Node 22 for tests and the publisher), esbuild, `node --test`, SQLite through `kino.catalog`.
 
@@ -25,8 +25,11 @@
 
 ## File layout on the server (the contract between both halves)
 
-`RAW = https://raw.githubusercontent.com/xuper-plugin/megavideo-data/main/`
+`ROUTER = https://router.xkplugins.site/`
+`RAW = https://raw.githubusercontent.com/xuper-plugin/kino-plugin-megavideo/data/` (this repo's `data` branch; no `megavideo-data` repo will exist, owner's decision)
 `REL = https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/`
+
+`HOSTS = [ROUTER, RAW, REL]` for the index and the files it names. The title files live only on the router (`TITLE_HOSTS = [ROUTER]`); a main host that holds both will go first before the release.
 
 `index-v3.json`:
 
@@ -38,7 +41,7 @@
   "home": { "name": "…", "sha256": "…", "iv": "…", "bytes": 1, "url": "…" }, "hosts": {} }
 ```
 
-- Files have no `url` (except `home`, unchanged): the plugin builds `RAW + name`, then `REL + name`.
+- Files have no `url` (except `home`, unchanged): the plugin builds `ROUTER + name`, then `RAW + name`, then `REL + name`.
 - Parts: `{ v: 1, upsert: [...], remove: [] }`. Chunks: the same plus `summary`, rows `[i, k, g, ok, y, l]`, or `[i]` for a title that left; `remove` holds its `t:` and `t:k` ids.
 - `lists`: `{ v: 1, seq, values: <the object buildLists returns> }`.
 - Every `t:` record's data has `sv`. Block 0 of a title file (`v:<id>:0` or `e:<id>:0`) has `sv` in its data too.
@@ -58,7 +61,7 @@
 **Owner:** the `Linux` session (famili), with the owner for the TV. No plugin code.
 
 - [ ] **Step 1:** Old TV, with the owner's permission before any data is cleared: Kino version, time to the Home, to a playable Home title and to search, and the time per step. Base 5 must be live. Record in `docs/superpowers/specs/2026-12-18-medicion-tv.md`.
-- [ ] **Step 2:** Create the public repo `xuper-plugin/megavideo-data` and push Task S1's output.
+- [ ] **Step 2:** Push Task S1's output to this repo's `data` branch and to the router (no `megavideo-data` repo will exist).
 - [ ] **Step 3:** From the TV's network, read 200 title files in a row from raw. Pass: no refusal, and 95 % under 1 s. A new push is visible in under 15 minutes.
 - [ ] **Step 4:** Test a second host, outside GitHub, that holds everything (index, parts, chunks, `lists`, title files), with the same 200 reads. Record the URL form that works. The owner picks the host.
 
@@ -119,7 +122,7 @@ test("buildLists gives what sync stores for the same titles", () => {
 
 **Files:**
 - Create: `src/catalog/titlefile.js`
-- Modify: `src/catalog/release.js` (export `RAW`, `REL`)
+- Modify: `src/catalog/release.js` (export `ROUTER`, `RAW`, `REL`, `HOSTS`, `TITLE_HOSTS`)
 - Test: `test/titlefile.test.mjs`; `test/helpers.mjs` gains `sealTitle(doc): Buffer` (iv + body + tag)
 
 **Interfaces:**
@@ -127,7 +130,7 @@ test("buildLists gives what sync stores for the same titles", () => {
   - `titlePath(id: string): string | null`: `"t/07/107.enc"`; null unless `id` is 1 to 15 digits
   - `ensureTitle(id, { force?: boolean, timeoutMs?: number, key?: string }): Promise<"fresh" | "updated" | "kept" | "missing">`. Never throws. `fresh`: nothing to do; `updated`: new blocks stored; `kept`: not current, but local blocks exist; `missing`: no blocks at all
 - Freshness: block 0 exists, has `sv`, and `t.sv <= block0.sv`. A block 0 without `sv` (an older install) is never fresh, and it is what `kept` falls back to. A file whose `sv` is not greater than the stored block 0's `sv` writes nothing (raw can serve a previous copy): `fresh` if the title is fresh by the index, else `kept`; so `updated` always means new links, with or without `force`.
-- Download: each host in `TITLE_HOSTS` in order (raw; Task 0 Step 4 adds the second one). The first 16 base64 characters are the iv. `doc.i` must equal `id` and `doc.v` must be 1; anything else counts as a failed download.
+- Download: each host in `TITLE_HOSTS` in order (today only the router; Task 0 Step 4 may add a second one). The first 16 base64 characters are the iv. `doc.i` must equal `id` and `doc.v` must be 1; anything else counts as a failed download.
 - Write: one upsert of the file's records (in batches of 500), then remove the title's blocks past the new count. The file's `t:` is written only when there is no local `t:` or `doc.sv > t.sv`.
 - A file whose `sv` is below the index's is stored with its own `sv`, so it stays not fresh.
 - Floor: an in-memory `Map` of id to the last time a host gave a valid file (a failed download sets none); inside 10 minutes there is no new download, with or without `force`. With several hosts left, each gets at most the time left divided by the hosts left. Concurrent calls for one id share one promise.
@@ -154,12 +157,12 @@ test("buildLists gives what sync stores for the same titles", () => {
 **Interfaces:**
 - Consumes: `listValues`, `addTo`, `dropFrom` (Task 1).
 - Produces:
-  - `fetchIndexV3({ timeoutMs? }): Promise<{ index, serverNow: number | null } | null>` in `release.js`: `RAW`, then `REL`; `schema` must be 3
+  - `fetchIndexV3({ timeoutMs? }): Promise<{ index, serverNow: number | null } | null>` in `release.js`: each of `HOSTS` in order; `schema` must be 3
   - `step`, `ensureFresh`, `status`, `markRefreshDue`, `requestReinstall`, `hostScores` keep their signatures
   - storage key `nextRead` (local ms) replaces the `REFRESH_MS` / `HOME_INDEX_MS` checks: `Date.now() + clamp(nextAt - serverNow, 1 h, 24 h) + random(0..30 min)`; 12 h when `serverNow` is null. A stored `nextRead` more than 25 h ahead of the local clock is ignored (the clock moved back).
-  - `jsRun(file, o)`: the same answer as `nativeRun` (the summary when applied, else null), through `openKept`, `upsert` in batches of 500 with the cursor in `importCursor`, then `removeAll`
+  - `jsRun(file, o)`: the same answer as `nativeRun` (the summary when applied, else null), through `openKept`, then `removeAll` (when the file starts, cursor 0, and again after a cut before the first cursor save: the app removes before it upserts, so an id in both ends stored), then `upsert` in batches of 500 with the cursor in `importCursor`
 - `nativeStep` becomes `fileStep`, used by every Kino: `nativeOn() ? nativeRun : jsRun`. Order: `lists` (its values written straight to storage), the parts, the chunks. A part has no summary and never touches the lists.
-- A file that fails from `RAW` is tried from `REL` next, alternating by the failure count in `importFail`.
+- A file that fails from one host is tried from the next of `HOSTS`, alternating by the failure count in `importFail`.
 - Delete from the plugin: `importStep`, `chunkStep`, `buildTitles`, `fetchIndex`, `fetchIndexV2` and the helpers only they use. `records.js` stays: the publisher uses it, and esbuild leaves it out of the bundle.
 
 - [ ] **Step 1:** In `test/helpers.mjs`, `release().setIndex(ix)` keeps taking the tests' v1 documents and publishes them as schema 3 (`titleRecords`, `buildLists`, one title file per title), so the UI and content tests go on as they are.
