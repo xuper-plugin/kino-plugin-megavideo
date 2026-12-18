@@ -69,7 +69,7 @@ test("each part is opened once, however many steps it takes (the opened file is 
   const { counts } = fresh({ parts: 3, per: 8 });
   for (let n = 0; n < 500 && !status().ready; n++) await step({ key, batch: 2, batches: 1 });
   assert.equal(status().ready, true);
-  assert.equal(counts.decrypt, 3, "one open per part, not one per step");
+  assert.equal(counts.decrypt, 4, "one open per file (the lists and 3 parts), not one per step");
   assert.equal(status().titles, 24);
 });
 
@@ -198,7 +198,7 @@ test("a gate tick that starts with a download goes on to import in the same even
 });
 
 test("a failing catch-up step while the base comes in keeps the timer going, with a backoff, and the flags", async () => {
-  fresh({ parts: 3, per: 6 });
+  const { kino } = fresh({ parts: 3, per: 6 });
   for (let n = 0; n < 20 && !status().usable; n++) await step({ key });
   let state = (await screenEvent(ev("open", {}))).state;
   const good = globalThis.kino.fetch;
@@ -213,6 +213,9 @@ test("a failing catch-up step while the base comes in keeps the timer going, wit
   assert.equal(state.wait, 0);
   assert.equal(state.retry, 1);
   globalThis.kino = { ...globalThis.kino, fetch: good };
+  const failed = JSON.parse(kino.storage.get("importFail"));
+  assert.equal(failed.n, 1, "the failed file waits (its retry backoff) and takes the other host next");
+  kino.storage.set("importFail", JSON.stringify({ ...failed, until: 0 })); // the wait is over
   for (let n = 0; n < 60 && state.catchUp; n++) state = { ...state, ...(await screenEvent(ev("catchUp", state))).state };
   assert.equal(status().ready, true, "back online: it finished");
   assert.equal(state.importing, false);
@@ -237,20 +240,6 @@ test("a step with little of its event left does not open the part it has kept (t
   assert.equal(status().cursor, 0, "still not opened");
   await step({ key });
   assert.ok(status().cursor > 0, "opened and imported by a step with its whole event");
-});
-
-test("a 0.2.1 install in the middle of its import (an import key of the old format, part >= 1) is not usable: its lists are not this plugin's; the next step starts the import again", async () => {
-  fresh({ parts: 3, per: 6 });
-  for (let n = 0; n < 20 && !status().usable; n++) await step({ key });
-  assert.equal(status().usable, true);
-  assert.equal(status().ready, false);
-  const k = globalThis.kino.storage;
-  k.set("importBase", "1"); // what 0.2.1 wrote: the base id alone
-  assert.equal(status().importing, true);
-  assert.equal(status().usable, false, "the old import's data is not drawn from");
-  for (let n = 0; n < 40; n++) if ((await step({ key })).done) break;
-  assert.equal(status().ready, true);
-  assert.equal(status().usable, true);
 });
 
 test("a catch-up tick while the base imports never asks to reload the Home rows", async () => {

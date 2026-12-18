@@ -66,7 +66,7 @@ function searchHolder(top, right, SEARCH) {
     children: [iconButton("searchButton", "search", "Buscar", "Search", SEARCH)] };
 }
 
-/** Reload: asks for the catalog's changes now (instead of in up to 6 h) and applies them with the screen's catch-up ticks. */
+/** Reload: asks for the catalog's changes now (instead of when the index's next read comes) and applies them with the screen's catch-up ticks. */
 const refreshButton = () => iconButton("refreshButton", "refresh", "Recargar", "Reload", "refreshCatalog");
 function refreshHolder(top, right) {
   return { type: "Stack", key: "refreshHolder", w: PILL_H, h: PILL_H, radius: "full", background: "surface", positioned: { top, right },

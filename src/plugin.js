@@ -1,7 +1,8 @@
 // @ts-check
 /// <reference path="../kino.d.ts" />
-// MegaVideo: a Kino plugin whose catalog lives in this repository's "catalog" release (index.json, the base parts and the
-// chunks of changes; the format is in README.md). The catalog is kept in kino.catalog by src/catalog/sync.js.
+// MegaVideo: a Kino plugin whose catalog is published as index-v3.json (the lists, the base parts and the chunks of changes) and one
+// file per title (its links; the format is in README.md). The index is kept in kino.catalog by src/catalog/sync.js, a title's links
+// by src/catalog/titlefile.js when the title is opened.
 //
 // Refs:  m:<id>  a movie        s:<id>  a series        e:<id>:<season>:<episode>  one episode
 //        c:m:<id>:<h>  or  c:e:<id>:<season>:<episode>:<h>   one copy (h = a short hash of its URL) as an alternative

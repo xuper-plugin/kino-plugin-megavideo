@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { titleRecords, titleRecord, chunkChanges, applyServers } from "../src/catalog/records.js";
-import { INDEX_URL, fetchIndex, readFile, openFile } from "../src/catalog/release.js";
+import { fetchIndexV3, readFile, openFile } from "../src/catalog/release.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const bytes = (o) => Buffer.byteLength(JSON.stringify(o), "utf8");
@@ -214,16 +214,12 @@ test("readFile: verifies, decrypts, unzips; a changed byte is bad_hash without d
   const key = randomBytes(32);
   const s = sealed(base, key);
   let served = s.body;
-  const index = { schema: 1, cipher: "aes-256-gcm", head: 10, base: { id: 1 } };
-  const fetchImpl = async (url) => String(url).startsWith("https://raw.githubusercontent.com/") ? new Response("not in this fake", { status: 404 }) : String(url).endsWith("index.json")
-    ? new Response(JSON.stringify(index), { status: 200, headers: { "content-type": "application/json" } })
+  const fetchImpl = async (url) => String(url).startsWith("https://raw.githubusercontent.com/") ? new Response("not in this fake", { status: 404 })
     : new Response(served, { status: 200, headers: { "content-type": "application/octet-stream" } });
   const { kino } = createKino(manifest, { fetchImpl });
   let decrypts = 0;
   globalThis.kino = { ...kino, crypto: { ...kino.crypto, decrypt: (...a) => { decrypts++; return kino.crypto.decrypt(...a); } } };
   try {
-    assert.match(INDEX_URL, /^https:\/\/github\.com\/xuper-plugin\/kino-plugin-megavideo\/releases\/download\/catalog\/index\.json$/);
-    assert.deepEqual(await fetchIndex(), index);
     const file = { url: "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/f.json.gz.enc", sha256: s.sha256, iv: s.iv };
     assert.deepEqual(await readFile(file, { key: key.toString("hex") }), base);
     assert.equal(decrypts, 1);
@@ -257,23 +253,23 @@ test("openFile lets go of the sealed body and the gzip before the unzip and the 
   finally { delete globalThis.kino; }
 });
 
-test("the index is read with an 8 s timeout and a file with 15 s at most (a step fails cleanly inside Kino's 20 s)", async () => {
+test("the index is read with an 8 s timeout for both hosts together and a file with 15 s at most (a step fails cleanly inside Kino's 20 s)", async () => {
   const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
   const key = randomBytes(32);
   const s = sealed(base, key);
-  const fetchImpl = async (url) => String(url).startsWith("https://raw.githubusercontent.com/") ? new Response("not in this fake", { status: 404 }) : String(url).endsWith("index.json")
-    ? new Response(JSON.stringify({ base: { id: 1 } }), { status: 200, headers: { "content-type": "application/json" } })
+  const fetchImpl = async (url) => String(url).endsWith("index-v3.json")
+    ? new Response(JSON.stringify({ schema: 3, base: { id: 1, parts: [] }, lists: {} }), { status: 200, headers: { "content-type": "application/json", date: "Fri, 18 Dec 2026 10:00:00 GMT" } })
     : new Response(s.body, { status: 200, headers: { "content-type": "application/octet-stream" } });
   const { kino } = createKino(manifest, { fetchImpl });
   const asked = [];
-  // the Release reads only (fetchRelease tries the `data` copy by raw first, with its own short limit: not served here)
-  globalThis.kino = { ...kino, fetch: (url, o) => { if (!String(url).startsWith("https://raw.githubusercontent.com/")) asked.push([String(url).split("/").pop(), o && o.timeoutMs]); return kino.fetch(url, o); } };
+  globalThis.kino = { ...kino, fetch: (url, o) => { asked.push([String(url).split("/").pop(), o && o.timeoutMs]); return kino.fetch(url, o); } };
   try {
-    await fetchIndex();
-    await fetchIndex({ timeoutMs: 4000 });
+    const got = await fetchIndexV3();
+    assert.equal(got.serverNow, Date.UTC(2026, 11, 18, 10));
+    await fetchIndexV3({ timeoutMs: 4000 });
     await readFile({ url: "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/f.json.gz.enc", sha256: s.sha256, iv: s.iv }, { key: key.toString("hex") });
   } finally { delete globalThis.kino; }
-  assert.deepEqual(asked, [["index.json", 8000], ["index.json", 4000], ["f.json.gz.enc", 15000]]);
+  assert.deepEqual(asked, [["index-v3.json", 4000], ["index-v3.json", 2000], ["f.json.gz.enc", 15000]], "the first of the two hosts gets half the limit, so the second still has time");
 });
 
 // ---- home rico: `ok` (verified) and the richer `g` ----

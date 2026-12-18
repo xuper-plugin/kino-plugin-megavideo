@@ -13,7 +13,7 @@ import { step, ensureFresh, status, markRefreshDue } from "../src/catalog/sync.j
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
 import { KEY, key, REL, release } from "./helpers.mjs";
-const SMALL = { key, batch: 2, batches: 1 }; // about one title per step, so a part takes several steps
+const SMALL = { key, batch: 2, batches: 1, backoffMs: 0 }; // two records per step, so a part takes several steps; a failed file is tried again at once
 
 const PRE = [["https://cdn.a.test/", "cdn.a.test", null], ["https://cdn.b.test/v/", "cdn.b.test", "https://ref.test/"]];
 const IMG = ["https://img.test/p/"];
@@ -27,7 +27,7 @@ const meta = (i) => { const { s, e, ...m } = title(i); return m; };
 const ids = (a, b) => Array.from({ length: b - a + 1 }, (_, n) => a + n);
 const partDoc = (base, part, parts, seq, list) => ({ v: 1, type: "base", base, part, parts, seq, pre: PRE, img: IMG, titles: list.map(title) });
 
-/** Base 1 (seq 10, titles 1..12 in 2 parts), a sealed chunk 9..15 and an open chunk 16..17. */
+/** Base 1 (seq 10, titles 1..12 in 2 parts), a chunk 9..15 and another 16..17, published as schema 3. */
 function published() {
   const rel = release();
   const p0 = rel.put("base-1-part-00.json.gz.enc", partDoc(1, 0, 2, 10, ids(1, 6)), { titles: 6 });
@@ -46,7 +46,8 @@ function published() {
     v: 1, type: "chunk", n: 2, from: 16, to: 17, pre: PRE, img: IMG, titles: [meta(7)], servers: [["7", null, null, 0, "m7c.m3u8", "L4", 1]],
   }, { n: 2, from: 16, to: 17, sealed: false });
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 17, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 10, parts: [p0, p1] }, chunks: [c1, c2], oldest: 9 });
-  return { rel, p0, p1, c1, c2 };
+  const v3 = rel.v3; // the names the schema-3 files were published under
+  return { rel, p0, p1, c1, c2, names: { lists: v3.lists.name, p0: v3.base.parts[0].name, p1: v3.base.parts[1].name, c1: v3.chunks[0].name, c2: v3.chunks[1].name } };
 }
 
 let dir;
@@ -78,14 +79,15 @@ async function dump(k) {
   return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 const json = (k, name) => JSON.parse(k.storage.get(name));
+const cursorOf = (k) => Number(String(k.storage.get("importCursor") || "").split(":")[1] || 0); // "<sha>:<records done>"
 const lists = (k) => ({ m: json(k, "recentM"), s: json(k, "recentS"), g: json(k, "genres") });
 const servers = async (k, id) => (await k.catalog.get([id]))[0]?.data;
 
 test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-sync-")); });
 test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
 
-test("a new install reaches done in steps: every title and server, seq = head, lists and genres", async () => {
-  const { rel, p0, p1, c1, c2 } = published();
+test("a new install reaches done in steps: the lists, the parts, the chunks; only t: records stored; seq = head", async () => {
+  const { rel, names: n } = published();
   const k = kinoFor(rel);
   assert.deepEqual(status(), { ready: false, importing: false, cursor: 0, total: 0, titles: 0, noSpace: false, usable: false });
   const first = await step(SMALL);
@@ -93,29 +95,28 @@ test("a new install reaches done in steps: every title and server, seq = head, l
   const s1 = status();
   assert.equal(s1.importing, true);
   assert.equal(s1.ready, false);
+  assert.equal(s1.usable, false, "the lists are in, part 1 is not");
   assert.equal(s1.total, 12);
-  assert.equal(s1.cursor, 0); // the first step only downloads and keeps the part
-  assert.deepEqual(rel.fetches, { "index.json": 1, [p0.name]: 1 });
+  assert.equal(s1.cursor, 0); // the first step: the lists, and the first part downloaded and kept
+  assert.equal(json(k, "recentM").length + json(k, "recentS").length, 12, "the lists came whole");
+  assert.deepEqual(rel.fetches, { "index-v3.json": 1, [n.lists]: 1, [n.p0]: 1 });
   assert.equal(await k.catalog.count(), 0);
   const steps = 1 + (await untilDone());
-  assert.ok(steps >= 12, "a part takes several steps: " + steps);
+  assert.ok(steps >= 8, "a part takes several steps: " + steps);
   assert.equal(k.storage.get("seq"), "17");
   assert.equal(k.storage.get("baseId"), "1");
-  assert.equal(k.storage.get("schema"), "1");
-  assert.deepEqual(rel.fetches, { "index.json": 1, [p0.name]: 1, [p1.name]: 1, [c1.name]: 1, [c2.name]: 1 });
+  assert.equal(k.storage.get("schema"), "3");
+  assert.deepEqual(rel.fetches, { "index-v3.json": 1, [n.lists]: 1, [n.p0]: 1, [n.p1]: 1, [n.c1]: 1, [n.c2]: 1 });
   assert.deepEqual(status(), { ready: true, importing: false, cursor: 0, total: 0, titles: 12, noSpace: false, usable: true });
 
   const all = await dump(k);
+  assert.ok(all.every((x) => x.id.startsWith("t:")), "no link block is stored: " + all.map((x) => x.id).filter((i) => !i.startsWith("t:")));
   const titles = all.filter((x) => /^t:[^:]+$/.test(x.id)).map((x) => x.id.slice(2)).sort((a, b) => a - b);
   assert.deepEqual(titles, ["1", "2", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"]);
-  assert.equal(all.filter((x) => x.id.includes(":3:") || x.id === "t:3").length, 0);
-  assert.deepEqual((await servers(k, "v:1:0")).s.map((s) => s[0]), ["https://cdn.b.test/v/m1b.mp4"]);
-  assert.deepEqual((await servers(k, "v:7:0")).s.map((s) => s[0]), ["https://cdn.a.test/m7a.m3u8", "https://cdn.b.test/v/m7b.mp4", "https://cdn.a.test/m7c.m3u8"]);
-  assert.deepEqual((await servers(k, "v:13:0")).s, [["https://cdn.a.test/m13.m3u8", "L", 8, 1500, null, "cdn.a.test"]]);
   const t2 = await servers(k, "t:2");
   assert.equal(t2.e, "1.1,1.2,1.3");
   assert.equal(t2.eb, 1);
-  assert.deepEqual(Object.keys(await servers(k, "e:2:0")), ["1.1", "1.2", "1.3"]);
+  assert.equal(t2.sv, 15, "its version is the chunk's");
   assert.deepEqual((await servers(k, "t:5")).g, [13]);
   assert.equal((await servers(k, "t:13")).vb, 1);
   assert.equal((await servers(k, "t:12")).p, "https://img.test/p/12.jpg");
@@ -125,7 +126,7 @@ test("a new install reaches done in steps: every title and server, seq = head, l
     g: { 10: ["13", "12", "10", "8", "6", "4", "2"], 15: ["11", "9", "7", "1"], 13: ["5"] },
   });
   assert.equal((await step(SMALL)).done, true);
-  assert.deepEqual(rel.fetches, { "index.json": 1, [p0.name]: 1, [p1.name]: 1, [c1.name]: 1, [c2.name]: 1 });
+  assert.deepEqual(rel.fetches, { "index-v3.json": 1, [n.lists]: 1, [n.p0]: 1, [n.p1]: 1, [n.c1]: 1, [n.c2]: 1 });
 });
 
 async function reference() {
@@ -135,23 +136,24 @@ async function reference() {
   return { all: await dump(k), lists: lists(k) };
 }
 
-test("cut halfway through part 2, a new kino on the same storage ends the same, without duplicates or downloading the part again", async () => {
+test("cut halfway through part 2, a new kino on the same storage ends the same, without duplicates or downloading the files again", async () => {
   const ref = await reference();
-  const { rel, p0, p1 } = published();
+  const { rel, names: n } = published();
   const file = join(dir, "resume.json");
   const a = kinoFor(rel, file);
-  for (let n = 0; !(a.storage.get("importPart") === "1" && a.storage.get("importCursor") === "3"); n++) {
-    assert.ok(n < 50);
+  for (let i = 0; !(a.storage.get("importPart") === "2" && /:2$/.test(a.storage.get("importCursor") || "")); i++) {
+    assert.ok(i < 50);
     assert.equal((await step(SMALL)).done, false);
   }
-  assert.equal(status().cursor, 9);
+  assert.equal(status().cursor, 6, "part 1 is in, part 2 is at its second record");
   rel.reset();
   const b = kinoFor(rel, file, a.catalog);
   assert.equal(status().importing, true);
   await untilDone();
-  assert.equal(rel.fetches[p1.name], undefined);
-  assert.equal(rel.fetches[p0.name], undefined);
-  assert.equal(rel.fetches["index.json"], undefined);
+  assert.equal(rel.fetches[n.p1], undefined);
+  assert.equal(rel.fetches[n.p0], undefined);
+  assert.equal(rel.fetches[n.lists], undefined);
+  assert.equal(rel.fetches["index-v3.json"], undefined);
   assert.deepEqual(await dump(b), ref.all);
   assert.deepEqual(lists(b), ref.lists);
   assert.equal(await b.catalog.count(), ref.all.length);
@@ -168,9 +170,9 @@ test("a new chunk: only it is downloaded, the base never again; changes up to se
   rel.reset();
   await ensureFresh({ force: true });
   await untilDone();
-  assert.deepEqual(rel.fetches, { "index.json": 1, [c3.name]: 1 });
+  assert.deepEqual(rel.fetches, { "index-v3.json": 1, [rel.v3.chunks[2].name]: 1 });
   assert.equal(k.storage.get("seq"), "19");
-  assert.deepEqual((await servers(k, "v:9:0")).s.map((s) => s[0]), ["https://cdn.b.test/v/m9b.mp4"]);
+  assert.equal((await servers(k, "t:9")).sv, 19, "the title's new version");
   assert.equal(k.storage.get("baseId"), "1");
 });
 
@@ -184,32 +186,32 @@ test("too far behind (oldest > seq + 1): reinstall from the current base, kino.c
     v: 1, type: "chunk", n: 4, from: 41, to: 42, pre: PRE, img: IMG, titles: [meta(21)], servers: [["21", null, null, 0, "m21c.m3u8", "L8", 1]],
   }, { n: 4, from: 41, to: 42, sealed: false });
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 42, base: { id: 2, seq: 40, parts: [q0] }, chunks: [c4], oldest: 30 });
+  const v3 = rel.v3;
   rel.reset();
   await ensureFresh({ force: true });
   assert.equal((await step(SMALL)).done, false);
   assert.deepEqual(await k.catalog.get(["x:junk", "t:1", "v:1:0"]), []);
   await untilDone();
-  assert.deepEqual(rel.fetches, { "index.json": 1, [q0.name]: 1, [c4.name]: 1 });
+  assert.deepEqual(rel.fetches, { "index-v3.json": 1, [v3.lists.name]: 1, [v3.base.parts[0].name]: 1, [v3.chunks[0].name]: 1 });
   assert.equal(k.storage.get("baseId"), "2");
   assert.equal(k.storage.get("seq"), "42");
   const titles = (await dump(k)).filter((x) => /^t:[^:]+$/.test(x.id)).map((x) => x.id).sort();
   assert.deepEqual(titles, ["t:20", "t:21", "t:22", "t:23"]);
-  assert.equal((await servers(k, "v:21:0")).s.length, 3);
   assert.deepEqual(lists(k), { m: ["23", "21"], s: ["22", "20"], g: { 10: ["22", "20"], 15: ["23", "21"] } });
 });
 
-test("a different schema: reinstall the same way", async () => {
+test("an install of another schema (an older plugin's) is installed again the same way", async () => {
   const ref = await reference();
-  const { rel, p0, p1, c1, c2 } = published();
+  const { rel, names: n } = published();
   const k = kinoFor(rel);
   await untilDone();
   await k.catalog.upsert([{ id: "x:junk", title: "junk", sort: 0, data: null }]);
-  rel.setIndex({ ...rel.index, schema: 2 });
+  k.storage.set("schema", "2");
   rel.reset();
   await ensureFresh({ force: true });
   await untilDone();
-  assert.deepEqual(rel.fetches, { "index.json": 1, [p0.name]: 1, [p1.name]: 1, [c1.name]: 1, [c2.name]: 1 });
-  assert.equal(k.storage.get("schema"), "2");
+  assert.deepEqual(rel.fetches, { "index-v3.json": 1, [n.lists]: 1, [n.p0]: 1, [n.p1]: 1, [n.c1]: 1, [n.c2]: 1 });
+  assert.equal(k.storage.get("schema"), "3");
   assert.deepEqual(await dump(k), ref.all);
   assert.deepEqual(lists(k), ref.lists);
 });
@@ -222,17 +224,19 @@ test("a chunk with a wrong sha256 is not applied; the next step downloads it aga
     v: 1, type: "chunk", n: 3, from: 18, to: 19, pre: PRE, img: IMG, titles: [meta(9)], servers: [["9", null, null, 0, "m9a.m3u8", "L8", 0]],
   }, { n: 3, from: 18, to: 19, sealed: false });
   rel.setIndex({ ...rel.index, head: 19, chunks: [c1, c2, c3] });
-  rel.tamper.add(c3.name);
+  const name3 = rel.v3.chunks[2].name;
+  rel.tamper.add(name3);
   await ensureFresh({ force: true });
   rel.reset();
   await assert.rejects(step(SMALL), (e) => e.code === "bad_hash");
   assert.equal(k.storage.get("seq"), "17");
-  assert.equal((await servers(k, "v:9:0")).s.length, 2);
-  rel.tamper.delete(c3.name);
+  assert.equal((await servers(k, "t:9")).sv, 1, "not applied");
+  assert.equal(k.storage.get("refreshDue"), "1", "wrong on both hosts: the index is owed a read");
+  rel.tamper.delete(name3);
   await untilDone();
-  assert.equal(rel.fetches[c3.name], 2);
+  assert.equal(rel.fetches[name3], 3, "both hosts the first time, the next one the second");
   assert.equal(k.storage.get("seq"), "19");
-  assert.equal((await servers(k, "v:9:0")).s.length, 1);
+  assert.equal((await servers(k, "t:9")).sv, 19);
 });
 
 test("behind with a newer base out: keeps applying chunks, never downloads the new base", async () => {
@@ -244,10 +248,11 @@ test("behind with a newer base out: keeps applying chunks, never downloads the n
     v: 1, type: "chunk", n: 3, from: 18, to: 19, pre: PRE, img: IMG, titles: [meta(9)], servers: [["9", null, null, 0, "m9a.m3u8", "L8", 0]],
   }, { n: 3, from: 18, to: 19, sealed: false });
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 19, base: { id: 2, seq: 18, parts: [q0] }, chunks: [c1, { ...c2, sealed: true }, c3], oldest: 9 });
+  const name3 = rel.v3.chunks[2].name;
   rel.reset();
   await ensureFresh({ force: true });
   await untilDone();
-  assert.deepEqual(rel.fetches, { "index.json": 1, [c3.name]: 1 });
+  assert.deepEqual(rel.fetches, { "index-v3.json": 1, [name3]: 1 });
   assert.equal(k.storage.get("baseId"), "1");
   assert.equal(k.storage.get("seq"), "19");
 });
@@ -260,11 +265,12 @@ test("a release whose oldest change is past its own base (oldest > base.seq + 1)
   }, { n: 5, from: 20, to: 22, sealed: true });
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 22, base: { id: 1, seq: 10, parts: [p0] }, chunks: [c], oldest: 20 });
   const k = kinoFor(rel);
+  const v3 = rel.v3;
   await untilDone(SMALL, 40);
   assert.equal(k.storage.get("seq"), "22");
   assert.equal((await step(SMALL)).done, true);
-  assert.deepEqual(rel.fetches, { "index.json": 1, [p0.name]: 1, [c.name]: 1 });
-  assert.equal((await servers(k, "v:1:0")).s.length, 3);
+  assert.deepEqual(rel.fetches, { "index-v3.json": 1, [v3.lists.name]: 1, [v3.base.parts[0].name]: 1, [v3.chunks[0].name]: 1 });
+  assert.equal((await servers(k, "t:1")).sv, 22);
 });
 
 /** Base 1 (seq 10) with a series of 75 servers on 1.1 and ten more titles; a chunk that moves servers across blocks. */
@@ -304,7 +310,7 @@ function cutting(real, at, after) {
 
 const CHUNK = { key, batch: 3, batches: 100 };
 
-test("a chunk is applied in bounded steps of whole titles", async () => {
+test("a chunk is applied in bounded steps of records", async () => {
   const { rel, publish } = bigChunk();
   const k = kinoFor(rel);
   await untilDone({ key });
@@ -313,13 +319,13 @@ test("a chunk is applied in bounded steps of whole titles", async () => {
   assert.equal((await step({ key, batch: 3, batches: 1 })).done, false); // the download step
   assert.equal((await step({ key, batch: 3, batches: 1 })).done, false);
   assert.equal(k.storage.get("seq"), "10");
-  assert.ok(Number(k.storage.get("chunkCursor")) > 0);
+  assert.equal(cursorOf(k), 3);
   await untilDone({ key, batch: 3, batches: 1 });
   assert.equal(k.storage.get("seq"), "12");
-  assert.equal(k.storage.get("chunkCursor"), null);
+  assert.equal(k.storage.get("importCursor"), null);
 });
 
-test("a cut anywhere while a chunk is written: the next steps end with the same catalog as a clean apply", async () => {
+test("a cut anywhere while a chunk is written: the next steps end with the same catalog and lists as a clean apply", async () => {
   const clean = bigChunk();
   const ck = kinoFor(clean.rel);
   await untilDone({ key });
@@ -332,8 +338,7 @@ test("a cut anywhere while a chunk is written: the next steps end with the same 
   assert.ok(calls >= 5, "calls " + calls);
   const want = await dump(ck);
   const wantLists = lists(ck);
-  const e50 = want.filter((x) => x.id.startsWith("e:50:")).flatMap((x) => x.data["1.1"] || []);
-  assert.equal(e50.length, 85);
+  assert.ok(want.some((x) => x.id === "t:61"), "the chunk's new title is in");
   for (const after of [false, true]) {
     for (let at = 1; at <= calls; at++) {
       const { rel, publish } = bigChunk();
@@ -351,29 +356,25 @@ test("a cut anywhere while a chunk is written: the next steps end with the same 
   }
 });
 
-test("ensureFresh reads the index at most once every 6 hours, unless forced (the screen's own reads, with the curated rows, every 30 minutes)", async () => {
+test("ensureFresh reads the index when its time comes (12 h without a server clock), unless forced", async () => {
   const { rel } = published();
   kinoFor(rel);
   await ensureFresh({ home: false });
   await ensureFresh({ home: false });
-  assert.deepEqual(rel.fetches, { "index.json": 1 });
+  assert.deepEqual(rel.fetches, { "index-v3.json": 1 });
   await ensureFresh({ force: true });
-  assert.deepEqual(rel.fetches, { "index.json": 2 });
+  assert.deepEqual(rel.fetches, { "index-v3.json": 2 });
+  await ensureFresh(); // the screen's read too: the curated rows do not make it more frequent
+  assert.deepEqual(rel.fetches, { "index-v3.json": 2 }, "just read");
   const real = Date.now;
-  Date.now = () => real() + 5 * 3600e3;
+  Date.now = () => real() + 11 * 3600e3;
   try { await ensureFresh({ home: false }); } finally { Date.now = real; }
-  assert.deepEqual(rel.fetches, { "index.json": 2 });
-  Date.now = () => real() + 6 * 3600e3 + 1000;
+  assert.deepEqual(rel.fetches, { "index-v3.json": 2 });
+  Date.now = () => real() + 13 * 3600e3; // 12 h and at most 30 minutes more
   try { await ensureFresh({ home: false }); } finally { Date.now = real; }
-  assert.deepEqual(rel.fetches, { "index.json": 3 });
-  // the screen's read (home: true) is due after 30 minutes, not before
-  await ensureFresh();
-  assert.deepEqual(rel.fetches, { "index.json": 3 }, "just read");
-  Date.now = () => real() + 6 * 3600e3 + 1000 + 31 * 60e3;
-  try { await ensureFresh(); } finally { Date.now = real; }
-  assert.deepEqual(rel.fetches, { "index.json": 4 });
+  assert.deepEqual(rel.fetches, { "index-v3.json": 3 });
   await step(SMALL);
-  assert.equal(rel.fetches["index.json"], 4);
+  assert.equal(rel.fetches["index-v3.json"], 3);
 });
 
 // ---- the step's budget starts with the step; a step cut anywhere keeps its finished groups ----
@@ -418,15 +419,14 @@ function dyingCatalog(k, from) {
   return { ...k.catalog, upsert: async (...a) => { if (++n >= from) throw Object.assign(new Error("killed"), { code: "killed" }); return k.catalog.upsert(...a); } };
 }
 
-test("a step killed after its first group keeps it: the base import cursor and lists are saved per group", async () => {
+test("a step killed after its first group keeps it: the base import cursor is saved per group", async () => {
   const { rel } = published();
   const k = kinoFor(rel);
-  await step({ key, batch: 3 }); // downloads part 0
+  await step({ key, batch: 3 }); // the lists, and part 0 downloaded
   const dying = dyingCatalog(k, 2);
   globalThis.kino = { ...k, catalog: dying };
   await assert.rejects(step({ key, batch: 3 }), (e) => e.code === "killed");
-  assert.ok(Number(k.storage.get("importCursor")) > 0, "cursor kept");
-  assert.equal(json(k, "recentM").length + json(k, "recentS").length, Number(k.storage.get("importCursor")), "lists agree with the cursor");
+  assert.equal(cursorOf(k), 3, "cursor kept");
   globalThis.kino = k;
   await untilDone({ key, batch: 3 });
   assert.equal(status().ready, true);
@@ -441,7 +441,7 @@ test("a step killed after its first group keeps it: the chunk cursor is saved pe
   await step({ key, batch: 3, batches: 100 }); // downloads the chunk
   globalThis.kino = { ...k, catalog: dyingCatalog(k, 2) };
   await assert.rejects(step({ key, batch: 3, batches: 100 }), (e) => e.code === "killed");
-  assert.ok(Number(k.storage.get("chunkCursor")) > 0, "chunk cursor kept");
+  assert.equal(cursorOf(k), 3, "chunk cursor kept");
   globalThis.kino = k;
   await untilDone({ key, batch: 3, batches: 100 });
   assert.equal(k.storage.get("seq"), "12");
@@ -453,7 +453,7 @@ test("a step killed after its first group keeps it: the chunk cursor is saved pe
 async function cursorAfterKill(from, tick) {
   const { rel } = published();
   const k = kinoFor(rel);
-  await step({ key, batch: 2 }); // downloads part 0
+  await step({ key, batch: 1 }); // the lists, and part 0 downloaded
   const real = Date.now;
   let extra = 0;
   Date.now = () => real() + extra;
@@ -463,19 +463,17 @@ async function cursorAfterKill(from, tick) {
     extra += tick;
     return k.catalog.upsert(...a);
   } } };
-  try { await assert.rejects(step({ key, batch: 2 }), (e) => e.code === "killed"); } finally { Date.now = real; }
-  return { cursor: Number(k.storage.get("importCursor")), lists: json(k, "recentM").length + json(k, "recentS").length };
+  try { await assert.rejects(step({ key, batch: 1 }), (e) => e.code === "killed"); } finally { Date.now = real; }
+  return { cursor: cursorOf(k) };
 }
 
-test("the cursor and the lists are saved after the first group, then every ~2 s, never after each group", async () => {
+test("the cursor is saved after the first group, then every ~2 s, never after each group", async () => {
   const early = await cursorAfterKill(2, 0);
   const quick = await cursorAfterKill(4, 0); // 3 groups done, no time passed: only the first was saved
   assert.ok(early.cursor > 0);
   assert.equal(quick.cursor, early.cursor);
   const slow = await cursorAfterKill(4, 2500); // 2.5 s per group: each group is saved
   assert.ok(slow.cursor > quick.cursor, "saved as time passes");
-  assert.equal(slow.lists, slow.cursor, "lists agree with the cursor");
-  assert.equal(quick.lists, quick.cursor);
 });
 
 // ---- final fix wave: budgets, refreshDue, failures that keep progress, labels, low space, cut + grown chunk ----
@@ -483,31 +481,31 @@ test("the cursor and the lists are saved after the first group, then every ~2 s,
 test("step({ budgetMs }) ends the step sooner (the screen's catch-up asks 3 s)", async () => {
   const { rel } = published();
   const k = kinoFor(rel);
-  await step({ key, batch: 1 }); // the index and part 0's download
+  await step({ key, batch: 1 }); // the index, the lists and part 0's download
   const restore = slowOpen(k, 0); // 600 ms per upsert call
   try {
     await step({ key, batch: 1, budgetMs: 3000 });
-    const short = Number(k.storage.get("importCursor"));
-    assert.ok(short >= 1 && short <= 6, "a 3 s step: a few groups, got " + short);
+    const short = cursorOf(k);
+    assert.ok(short >= 1 && short <= 5, "a 3 s step: a few groups, got " + short);
     k.storage.set("importCursor", "0");
     await step({ key, batch: 1, budgetMs: 999999 }); // never more than the step's own 10 s
-    const long = k.storage.get("importPart") === "1" ? 6 : Number(k.storage.get("importCursor"));
+    const long = k.storage.get("importPart") === "2" ? 6 : cursorOf(k);
     assert.ok(long > short, `10 s does more than 3 s (${long} > ${short})`);
   } finally { restore(); }
 });
 
-test("a file download gets the time left of the step (17 s from its start), never more than 15 s", async () => {
+test("a file download gets its host's share of the time left of the step (17 s from its start), so the other host still has time", async () => {
   const { rel } = published();
   const k = kinoFor(rel);
   const real = Date.now;
   let extra = 0;
   Date.now = () => real() + extra;
   const asked = [];
-  globalThis.kino = { ...k, fetch: async (url, o) => { if (String(url).startsWith("https://raw.githubusercontent.com/")) return k.fetch(url, o); // the raw try (404 in this fake)
-    const name = String(url).split("/").pop(); asked.push([name, o.timeoutMs]); if (name === "index.json") extra += 8000; return k.fetch(url, o); } };
+  globalThis.kino = { ...k, fetch: async (url, o) => {
+    const name = String(url).split("/").pop(); asked.push([name, o.timeoutMs]); if (name === "index-v3.json") extra += 8000; return k.fetch(url, o); } };
   try { await step(SMALL); } finally { Date.now = real; }
-  assert.equal(asked[0][1], 8000);
-  assert.ok(asked[1][1] <= 9000 && asked[1][1] >= 8500, "the part gets what is left: " + asked[1][1]);
+  assert.deepEqual(asked[0], ["index-v3.json", 4000], "half of 8 s for the first host");
+  assert.ok(asked[1][1] <= 4500 && asked[1][1] >= 4000, "the lists get half of what is left (9 s): " + asked[1][1]);
 });
 
 test("markRefreshDue: the next ensureFresh and the next step read the index again, once", async () => {
@@ -516,47 +514,52 @@ test("markRefreshDue: the next ensureFresh and the next step read the index agai
   await untilDone();
   rel.reset();
   markRefreshDue();
-  await ensureFresh(); // the index is fresh (read minutes ago), but a refresh is due
-  assert.equal(rel.fetches["index.json"], 1);
+  await ensureFresh(); // the index is not due (read minutes ago), but a refresh is
+  assert.equal(rel.fetches["index-v3.json"], 1);
   assert.equal(k.storage.get("refreshDue"), null);
   await ensureFresh();
-  assert.equal(rel.fetches["index.json"], 1);
+  assert.equal(rel.fetches["index-v3.json"], 1);
   markRefreshDue();
   await step(SMALL);
-  assert.equal(rel.fetches["index.json"], 2);
+  assert.equal(rel.fetches["index-v3.json"], 2);
   assert.equal(k.storage.get("refreshDue"), null);
 });
 
-test("ensureFresh offline: no throw, the stored index and its time stay; a refresh due stays due", async () => {
+test("ensureFresh offline: no throw, the stored index and its next read stay; a refresh due stays due", async () => {
   const { rel } = published();
   const k = kinoFor(rel);
   await ensureFresh();
-  const ix = k.storage.get("index"), at = k.storage.get("indexAt");
+  const ix = k.storage.get("index"), at = k.storage.get("nextRead");
   globalThis.kino = { ...k, fetch: async () => { throw Object.assign(new Error("offline"), { code: "network" }); } };
   markRefreshDue();
   assert.equal(await ensureFresh({ force: true }), false);
   assert.equal(k.storage.get("index"), ix);
-  assert.equal(k.storage.get("indexAt"), at);
+  assert.equal(k.storage.get("nextRead"), at);
   assert.equal(k.storage.get("refreshDue"), "1");
 });
 
-test("a download that fails (server error or offline) keeps the index and the progress; only a 404 drops the index", async () => {
-  const { rel, p1 } = published();
+test("a download that fails (server error or offline) keeps the index and the progress; a 404 on both hosts marks the index owed", async () => {
+  const { rel, names } = published();
   const k = kinoFor(rel);
-  await step(SMALL); // index + part 0 kept
+  await step(SMALL); // index, the lists, part 0 kept
   const online = k.fetch;
   globalThis.kino = { ...k, fetch: async () => { throw Object.assign(new Error("offline"), { code: "network" }); } };
-  for (let n = 0; n < 20 && Number(k.storage.get("importPart") || 0) === 0; n++) await step(SMALL); // part 0 imported offline
-  assert.equal(k.storage.get("importPart"), "1");
+  for (let n = 0; n < 20 && Number(k.storage.get("importPart") || 0) < 2; n++) await step(SMALL); // part 0 imported offline
+  assert.equal(k.storage.get("importPart"), "2");
   await assert.rejects(step(SMALL), (e) => e.code === "network"); // part 1 cannot be downloaded
   assert.ok(k.storage.get("index"), "the index stays (offline)");
+  assert.equal(k.storage.get("refreshDue"), null);
   globalThis.kino = { ...k, fetch: async () => new Response("busy", { status: 503 }) };
   await assert.rejects(step(SMALL), (e) => e.code === "download_failed");
   assert.ok(k.storage.get("index"), "the index stays (server error)");
-  globalThis.kino = { ...k, fetch: async (u, o) => (String(u).endsWith(p1.name) ? new Response("gone", { status: 404 }) : online(u, o)) };
+  assert.equal(k.storage.get("refreshDue"), null);
+  const asked = [];
+  globalThis.kino = { ...k, fetch: async (u, o) => { asked.push(String(u)); return String(u).endsWith(names.p1) ? new Response("gone", { status: 404 }) : online(u, o); } };
   await assert.rejects(step(SMALL), (e) => e.code === "download_failed" && e.status === 404);
-  assert.equal(k.storage.get("index"), null, "a 404: the index is read again");
-  assert.equal(k.storage.get("importPart"), "1", "the import's progress is kept");
+  assert.equal(asked.filter((u) => u.endsWith(names.p1)).length, 2, "both hosts asked");
+  assert.ok(k.storage.get("index"), "the index is kept");
+  assert.equal(k.storage.get("refreshDue"), "1", "and read again");
+  assert.equal(k.storage.get("importPart"), "2", "the import's progress is kept");
 });
 
 test("the label says which part is downloaded next: \"Descargando parte k de n\"", async () => {
@@ -610,7 +613,7 @@ function shrink(extraServers = []) {
   return { rel, publish: (cc = c) => rel.setIndex({ ...index, head: 12, chunks: [cc] }), grow: (more) => mk("chunk-1-11-12b.json.gz.enc", [...srv, ...more]) };
 }
 
-test("shrink: a cut anywhere while a chunk empties blocks and key pages ends with the clean catalog", async () => {
+test("shrink: a cut anywhere while a chunk empties a series' key pages ends with the clean catalog", async () => {
   const clean = shrink();
   const ck = kinoFor(clean.rel);
   await untilDone({ key });
@@ -622,7 +625,7 @@ test("shrink: a cut anywhere while a chunk empties blocks and key pages ends wit
   const calls = counter.calls();
   globalThis.kino = ck;
   const want = await dump(ck);
-  assert.deepEqual(want.filter((x) => /^(e|v|t):5[01](:|$)/.test(x.id)).map((x) => x.id), ["e:50:0", "t:50", "t:51", "v:51:0"]);
+  assert.deepEqual(want.filter((x) => /^(e|v|t):5[01](:|$)/.test(x.id)).map((x) => x.id), ["t:50", "t:51"], "the key pages it no longer needs are gone");
   for (const after of [false, true]) for (let at = 1; at <= calls; at++) {
     const { rel, publish } = shrink();
     const k = kinoFor(rel);
@@ -638,7 +641,7 @@ test("shrink: a cut anywhere while a chunk empties blocks and key pages ends wit
   }
 });
 
-test("shrink: a cut after a write, then the open chunk grows (new sha): the ids the cut owed are still removed", async () => {
+test("shrink: a cut after a write, then the open chunk grows (new sha): it ends with the clean catalog", async () => {
   const more = [["50", 1, 1, 0, "late.m3u8", "L8", 1]];
   const clean = shrink();
   const ck = kinoFor(clean.rel);
@@ -703,6 +706,6 @@ test("step({ indexTried }) skips the owed read: the caller (catch-up) just tried
   rel.reset();
   markRefreshDue();
   await step({ ...SMALL, indexTried: true });
-  assert.equal(rel.fetches["index.json"], undefined);
+  assert.equal(rel.fetches["index-v3.json"], undefined);
   assert.equal(k.storage.get("refreshDue"), "1");
 });

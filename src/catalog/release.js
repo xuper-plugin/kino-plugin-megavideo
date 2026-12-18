@@ -1,18 +1,15 @@
-// Reading the catalog release (README "The catalog", "Sealed files"): index.json plain, every other file
+// Reading the catalog release (README "The catalog", "Sealed files"): index-v3.json plain, every other file
 // sha256-checked, AES-256-GCM decrypted and gunzipped. Uses the global `kino`. The key is never stored or logged.
 
 /** Where the publisher's files live (README "The catalog"): raw first, the Release second. */
 export const RAW = "https://raw.githubusercontent.com/xuper-plugin/megavideo-data/main/";
 export const REL = "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/";
-
-export const INDEX_URL = "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/index.json";
+/** Every host that holds the index and the catalog files, in the order they are tried (title files: titlefile.js leaves out the Release). */
+export const HOSTS = [RAW, REL];
 
 function fail(code, message) {
   return Object.assign(new Error(message || code), { code });
 }
-
-/** The schema-2 index (files in Kino's import format, for kino.catalog.importFile): the asset beside index.json. */
-export const INDEX_V2_URL = INDEX_URL.replace(/index\.json$/, "index-v2.json");
 
 // The files famili also publishes on each repo's `data` branch, served by raw.githubusercontent.com: no github.com 302 (it took
 // 4-7 s in Kino; raw answers in ~0,06 s). The content-named parts and chunks are not there: they go straight to the Release.
@@ -43,40 +40,36 @@ export const INDEX_TIMEOUT_MS = 8000;
 export const FILE_TIMEOUT_MS = 15000; // a step (index, download, open) has to fail cleanly inside Kino's 20 s
 
 /**
- * @param {{timeoutMs?:number}} [opts] timeoutMs: at most INDEX_TIMEOUT_MS (resolve asks less).
- * @returns {Promise<object|null>} the index, or null when it cannot be read.
+ * The schema-3 index from the first host that gives one, with the server's clock (the response's Date header).
+ * @param {{timeoutMs?:number}} [opts] timeoutMs: for all hosts together, at most INDEX_TIMEOUT_MS (resolve asks less).
+ * @returns {Promise<{index: object, serverNow: number | null} | null>} serverNow is null when the date is missing or unparseable.
  */
-export async function fetchIndex({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
-  try {
-    const r = await fetchRelease(INDEX_URL, { timeoutMs: Math.min(INDEX_TIMEOUT_MS, timeoutMs) });
-    if (!r.ok) return null;
-    const ix = r.json();
-    return ix && typeof ix === "object" && ix.base ? ix : null;
-  } catch {
-    return null;
+export async function fetchIndexV3({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
+  const end = Date.now() + Math.min(INDEX_TIMEOUT_MS, timeoutMs);
+  for (let h = 0; h < HOSTS.length; h++) {
+    const left = Math.ceil(end - Date.now());
+    if (left < 1) break;
+    try { // a slow host gets only its share, so the next one still has time
+      const r = await kino.fetch(HOSTS[h] + "index-v3.json", { timeoutMs: Math.max(1, Math.floor(left / (HOSTS.length - h))) });
+      if (!r.ok) continue;
+      const ix = r.json();
+      if (!ix || typeof ix !== "object" || ix.schema !== 3 || !ix.base || !Array.isArray(ix.base.parts) || !ix.lists || typeof ix.lists !== "object") continue;
+      const date = Date.parse(r.headers && r.headers.date);
+      return { index: ix, serverNow: Number.isFinite(date) ? date : null };
+    } catch { /* the next host */ }
   }
-}
-
-/** The schema-2 index, or null when there is none (not published yet, or unreadable): the caller falls back to index.json. */
-export async function fetchIndexV2({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
-  try {
-    const r = await fetchRelease(INDEX_V2_URL, { timeoutMs: Math.min(INDEX_TIMEOUT_MS, timeoutMs) });
-    if (!r.ok) return null;
-    const ix = r.json();
-    return ix && typeof ix === "object" && ix.schema === 2 && ix.base ? ix : null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 /**
  * Download one catalog file as published (still sealed): its body in base64, not checked yet (openFile checks it).
- * A refused answer is `download_failed` with its `status` (404: the file is gone from the release).
- * @param {{url:string}} file
- * @param {{timeoutMs?:number}} [opts] timeoutMs: at most FILE_TIMEOUT_MS.
+ * A refused answer is `download_failed` with its `status` (404: the file is gone from that host).
+ * @param {{name?:string, url?:string}} file a file with a `url` (the curated Home) is read from it; the others from HOSTS[host] + name
+ * @param {{timeoutMs?:number, host?:number}} [opts] timeoutMs: at most FILE_TIMEOUT_MS.
  */
-export async function fetchFile(file, { timeoutMs = FILE_TIMEOUT_MS } = {}) {
-  const r = await fetchRelease(file.url, { timeoutMs: Math.min(FILE_TIMEOUT_MS, timeoutMs) });
+export async function fetchFile(file, { timeoutMs = FILE_TIMEOUT_MS, host = 0 } = {}) {
+  const t = { timeoutMs: Math.min(FILE_TIMEOUT_MS, timeoutMs) };
+  const r = file.url ? await fetchRelease(file.url, t) : await kino.fetch(HOSTS[host % HOSTS.length] + file.name, t);
   if (!r.ok) throw Object.assign(fail("download_failed", "download_failed " + r.status), { status: r.status });
   return r.base64();
 }
@@ -126,7 +119,7 @@ export function openFile(file, body, { key } = {}) {
 
 /**
  * Download, verify, decrypt and unzip one catalog file.
- * @param {{url:string, sha256:string, iv:string}} file
+ * @param {{url?:string, name?:string, sha256:string, iv:string}} file
  * @param {{key?:string}} [opts] key: hex AES-256 key (tests); the plugin leaves it out and the sealed secret is used.
  */
 export async function readFile(file, opts = {}) {

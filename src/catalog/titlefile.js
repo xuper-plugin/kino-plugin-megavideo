@@ -1,14 +1,17 @@
 // One title's links, downloaded when the title is opened (README "The catalog"). Uses the global `kino`. The key and the
 // links are never logged. A title file is at most ~104 KB sealed and ~703 KB unpacked.
 
-import { RAW, FILE_TIMEOUT_MS } from "./release.js";
+import { HOSTS, REL, FILE_TIMEOUT_MS } from "./release.js";
 
-const TITLE_HOSTS = [RAW];
+const TITLE_HOSTS = HOSTS.filter((h) => h !== REL); // the Release holds no title files
 const FLOOR_MS = 600000; // no new download of one title inside this
 const MAX_RECORDS = 2000, MAX_SEALED = 300000, MAX_TEXT = 3000000, PROBE = 32, BATCH = 500;
 
 const tried = new Map(); // id -> when it was last tried
 const inflight = new Map(); // id -> the promise of the call in progress
+
+/** For tests: forgets when each title was last downloaded (a new fake release starts with no floor). */
+export const forgetTitles = () => tried.clear();
 
 /** "t/07/107.enc" for a title id of 1 to 15 digits, else null. */
 export function titlePath(id) {
@@ -70,7 +73,7 @@ async function download(id, path, timeoutMs, key, hosts) {
     if (left < 1) break;
     try { // a slow host gets only its share, so the next one still has time
       const r = await kino.fetch(hosts[h] + path, { timeoutMs: Math.max(1, Math.floor(left / (hosts.length - h))) });
-      if (r.ok) return check(id, unseal(await r.base64(), key));
+      if (r.ok) return check(id, unseal(r.base64(), key));
     } catch { /* the next host */ }
   }
   return null;

@@ -167,7 +167,7 @@ test("a ready catalog with a chunk pending: `open` shows the rows at once; the c
   const { kino, publish } = fresh();
   await tickUntilReady((await open()).state);
   publish();
-  kino.storage.remove("indexAt");
+  kino.storage.remove("nextRead");
   const r = await open();
   assert.equal(r.state.ready, true);
   assert.ok(!r.state.syncing, "no gate");
@@ -221,8 +221,8 @@ const gateTicks = async (state) => (await tickUntilReady({ ...state, syncing: tr
 test("a catch-up tick whose step reinstalls the base sends the person to the gate, whose ticks finish it", async () => {
   const { kino, rel } = fresh();
   await tickUntilReady((await open()).state);
-  rel.setIndex({ ...rel.index, schema: 2 }); // the catalog's format changed: the next step clears and reinstalls
-  kino.storage.remove("indexAt");
+  rel.setIndex({ ...rel.index, head: 100, base: { id: 2, seq: 100, parts: rel.index.base.parts }, oldest: 100 }); // too far behind a new base: the next step clears and reinstalls
+  kino.storage.remove("nextRead");
   const o = await open();
   assert.ok(!o.state.syncing, "open stays local");
   const t = await screenEvent({ name: "catchUp", state: o.state, route: main, device: "phone" });
@@ -230,19 +230,19 @@ test("a catch-up tick whose step reinstalls the base sends the person to the gat
   assert.equal(t.state.catchUp, false);
   const end = await gateTicks({ ...o.state, ...t.state });
   assert.equal(end.syncing, false);
-  assert.equal(kino.storage.get("schema"), "2");
+  assert.equal(kino.storage.get("baseId"), "2");
 });
 
 test("`open` never reads the index (no network wait); the first catchUp tick does when it is stale", async () => {
   const { kino, rel } = fresh();
   await tickUntilReady((await open()).state);
-  kino.storage.remove("indexAt");
+  kino.storage.remove("nextRead");
   rel.reset();
   const o = await open();
   assert.equal(o.state.catchUp, true);
-  assert.equal(rel.fetches["index.json"], undefined);
+  assert.equal(rel.fetches["index-v3.json"], undefined);
   await screenEvent({ name: "catchUp", state: o.state, route: main, device: "phone" });
-  assert.equal(rel.fetches["index.json"], 1);
+  assert.equal(rel.fetches["index-v3.json"], 1);
 });
 
 test("when the catch-up ends having applied changes, the rows reload and the new title shows", async () => {
@@ -252,7 +252,7 @@ test("when the catch-up ends having applied changes, the rows reload and the new
   const before = JSON.stringify(await screen({ state, device: "phone", installed, route: main }));
   assert.ok(!before.includes("Peli 99"));
   publish();
-  kino.storage.remove("indexAt");
+  kino.storage.remove("nextRead");
   state = { ...state, ...(await open()).state };
   for (let n = 0; n < 20 && state.catchUp; n++) state = { ...state, ...(await screenEvent({ name: "catchUp", state, route: main, device: "phone" })).state };
   assert.equal(state.catchUp, false);
@@ -351,7 +351,7 @@ test("the catch-up step is short (3 s): a big chunk takes several ticks and the 
     titles: many.map((i) => ({ i: String(i), k: "m", tm: 900000 + Number(i), t: `Peli ${i}`, y: 2001, g: [15], p: [0, `${i}.jpg`] })),
     servers: many.map((i) => [String(i), null, null, 0, `m${i}`, "L8", 1]) }, { n: 1, from: 6, to: 7, sealed: false });
   rel.setIndex({ ...rel.index, head: 7, chunks: [c], oldest: 6 });
-  kino.storage.remove("indexAt");
+  kino.storage.remove("nextRead");
   const real = Date.now;
   let extra = 0;
   Date.now = () => real() + extra;
@@ -361,7 +361,7 @@ test("the catch-up step is short (3 s): a big chunk takes several ticks and the 
     await screenEvent({ name: "catchUp", state: { ...state, ...o.state }, route: main, device: "phone" }); // downloads and keeps the chunk
     const r = await screenEvent({ name: "catchUp", state: { ...state, ...o.state }, route: main, device: "phone" });
     assert.equal(r.state.catchUp, true);
-    assert.equal(kino.storage.get("chunkCursor"), "200", "two calls of 100 titles in 3 s (10 s would do five)");
+    assert.match(kino.storage.get("importCursor"), /:1000$/, "two calls of 500 records in 3 s (10 s would do five)");
   } finally { Date.now = real; }
   assert.ok(part);
 });
@@ -371,10 +371,10 @@ test("a catch-up tick reads the index at most once, even with a read owed and th
   const state = (await tickUntilReady((await open()).state)).state;
   kino.storage.set("refreshDue", "1");
   let reads = 0;
-  globalThis.kino = { ...kino, fetch: async (u, o) => { if (String(u).startsWith("https://raw.githubusercontent.com/")) return kino.fetch(u, o); // the raw try: not a read of the Release
-    if (String(u).endsWith("index.json")) { reads++; throw Object.assign(new Error("timeout"), { code: "timeout" }); } return kino.fetch(u, o); } };
+  globalThis.kino = { ...kino, fetch: async (u, o) => {
+    if (String(u).endsWith("index-v3.json")) { reads++; throw Object.assign(new Error("timeout"), { code: "timeout" }); } return kino.fetch(u, o); } };
   await screenEvent({ name: "catchUp", state, route: main, device: "phone" });
-  assert.equal(reads, 1);
+  assert.equal(reads, 2, "one read: each of the two hosts asked once");
   assert.ok(rel);
 });
 
@@ -383,7 +383,7 @@ test("a chunk that brings a live copy for a title hidden here (noCopy) clears th
   let state = (await tickUntilReady((await open()).state)).state;
   kino.storage.set("noCopy", JSON.stringify([["1", Date.now()], ["2", Date.now()]])); // the chunk adds a live copy of title 1 only
   publish();
-  kino.storage.remove("indexAt");
+  kino.storage.remove("nextRead");
   state = { ...state, ...(await open()).state };
   for (let n = 0; n < 20 && state.catchUp; n++) state = { ...state, ...(await screenEvent({ name: "catchUp", state, route: main, device: "phone" })).state };
   assert.deepEqual(JSON.parse(kino.storage.get("noCopy")).map((x) => x[0]), ["2"]);

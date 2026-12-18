@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { step } from "../src/catalog/sync.js";
+import { ensureTitle } from "../src/catalog/titlefile.js";
 import { key, release } from "./helpers.mjs";
 import { home, browse, search, details, episodes, resolve } from "../src/plugin.js";
 
@@ -208,7 +209,7 @@ test("resolve when every copy fails: says not_found with the noStreams text and 
   const { rel, calls } = await setup({ answers: { "https://mix.test/ccc": dead, "https://dood.test/d/bbb": dead, "https://voe.test/e/aaa": dead, "https://voe.test/e/ddd": dead } });
   await assert.rejects(resolve("m:1"), (e) => e.code === "not_found" && e.userMessage === "Este título no tiene una copia que cargue ahora.");
   assert.equal(calls.length, 4);
-  assert.equal(rel.fetches["index.json"], undefined, "the links come from the title's file now, not the index");
+  assert.equal(rel.fetches["index-v3.json"], undefined, "the links come from the title's file now, not the index");
 });
 
 test("resolve an unknown title", async () => {
@@ -237,7 +238,7 @@ test("resolve stops trying new copies when the time left cannot cover one, and d
     await assert.rejects(resolve("m:1"), (e) => e.code === "not_found" && e.userMessage === "Este título no tiene una copia que cargue ahora.");
   } finally { Date.now = real; }
   assert.equal(urls.length, 2);
-  assert.equal(rel.fetches["index.json"], undefined);
+  assert.equal(rel.fetches["index-v3.json"], undefined);
 });
 
 test("resolver missing is recognised by its message when the runtime seals the error", async () => {
@@ -251,8 +252,9 @@ test("resolver missing is recognised by its message when the runtime seals the e
 
 test("resolve: the title file is read again with a 4 s limit while there is time; after ~16 s that read does not start (resolve stays inside 20 s)", async () => {
   const { rel } = await setup();
+  await ensureTitle("1", { key }); // opened before: its file is stored and current
   const real = Date.now;
-  let clock = real();
+  let clock = real() + 11 * 60000; // a title's file is not asked again inside 10 minutes
   Date.now = () => clock;
   const asked = [];
   const k = globalThis.kino;
@@ -261,18 +263,19 @@ test("resolve: the title file is read again with a 4 s limit while there is time
   try {
     await assert.rejects(resolve("m:1"), (e) => e.code === "not_found" && e.userMessage === "Este título no tiene una copia que cargue ahora.");
   } finally { Date.now = real; }
-  assert.deepEqual(asked, [4000], "only the read when it opened (these blocks have no sv): 18 s gone, no forced read");
+  assert.deepEqual(asked, [], "18 s gone: no forced read");
   globalThis.kino = { ...globalThis.kino, plugins: { call: async () => { throw Object.assign(new Error("dead"), { code: "x" }); } } };
-  await assert.rejects(resolve("m:1"), (e) => e.code === "not_found");
-  assert.deepEqual(asked, [4000, 4000, 4000], "the read at the start and the forced one");
-  assert.equal(rel.fetches["index.json"], undefined);
+  Date.now = () => real() + 11 * 60000;
+  try { await assert.rejects(resolve("m:1"), (e) => e.code === "not_found"); } finally { Date.now = real; }
+  assert.deepEqual(asked, [4000], "the forced read, with 4 s");
+  assert.equal(rel.fetches["index-v3.json"], undefined);
   assert.equal(k.storage.get("refreshDue"), null, "resolve no longer marks the index due");
 });
 
 test("resolve: an episode or title with no server says noStreams, and the index is not read (not \"No encontramos\")", async () => {
   const { rel } = await setup();
   await assert.rejects(resolve("e:2:9:9"), (e) => e.code === "not_found" && e.userMessage === "Este título no tiene una copia que cargue ahora.");
-  assert.equal(rel.fetches["index.json"], undefined);
+  assert.equal(rel.fetches["index-v3.json"], undefined);
   await assert.rejects(resolve("m:999"), (e) => e.userMessage === "No encontramos ese título.");
 });
 

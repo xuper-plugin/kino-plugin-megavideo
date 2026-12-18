@@ -54,7 +54,7 @@ test("the import is named by its base id and its parts' hashes: a base cut again
   const first = (await (async () => status())()).total;
   const again = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 2, seq: 5, pre: PRE, img: IMG, titles: [mv(41), mv(42), mv(43)] }, { titles: 3 });
   rel.setIndex({ ...rel.index, base: { id: 1, seq: 5, parts: [again, files[1]] } });
-  globalThis.kino.storage.remove("indexAt");
+  globalThis.kino.storage.remove("nextRead");
   globalThis.kino.storage.set("refreshDue", "1");
   await step({ key });
   assert.equal(status().total, 5, "the new parts' titles, not the first cut's " + first);

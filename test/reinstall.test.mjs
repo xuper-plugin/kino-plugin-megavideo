@@ -76,6 +76,7 @@ test("an upgrade reads the live index before it reinstalls: the stored index nam
   const ix = (id, part) => ({ schema: 1, cipher: "aes-256-gcm", head: 5 * id, at: "2026-12-01T00:00:00Z", base: { id, seq: 5 * id, parts: [part] }, chunks: [], oldest: 5 * id });
   const p2 = put(2, [1, 2, 3, 4, 5]);
   rel.setIndex(ix(2, p2));
+  const name2 = rel.v3.base.parts[0].name;
   const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`) });
   globalThis.kino = { ...kino, secret: () => key };
   assert.equal((await run()).done, true);
@@ -83,10 +84,11 @@ test("an upgrade reads the live index before it reinstalls: the stored index nam
   kino.storage.remove("listsV");
   const p3 = put(3, [11, 12, 13, 14, 15, 16]);
   rel.setIndex(ix(3, p3));
+  const name3 = rel.v3.base.parts[0].name;
   rel.reset();
   assert.equal((await run()).done, true);
-  assert.equal(rel.fetches[p2.name], undefined, "base 2 is not downloaded again");
-  assert.equal(rel.fetches[p3.name], 1, "base 3 once");
+  assert.equal(rel.fetches[name2], undefined, "base 2 is not downloaded again");
+  assert.equal(rel.fetches[name3], 1, "base 3 once");
   assert.equal(kino.storage.get("listsV"), "3");
   const have = (await kino.catalog.get(["t:1", "t:11", "t:16"])).filter(Boolean).map((x) => x.id).sort();
   assert.deepEqual(have, ["t:11", "t:16"], "only base 3's titles");

@@ -249,7 +249,7 @@ test("a new curated file that the catch-up reads asks for the home data again (t
   state = { ...state, ...(await plugin.screenEvent(evn("homeTick", state))).state };
   assert.equal(state.homeLoad, false);
   publish(doc([{ r: 1, ids: ["5", "6", "7", "8"] }], 2));
-  kino.storage.remove("indexAt");
+  kino.storage.remove("nextRead");
   const r = await plugin.screenEvent(evn("catchUp", state));
   assert.equal(r.state.catchUp, false);
   assert.equal(r.state.homeLoad, true, "the data is read again with the new curated rows");
@@ -303,7 +303,7 @@ test("the stored index names home A (kept without logos), the live index home B 
   await ensureFresh({ force: true, key });
   const a = stored(kino);
   kino.storage.set("home", JSON.stringify({ sha: a.sha, at: a.at, rows: a.rows })); // what an older plugin kept: no logos
-  assert.ok(Date.now() - Number(kino.storage.get("indexAt")) < 60000, "the stored index is fresh (well inside 6 h)");
+  assert.ok(Number(kino.storage.get("nextRead")) > Date.now(), "the stored index is not due yet");
   publish({ v: 1, at: 2, rows: [{ r: 1, ids: ["1", "2", "3", "4"] }], logos: { 1: "/l1.png" } }); // home B, same base and head
   const evn = (name, state) => ({ name, state, route: main, device: "phone" });
   let state = (await plugin.screenEvent(evn("open", {}))).state;
@@ -312,7 +312,4 @@ test("the stored index names home A (kept without logos), the live index home B 
   state = { ...state, ...(await plugin.screenEvent(evn("homeTick", state))).state };
   assert.equal((await loadHome()).logo.m1, "https://image.tmdb.org/t/p/w500/l1.png");
   assert.deepEqual(stored(kino).logos, { 1: "/l1.png" });
-  // an index read inside the last 30 minutes is not read again by the next tick (the cheap read is not a poll)
-  kino.storage.set("indexAt", String(Date.now() - 10 * 60000));
-  const rel = null; void rel;
 });

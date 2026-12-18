@@ -38,7 +38,7 @@ function setup(files = {}, { answers = {}, offline = false } = {}) {
     return body ? new Response(body, { status: 200 }) : new Response("no", { status: 404 });
   };
   const { kino } = createKino(manifest, { fetchImpl, storageFile: join(tmpdir(), `ot-${Math.random().toString(36).slice(2)}.json`) });
-  const plugins = { call: async (alias, call, arg) => {
+  const plugins = { call: async (_alias, _call, arg) => {
     played.push(arg.url);
     const a = answers[arg.url];
     if (a === "timeout") throw Object.assign(new Error("slow"), { code: "timeout" });
@@ -150,7 +150,7 @@ test("no new copy and no download starts when the time left cannot cover it (res
   let clock = real();
   Date.now = () => clock;
   const urls = [];
-  globalThis.kino = { ...globalThis.kino, plugins: { call: async (a, c, arg) => { urls.push(arg.url); clock += 9000; throw Object.assign(new Error("slow"), { code: "timeout" }); } } };
+  globalThis.kino = { ...globalThis.kino, plugins: { call: async (_a, _c, arg) => { urls.push(arg.url); clock += 9000; throw Object.assign(new Error("slow"), { code: "timeout" }); } } };
   try { await assert.rejects(resolve("m:55"), (e) => e.code === "not_found"); } finally { Date.now = real; }
   assert.equal(urls.length, 2, "a third copy could end after 20 s");
   assert.equal(hits.length, 0, "2 s left: the forced read (4 s) does not start");
