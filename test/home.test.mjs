@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { step } from "../src/catalog/sync.js";
-import { key, release, gc } from "./helpers.mjs";
+import { key, release, gc, sealTitle } from "./helpers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "kino-plugin.json"), "utf8"));
@@ -27,12 +27,41 @@ let dir, seq = 0;
 test.before(() => { dir = mkdtempSync(join(tmpdir(), "mv-home-")); });
 test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force: true }); });
 
+// Every test gets a clock 11 minutes later than the last: a title's file is not asked again inside 10 minutes (titlefile.js),
+// and the tests reuse the same ids.
+const realNow = Date.now;
+let skew = 0;
+Date.now = () => realNow() + skew;
+
+/**
+ * The titles as a title file leaves them (current, sv 1), and what the file host serves for each: the forced read of a
+ * title's file finds the same links ("fresh"), which is what proves the phone is online.
+ */
+async function serveTitles(kino, titles) {
+  const served = {};
+  for (const { i } of titles) {
+    const [t] = await kino.catalog.get([`t:${i}`]);
+    const p = t.data.k === "s" ? "e" : "v", n = Number(t.data[p === "e" ? "eb" : "vb"]) || 0;
+    const ids = [`t:${i}`, ...Array.from({ length: Number(t.data.n) || 0 }, (_, j) => `t:${i}:k${j}`), ...Array.from({ length: n }, (_, j) => `${p}:${i}:${j}`)];
+    const upsert = (await kino.catalog.get(ids)).map((r) => ({ id: r.id, title: r.title, sort: r.sort, data: r.id === `t:${i}` || r.id === `${p}:${i}:0` ? { ...r.data, sv: 1 } : r.data }));
+    await kino.catalog.upsert(upsert);
+    served[i] = sealTitle({ v: 1, i, sv: 1, upsert });
+  }
+  return served;
+}
+
 /** A loaded catalog and a fresh instance of the plugin over it (its std screen is module state). */
 async function setup(titles, { answers = {} } = {}) {
+  skew += 11 * 60000;
   const rel = release();
+  let served = {};
+  const fetchImpl = (url, init) => {
+    const m = /^https:\/\/raw\.githubusercontent\.com\/.*\/t\/\d\d\/(\d+)\.enc$/.exec(String(url));
+    return m && served[m[1]] ? Promise.resolve(new Response(served[m[1]], { status: 200 })) : rel.fetchImpl(url, init);
+  };
   const part = rel.put("base-1-part-00.json.gz.enc", { v: 1, type: "base", base: 1, part: 0, parts: 1, seq: 5, pre: PRE, img: IMG, titles }, { titles: titles.length });
   rel.setIndex({ schema: 1, cipher: "aes-256-gcm", head: 5, at: "2026-12-01T00:00:00Z", base: { id: 1, seq: 5, parts: [part] }, chunks: [], oldest: 5 });
-  const { kino } = createKino(manifest, { fetchImpl: rel.fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`) });
+  const { kino } = createKino(manifest, { fetchImpl, storageFile: join(dir, `s-${randomBytes(4).toString("hex")}.json`) });
   const errors = [];
   const plugins = { call: async (alias, call, arg) => {
     const a = answers[arg.url.split("/").pop()];
@@ -42,6 +71,7 @@ async function setup(titles, { answers = {} } = {}) {
   const g = { ...kino, meta: undefined, plugins, secret: () => key, error: (code, msg, opts) => { errors.push({ code, msg, opts }); return kino.error(code, msg, opts); } };
   globalThis.kino = g;
   for (let n = 0; n < 500; n++) if ((await step({ key })).done) break;
+  served = await serveTitles(g, titles);
   const plugin = await import(`../src/plugin.js?n=${++seq}`);
   return { kino: g, plugin, errors };
 }
@@ -318,7 +348,7 @@ test("a title is hidden only when every copy answered dead: a network failure, a
   assert.ok((await homeRefs(mixed.plugin)).includes("m:8"), "one copy that did not answer: not hidden");
 });
 
-test("offline: the resolver answers dead for every host, but the index cannot be read: the title is not hidden", async () => {
+test("offline: the resolver answers dead for every host, but the title file cannot be read: the title is not hidden", async () => {
   const titles = range(1, 8).map((i) => mv(i, "Drama"));
   const { plugin, kino } = await setup(titles, { answers: { m8a: GONE, m8b: GONE } });
   globalThis.kino = { ...kino, fetch: async () => { throw Object.assign(new Error("off"), { code: "network" }); } };

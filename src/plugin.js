@@ -12,6 +12,7 @@
 
 import { ensureFresh, step, status, markRefreshDue, requestReinstall, hostScores } from "./catalog/sync.js";
 import { FILE_TIMEOUT_MS } from "./catalog/release.js";
+import { ensureTitle } from "./catalog/titlefile.js";
 import { CATS, kindKey, merge } from "./catalog/lists.js";
 import { isCat, isCode, nameOf, codeOfName } from "./genres.js";
 import { exOf, matches, sorted, exploreTree, EX_MAX, DEFAULT as EX_DEFAULT } from "./explore.js";
@@ -38,6 +39,7 @@ const T = {
     episode: "Episodio",
     noStreams: "Este título no tiene una copia que cargue ahora.",
     copyGone: "Esta copia fue borrada del servidor. Elige otra.",
+    cantLoad: "No pudimos cargar los enlaces de este título. Revisa tu conexión e inténtalo de nuevo.",
     needResolver: "Para reproducir, abre MegaVideo desde el menú e instala el motor de reproducción que te pedirá.",
     notFound: "No encontramos ese título.",
     notYet: "Este título todavía se está importando. Prueba en un momento.",
@@ -59,6 +61,7 @@ const T = {
     episode: "Episode",
     noStreams: "This title has no copy that loads right now.",
     copyGone: "This copy was deleted from its server. Pick another one.",
+    cantLoad: "We could not load this title's links. Check your connection and try again.",
     needResolver: "To play, open MegaVideo from the menu and install the playback engine it asks for.",
     notFound: "We could not find that title.",
     notYet: "This title is still being imported. Try again in a moment.",
@@ -95,9 +98,11 @@ const HOME_GENRES = 8;
 const SEARCH_PAGE = 100;
 const SEARCH_PAGES = 3;
 const MAX_TRIES = 6; // copies tried per play
-const TRY_BUDGET_MS = 10000; // resolve has 20 s: an attempt that starts just under this can take 10 s more, so no new copy is tried after it
-const REFRESH_BEFORE_MS = 13000; // resolve reads the index again only this early (with REFRESH_INDEX_MS at most); later it marks it due
-const REFRESH_INDEX_MS = 4000;
+const RESOLVE_MS = 20000; // Kino cuts resolve here, counted from its start
+const TRY_BUDGET_MS = 10000; // the longest one copy can take: a copy is tried only while this much of RESOLVE_MS is left
+const FORCE_MS = 4000; // the title file read again after every copy failed
+const REFRESH_BEFORE_MS = RESOLVE_MS - FORCE_MS; // that read starts only before this, so it ends inside RESOLVE_MS
+const FILE_OPEN_MS = 4000, FILE_FIRST_MS = 8000; // the title file at the start of resolve: with blocks stored, and with none
 const MAX_HOME_ROWS = 20;
 const TRIED_MAX = 12; // copies named in the error of a play that failed
 const GENRE_SCAN = 60; // genre ids read at a time when a tab's "Ver todo" keeps one kind
@@ -276,11 +281,17 @@ const info = (m) => ({
 export async function details(ref) {
   const r = parseRef(ref);
   if (!r) return null;
-  const m = await titleOf(r.id, r.kind === "s" ? "s" : "m");
+  const kind = r.kind === "s" ? "s" : "m";
+  let m = await titleOf(r.id, kind);
   if (!m) {
     // not imported yet: answer from famili's Home card, if it has one
     const c = preItem(ref);
-    if (!c) throw notIn("not in catalog: " + ref);
+    if (!c) {
+      await ensureTitle(r.id, { timeoutMs: FILE_FIRST_MS });
+      m = await titleOf(r.id, kind);
+      if (m) return { ...info(m), ...(m.o && m.o !== m.t ? { originalTitle: m.o } : {}) };
+      throw notIn("not in catalog: " + ref);
+    }
     return Object.fromEntries(Object.entries({ title: c.title, poster: c.poster, backdrop: c.backdrop, year: c.year, ids: c.ids }).filter(([, v]) => v !== undefined && v !== null));
   }
   return { ...info(m), ...(m.o && m.o !== m.t ? { originalTitle: m.o } : {}) };
@@ -300,8 +311,12 @@ async function keysOf(m) {
 export async function episodes(ref) {
   const r = parseRef(ref);
   if (!r || r.kind !== "s") throw kino.error("not_found", "not a series ref", { userMessage: t("notFound") });
-  const m = await titleOf(r.id, "s");
-  if (!m) throw notIn("series not in catalog: " + r.id);
+  let m = await titleOf(r.id, "s");
+  if (!m) {
+    await ensureTitle(r.id, { timeoutMs: FILE_FIRST_MS });
+    m = await titleOf(r.id, "s");
+    if (!m) throw notIn("series not in catalog: " + r.id);
+  }
   const out = [];
   for (const key of await keysOf(m)) {
     const [s, e] = key.split(".").map(Number);
@@ -365,10 +380,22 @@ function ranked(list) {
     .map((x) => x.sv);
 }
 
-/** Every server of a movie (key "s") or of an episode (key "S.E"), from the title's stored blocks; null: no such title. */
+/**
+ * Every server of a movie (key "s") or of an episode (key "S.E"), from the title's stored blocks, read from its file first
+ * when the stored ones are not current; null: no such title. A title with no blocks that cannot be downloaded throws.
+ */
 async function serversOf(id, kind, key) {
-  const m = await titleOf(id, kind);
+  let m = await titleOf(id, kind);
+  const have = m && (Number(kind === "s" ? m.eb : m.vb) || 0) > 0;
+  const got = await ensureTitle(id, { timeoutMs: have ? FILE_OPEN_MS : FILE_FIRST_MS });
+  if (got === "updated" || !m) m = await titleOf(id, kind);
   if (!m) return null;
+  if (got === "missing") throw kino.error("unavailable", "title file missing: " + id, { userMessage: t("cantLoad") });
+  return blocksOf(m, id, kind, key);
+}
+
+/** The servers in a title's stored blocks. */
+async function blocksOf(m, id, kind, key) {
   const prefix = kind === "s" ? "e" : "v";
   const count = Number(kind === "s" ? m.eb : m.vb) || 0;
   const blocks = await getAll(Array.from({ length: count }, (_, n) => `${prefix}:${id}:${n}`));
@@ -468,32 +495,22 @@ function parsePlay(ref) {
 const copyRef = (p, sv) => (p.kind === "m" ? `c:m:${p.id}:${hash(sv[0])}` : `c:e:${p.id}:${p.key.replace(".", ":")}:${hash(sv[0])}`);
 
 /**
- * No copy loaded (or none is listed): the catalog may be stale (servers change), so the index is read again for the next
- * try, only while resolve has time for it (it has 20 s); later the read is marked due and the next step or catch-up does
- * it. The changes it names are applied by the screen's catch-up and by setup (there is no background job).
+ * No copy loaded: `tried` are the copies that were tried and how they ended, for Kino to report (an app that does not read
+ * it ignores it: kino.error takes only `userMessage` from its options).
  */
-async function noCopy(s, t0, tried, online) {
-  let read = false;
-  if (Date.now() - t0 < REFRESH_BEFORE_MS) {
-    try { read = await ensureFresh({ force: true, timeoutMs: REFRESH_INDEX_MS, home: false }); } catch { /* offline: marked due below */ }
-  }
-  if (typeof online === "function") online(read);
-  if (!read) { try { markRefreshDue(); } catch { /* storage refused: the 6 h refresh still comes */ } }
-  // `tried`: the copies that were tried and how they ended, for Kino to report (an app that does not read it ignores it:
-  // kino.error takes only `userMessage` from its options)
-  return kino.error("not_found", "no copy loaded for " + s, { userMessage: t("noStreams"), ...(tried && tried.length ? { tried } : {}) });
-}
+const noCopy = (s, tried) => kino.error("not_found", "no copy loaded for " + s, { userMessage: t("noStreams"), ...(tried && tried.length ? { tried } : {}) });
 
 export async function resolve(ref) {
   // No welcome gate here: a title opened from Kino's own pages (Continuar viendo, other plugins) plays right away.
+  // Every step starts only if the time left (of RESOLVE_MS, from t0) covers its longest run: the title file, each copy, the forced read.
   const t0 = Date.now();
+  const left = () => RESOLVE_MS - (Date.now() - t0);
   const s = String(ref || "");
   const p = parsePlay(s);
   if (!p) throw kino.error("not_found", "bad ref: " + s, { userMessage: t("notFound") });
   const all0 = await serversOf(p.id, p.kind, p.key);
   const all = all0 && withQualities(all0);
   if (!all) throw notIn("not in catalog: " + s);
-  if (!all.length) throw await noCopy(s, t0);
   if (p.copy) {
     const sv = all.find((x) => hash(x[0]) === p.copy);
     if (!sv) throw kino.error("not_found", "copy gone: " + s, { userMessage: t("notFound") });
@@ -503,27 +520,53 @@ export async function resolve(ref) {
       throw kino.error("unavailable", "copy failed", { userMessage: t("noStreams") });
     }
   }
-  const list = ranked(all);
-  const started = Date.now();
-  const failed = new Set();
+  const failed = new Set(); // URLs that did not play, in either round
+  const dead = new Set(); // URLs the resolver said are dead
   const tried = [];
-  const most = Math.min(list.length, MAX_TRIES);
-  for (let i = 0; i < most && Date.now() - started < TRY_BUDGET_MS; i++) {
-    const r = await tryCopy(list[i]);
-    if (!r.stream) { failed.add(list[i]); tried.push({ url: list[i][0], referer: list[i][4] || null, state: r.state }); continue; }
-    if (p.kind === "m") forgetFailed(p.id);
-    noteSeen(p);
-    // the copies that failed here go last, so Kino does not try known-dead ones first
-    const rest = list.filter((_, j) => j !== i);
-    const order = [...rest.filter((sv) => !failed.has(sv)), ...rest.filter((sv) => failed.has(sv))];
-    // the copy that plays gets its name too: without it Kino shows "Opción 1" next to the named alternatives
-    return { ...r.stream, label: r.stream.label || label(list[i]), alternatives: order.map((sv) => ({ label: label(sv), ref: copyRef(p, sv) })) };
+  // One round over the copies of `now` that no earlier round tried; the winner's answer, or null.
+  const round = async (now) => {
+    const list = ranked(now);
+    for (const sv of list.filter((x) => !tried.some((y) => y.url === x[0])).slice(0, MAX_TRIES)) {
+      if (left() < TRY_BUDGET_MS) break;
+      const r = await tryCopy(sv);
+      if (!r.stream) { failed.add(sv[0]); if (r.state === "dead") dead.add(sv[0]); tried.push({ url: sv[0], referer: sv[4] || null, state: r.state }); continue; }
+      if (p.kind === "m") forgetFailed(p.id);
+      noteSeen(p);
+      // the copies that failed here go last, so Kino does not try known-dead ones first
+      const rest = list.filter((x) => x !== sv);
+      const order = [...rest.filter((x) => !failed.has(x[0])), ...rest.filter((x) => failed.has(x[0]))];
+      // the copy that plays gets its name too: without it Kino shows "Opción 1" next to the named alternatives
+      return { ...r.stream, label: r.stream.label || label(sv), alternatives: order.map((x) => ({ label: label(x), ref: copyRef(p, x) })) };
+    }
+    return null;
+  };
+  const won = await round(all);
+  if (won) return won;
+  // Every copy failed (or none is listed): the title's links may have changed, so its file is read again, if the time left
+  // covers it. Reaching a host with a valid file is also the proof that the phone is online.
+  let now = all, reached = false;
+  if (left() >= FORCE_MS) {
+    const got = await ensureTitle(p.id, { force: true, timeoutMs: FORCE_MS });
+    reached = got === "fresh";
+    if (got === "updated") {
+      reached = true;
+      try { now = withQualities((await serversOf(p.id, p.kind, p.key)) || []); } catch { now = []; }
+      const again = await round(now);
+      if (again) return again;
+    }
   }
-  // every copy of the title was tried and each one answered dead (never a timeout, the network, a limit), and this resolve
-  // proved the phone is online (the index read worked): only then it hides the movie for a week. Offline, the resolver too
-  // answers "dead" for a host it cannot reach.
-  const allDead = tried.length === list.length && tried.every((x) => x.state === "dead") && p.kind === "m";
-  throw await noCopy(s, t0, tried.slice(0, TRIED_MAX), (online) => { if (allDead && online) noteFailed(p.id); });
+  // A movie is hidden for a week only when every copy answered dead (never a timeout, the network or a limit) and the forced
+  // read reached a host: offline, the resolver too answers "dead" for a host it cannot reach.
+  if (reached && p.kind === "m" && tried.length && tried.every((x) => x.state === "dead") && now.every((sv) => dead.has(sv[0]))) noteFailed(p.id);
+  throw noCopy(s, tried.slice(0, TRIED_MAX));
+}
+
+/** Kino calls it when a title page stays open: the title's links are downloaded now, so `resolve` finds them stored. Never throws. */
+export async function prepare(ref) {
+  try {
+    const p = parsePlay(String(ref || ""));
+    if (p) await ensureTitle(p.id, { timeoutMs: FILE_FIRST_MS });
+  } catch { /* the play will try again */ }
 }
 
 // ---- screen: the resolver gate (std), the catalog gate and the tabs ----
