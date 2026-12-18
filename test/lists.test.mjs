@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { step } from "../src/catalog/sync.js";
 import { titleRecords } from "../src/catalog/records.js";
-import { bucketKeys, merge, pick, CAP } from "../src/catalog/lists.js";
+import { bucketKeys, merge, pick, CAP, buildLists } from "../src/catalog/lists.js";
 import { key, release, gc } from "./helpers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -166,4 +166,17 @@ test("facets and gnames are kept on import and change with a chunk; a removed ti
   const c = install(titles);
   await run({ key, batch: 1, batches: 1 });
   assert.equal(c.kino.storage.get("facets"), a.kino.storage.get("facets"), "same whatever the step size");
+});
+
+test("buildLists gives what sync stores for the same titles", () => {
+  const now = Date.UTC(2026, 11, 18);
+  const v = buildLists([["3", "m", [10], 1, 2026, "LE"], ["9", "s", [1, 10], 0, 2019, "S"], ["5", "m", [10], 0, 2026, ""]], now);
+  assert.deepEqual(v.recentM, ["5", "3"]);
+  assert.deepEqual(v.recentS, ["9"]);
+  assert.deepEqual(v.genres, { 1: ["9"], 10: ["9", "5", "3"] });
+  assert.deepEqual(v.buckets["m/10"], [["3"], ["5"]]);
+  assert.deepEqual(v.facets["y:m:2026"], [["3"], ["5"]]);
+  assert.deepEqual(v.cats, { m: 2, s: 1, 1: 1 });
+  assert.deepEqual(v.gnames, [10]);
+  assert.equal(v.titles, 3);
 });

@@ -119,3 +119,71 @@ export function facetKeys(kind, y, l, now = Date.now()) {
   for (const c of langsOf(l)) keys.push(`l:${kind}:${c}`);
   return keys;
 }
+
+// ---- the lists as sets (what sync keeps while it imports) and the plain values stored from them ----
+
+export const GENRE_CAP = 2000; // ids per genre in `genres` (a value is at most 2 MB, and a title now has up to 5 genres)
+
+export const emptyLists = () => ({ M: new Set(), S: new Set(), G: new Map(), B: new Map(), F: new Map() });
+
+/** `ok`: the title has a server verified lately (its ids go in the ok part of each bucket). */
+export function addTo(L, id, kind, g, ok, y, l, now = Date.now()) {
+  (kind === "s" ? L.S : L.M).add(id);
+  for (const code of genresOf(g)) {
+    const name = String(code); // `genres` is keyed by the genre's code
+    let s = L.G.get(name);
+    if (!s) L.G.set(name, (s = new Set()));
+    s.add(id);
+  }
+  for (const key of bucketKeys(kind === "s" ? "s" : "m", g)) {
+    let b = L.B.get(key);
+    if (!b) L.B.set(key, (b = { o: new Set(), r: new Set() }));
+    (ok ? b.o : b.r).add(id);
+  }
+  for (const key of facetKeys(kind === "s" ? "s" : "m", y, l, now)) {
+    let b = L.F.get(key);
+    if (!b) L.F.set(key, (b = { o: new Set(), r: new Set() }));
+    (ok ? b.o : b.r).add(id);
+  }
+}
+
+export function dropFrom(L, id) {
+  L.M.delete(id);
+  L.S.delete(id);
+  for (const [name, s] of L.G) { s.delete(id); if (!s.size) L.G.delete(name); }
+  for (const [key, b] of L.B) { b.o.delete(id); b.r.delete(id); if (!b.o.size && !b.r.size) L.B.delete(key); }
+  for (const [key, b] of L.F) { b.o.delete(id); b.r.delete(id); if (!b.o.size && !b.r.size) L.F.delete(key); }
+}
+
+/** The plain values of the lists, each cut to its cap. Also trims the sets of `L` to what it returns. */
+export function listValues(L) {
+  const g = {};
+  for (const name of [...L.G.keys()].sort()) g[name] = [...L.G.get(name)].sort(newest).slice(0, GENRE_CAP);
+  const b = {}, cats = { m: L.M.size, s: L.S.size };
+  for (const key of [...L.B.keys()].sort()) {
+    const v = L.B.get(key);
+    const part = (s) => [...s].sort(newest).slice(0, CAP);
+    b[key] = [part(v.o), part(v.r)];
+    // the sets hold what the cut left out only until the next load: keep them as small as what is saved
+    v.o = new Set(b[key][0]);
+    v.r = new Set(b[key][1]);
+    const c = /^([^:/]+):[ms]$/.exec(key);
+    if (c && isCat(Number(c[1]))) cats[c[1]] = (cats[c[1]] || 0) + b[key][0].length + b[key][1].length;
+  }
+  const f = {};
+  for (const key of [...L.F.keys()].sort()) {
+    const v = L.F.get(key);
+    f[key] = [[...v.o].sort(newest).slice(0, CAP_F), [...v.r].sort(newest).slice(0, CAP_F)];
+    v.o = new Set(f[key][0]);
+    v.r = new Set(f[key][1]);
+  }
+  const gnames = [...L.G].filter(([n]) => !isCat(Number(n))).sort((a, c) => c[1].size - a[1].size || Number(a[0]) - Number(c[0])).slice(0, 40).map(([n]) => Number(n));
+  return { recentM: [...L.M].sort(newest), recentS: [...L.S].sort(newest), genres: g, buckets: b, cats, facets: f, gnames, titles: L.M.size + L.S.size };
+}
+
+/** The lists of rows `[i, k, g, ok, y, l]`, as `listValues` gives them. */
+export function buildLists(rows, now = Date.now()) {
+  const L = emptyLists();
+  for (const [i, k, g, ok, y, l] of rows) addTo(L, String(i), k === "s" ? "s" : "m", g, ok, y, l, now);
+  return listValues(L);
+}

@@ -37,7 +37,7 @@
 //
 // The native path (Kino 0.9.97+, kino.catalog.importFile, a schema-2 `index-v2.json` beside index.json): Kino downloads, checks,
 // decrypts, inflates, parses and writes each base part or chunk itself (one importFile per file; the step polls importStatus) and
-// returns a `summary` of [i, k, g, ok, y, l] per title (a chunk's [i] row: the title left), which listAdd/listDrop apply. A device
+// returns a `summary` of [i, k, g, ok, y, l] per title (a chunk's [i] row: the title left), which addTo/dropFrom apply. A device
 // that moves to it installs one fresh base. A file gone from the release or with a wrong hash marks the index owed (refreshDue).
 // Without importFile, or without index-v2, everything below is the v1 path, unchanged.
 //
@@ -48,7 +48,7 @@
 
 import { fetchIndex, fetchIndexV2, fetchFile, checkFile, openFile, FILE_TIMEOUT_MS } from "./release.js";
 import { titleRecords, titleRecord, chunkChanges, applyServers } from "./records.js";
-import { isCat, cleanHome, cleanLogos, CAP, CAP_F, genresOf, bucketKeys, facetKeys, newest } from "./lists.js";
+import { cleanHome, cleanLogos, addTo, dropFrom, listValues } from "./lists.js";
 
 export const K = {
   schema: "schema", baseId: "baseId", seq: "seq", index: "index", indexAt: "indexAt",
@@ -73,7 +73,6 @@ const MIN_FILE_MS = 3000; // the least time a download is given
 const SLICE = 100; // chunk titles read from kino.catalog at a time
 const SAVE_MS = 2000; // the lists and the cursor are written after the first group, then at most this often (and at the step's end)
 const REFRESH_MS = 6 * 3600 * 1000;
-const GENRE_CAP = 2000; // ids per genre in `genres` (a value is at most 2 MB, and a title now has up to 5 genres)
 const HOME_RETRY_MS = 60000;
 const HOME_TIMEOUT_MS = 4000; // the curated rows' own, small download
 const PIECE = 1500000; // characters per stash value (base64: bytes), under the 2 MB per value
@@ -204,64 +203,16 @@ function loadLists() {
   };
 }
 
-/** `ok`: the title has a server verified lately (its ids go in the ok part of each bucket). */
-function listAdd(L, id, kind, g, ok, y, l) {
-  (kind === "s" ? L.S : L.M).add(id);
-  for (const code of genresOf(g)) {
-    const name = String(code); // `genres` is keyed by the genre's code
-    let s = L.G.get(name);
-    if (!s) L.G.set(name, (s = new Set()));
-    s.add(id);
-  }
-  for (const key of bucketKeys(kind === "s" ? "s" : "m", g)) {
-    let b = L.B.get(key);
-    if (!b) L.B.set(key, (b = { o: new Set(), r: new Set() }));
-    (ok ? b.o : b.r).add(id);
-  }
-  for (const key of facetKeys(kind === "s" ? "s" : "m", y, l)) {
-    let b = L.F.get(key);
-    if (!b) L.F.set(key, (b = { o: new Set(), r: new Set() }));
-    (ok ? b.o : b.r).add(id);
-  }
-}
-
-function listDrop(L, id) {
-  L.M.delete(id);
-  L.S.delete(id);
-  for (const [name, s] of L.G) { s.delete(id); if (!s.size) L.G.delete(name); }
-  for (const [key, b] of L.B) { b.o.delete(id); b.r.delete(id); if (!b.o.size && !b.r.size) L.B.delete(key); }
-  for (const [key, b] of L.F) { b.o.delete(id); b.r.delete(id); if (!b.o.size && !b.r.size) L.F.delete(key); }
-}
-
 function saveLists(L) {
-  sSet(K.recentM, JSON.stringify([...L.M].sort(newest)));
-  sSet(K.recentS, JSON.stringify([...L.S].sort(newest)));
-  const g = {};
-  for (const name of [...L.G.keys()].sort()) g[name] = [...L.G.get(name)].sort(newest).slice(0, GENRE_CAP);
-  sSet(K.genres, JSON.stringify(g));
-  const b = {}, cats = { m: L.M.size, s: L.S.size };
-  for (const key of [...L.B.keys()].sort()) {
-    const v = L.B.get(key);
-    const part = (s) => [...s].sort(newest).slice(0, CAP);
-    b[key] = [part(v.o), part(v.r)];
-    // the sets hold what the cut left out only until the next load: keep them as small as what is saved
-    v.o = new Set(b[key][0]);
-    v.r = new Set(b[key][1]);
-    const c = /^([^:/]+):[ms]$/.exec(key);
-    if (c && isCat(Number(c[1]))) cats[c[1]] = (cats[c[1]] || 0) + b[key][0].length + b[key][1].length;
-  }
-  sSet(K.buckets, JSON.stringify(b));
-  const f = {};
-  for (const key of [...L.F.keys()].sort()) {
-    const v = L.F.get(key);
-    f[key] = [[...v.o].sort(newest).slice(0, CAP_F), [...v.r].sort(newest).slice(0, CAP_F)];
-    v.o = new Set(f[key][0]);
-    v.r = new Set(f[key][1]);
-  }
-  sSet(K.facets, JSON.stringify(f));
-  sSet(K.gnames, JSON.stringify([...L.G].filter(([n]) => !isCat(Number(n))).sort((a, c) => c[1].size - a[1].size || Number(a[0]) - Number(c[0])).slice(0, 40).map(([n]) => Number(n))));
-  sSet(K.cats, JSON.stringify(cats));
-  sSet(K.titles, L.M.size + L.S.size);
+  const v = listValues(L);
+  sSet(K.recentM, JSON.stringify(v.recentM));
+  sSet(K.recentS, JSON.stringify(v.recentS));
+  sSet(K.genres, JSON.stringify(v.genres));
+  sSet(K.buckets, JSON.stringify(v.buckets));
+  sSet(K.facets, JSON.stringify(v.facets));
+  sSet(K.gnames, JSON.stringify(v.gnames));
+  sSet(K.cats, JSON.stringify(v.cats));
+  sSet(K.titles, v.titles);
 }
 
 function tally(dropped, skipped) {
@@ -451,7 +402,7 @@ async function importStep(ix, o) {
       for (let a = 0; a < records.length; a += o.batch) { await upsert(records.slice(a, a + o.batch)); n++; o.m.calls++; }
       o.m.upsert += Date.now() - u0;
       o.m.records += records.length;
-      for (const t of added) listAdd(L, String(t.i), t.k === "s" ? "s" : "m", t.g, t.ok, t.y, t.l);
+      for (const t of added) addTo(L, String(t.i), t.k === "s" ? "s" : "m", t.g, t.ok, t.y, t.l);
       cursor = j;
       unsaved.dropped += stats.dropped || 0;
       unsaved.skipped += stats.skipped || 0;
@@ -475,15 +426,15 @@ const BACKOFF_MS = 5000; // a failed import waits this, doubling per failure up 
 const BACKOFF_MAX_MS = 300000;
 const BUSY_MS = 3000;
 
-/** Applies an import's summary, `[i, k, g, ok, y, l]` per title (listAdd's arguments), to the lists. */
+/** Applies an import's summary, `[i, k, g, ok, y, l]` per title (addTo's arguments), to the lists. */
 function applySummary(summary, drop) {
   const L = loadLists();
   for (const t of Array.isArray(summary) ? summary : []) {
     if (!Array.isArray(t)) continue;
     const id = String(t[0]);
-    if (drop) listDrop(L, id);
+    if (drop) dropFrom(L, id);
     if (t.length === 1) continue; // a chunk's [i] row: the title left the catalog
-    listAdd(L, id, t[1] === "s" ? "s" : "m", t[2], t[3], t[4], t[5]);
+    addTo(L, id, t[1] === "s" ? "s" : "m", t[2], t[3], t[4], t[5]);
   }
   saveLists(L);
 }
@@ -712,8 +663,8 @@ async function chunkStep(ix, c, o) {
       for (const rid of gone) pend.delete(rid);
       for (const t of group) {
         if (t.skip) continue;
-        listDrop(L, t.id);
-        if (t.kind) listAdd(L, t.id, t.kind, t.g, t.ok, t.y, t.l);
+        dropFrom(L, t.id);
+        if (t.kind) addTo(L, t.id, t.kind, t.g, t.ok, t.y, t.l);
       }
       // a live copy that arrives for a title hidden on this phone (every copy failed) gives it another chance
       unhide(group.filter((t) => !t.skip && (serversOf.get(t.id) || []).some((x) => x.alive)).map((t) => t.id));
