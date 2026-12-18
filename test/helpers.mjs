@@ -14,6 +14,13 @@ export function seal(doc) {
   return { body, iv: iv.toString("hex"), sha256: createHash("sha256").update(body).digest("hex") };
 }
 
+/** One title's file as the publisher seals it: iv + ciphertext + tag, no hash (the index does not list it). */
+export function sealTitle(doc) {
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", KEY, iv);
+  return Buffer.concat([iv, c.update(gzipSync(JSON.stringify(doc))), c.final(), c.getAuthTag()]);
+}
+
 /** A release in memory: its files by name, its index, and how many times each name was fetched. */
 export function release() {
   const files = new Map();

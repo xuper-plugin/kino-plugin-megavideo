@@ -1,6 +1,10 @@
 // Reading the catalog release (README "The catalog", "Sealed files"): index.json plain, every other file
 // sha256-checked, AES-256-GCM decrypted and gunzipped. Uses the global `kino`. The key is never stored or logged.
 
+/** Where the publisher's files live (README "The catalog"): raw first, the Release second. */
+export const RAW = "https://raw.githubusercontent.com/xuper-plugin/megavideo-data/main/";
+export const REL = "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/";
+
 export const INDEX_URL = "https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/index.json";
 
 function fail(code, message) {
