@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { ensureTitle, titlePath } from "../src/catalog/titlefile.js";
-import { RAW } from "../src/catalog/release.js";
+import { RAW, REL } from "../src/catalog/release.js";
 import { key, sealTitle } from "./helpers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -29,13 +29,14 @@ function file(id, { sv = 1, blocks = 1, kind = "s", i = id } = {}) {
 }
 
 /** A kino whose raw host serves `files` (id -> sealed bytes); `hits` counts requests. */
-function setup(files = {}) {
+function setup(files = {}, { hang = null } = {}) {
   const hits = [];
-  const fetchImpl = async (url) => {
+  const fetchImpl = async (url, init) => {
     hits.push(String(url));
+    if (hang && String(url).startsWith(hang)) await new Promise((_, no) => init && init.signal && init.signal.addEventListener("abort", () => no(new Error("timeout"))));
     await new Promise((r) => setImmediate(r));
     const m = /\/t\/\d\d\/(\d+)\.enc$/.exec(String(url));
-    const body = m && String(url).startsWith(RAW) ? files[m[1]] : null;
+    const body = m ? files[m[1]] : null;
     return body ? new Response(body, { status: 200 }) : new Response("no", { status: 404 });
   };
   const { kino } = createKino(manifest, { fetchImpl, storageFile: join(tmpdir(), `tf-${Math.random().toString(36).slice(2)}.json`) });
@@ -96,7 +97,8 @@ test("a local t: that is newer keeps its data, and its count covers the file's b
 });
 
 test("an old raw copy is used and stays not fresh; no second request for 10 minutes", async () => {
-  const { kino: k, hits } = setup({ 9: sealTitle(file("9", { sv: 3 })) });
+  const files = { 9: sealTitle(file("9", { sv: 3 })) };
+  const { kino: k, hits } = setup(files);
   await k.catalog.upsert([rec("t:9", { k: "s", t: "Title 9", eb: 1, sv: 5 }, "Title 9")]);
   assert.equal(await ensureTitle("9", OPT), "updated");
   assert.equal((await k.catalog.get(["e:9:0"]))[0].data.sv, 3); // its own sv, below the index's
@@ -105,6 +107,7 @@ test("an old raw copy is used and stays not fresh; no second request for 10 minu
   assert.equal(hits.length, 1);
   const real = Date.now;
   Date.now = () => real() + 11 * 60000;
+  files[9] = sealTitle(file("9", { sv: 5 })); // raw caught up
   try { assert.equal(await ensureTitle("9", OPT), "updated"); } finally { Date.now = real; }
   assert.equal(hits.length, 2);
 });
@@ -137,4 +140,43 @@ test("two calls at once make one request", async () => {
   const [a, b] = await Promise.all([ensureTitle("41", OPT), ensureTitle("41", OPT)]);
   assert.deepEqual([a, b], ["updated", "updated"]);
   assert.equal(hits.length, 1);
+});
+
+test("a failed download sets no floor: the next call downloads at once", async () => {
+  const files = {};
+  const { hits } = setup(files);
+  assert.equal(await ensureTitle("51", OPT), "missing");
+  files[51] = sealTitle(file("51"));
+  assert.equal(await ensureTitle("51", OPT), "updated");
+  assert.equal(hits.length, 2);
+});
+
+test("a file not newer than the stored blocks writes nothing: fresh when fresh, else kept", async () => {
+  const { kino: k0, hits } = setup({ 52: sealTitle(file("52", { sv: 4 })), 53: sealTitle(file("53", { sv: 3 })) });
+  let writes = 0;
+  const k = { ...k0, catalog: { ...k0.catalog, upsert: (x) => (writes++, k0.catalog.upsert(x)), remove: (x) => (writes++, k0.catalog.remove(x)) } };
+  globalThis.kino = k;
+  assert.equal(await ensureTitle("52", OPT), "updated");
+  const real = Date.now;
+  Date.now = () => real() + 11 * 60000;
+  try {
+    writes = 0;
+    assert.equal(await ensureTitle("52", { ...OPT, force: true }), "fresh");
+    assert.equal(hits.length, 2);
+    assert.equal(writes, 0);
+    await k.catalog.upsert([rec("t:53", { k: "s", t: "Title 53", eb: 1, sv: 7 }, "Title 53"), rec("e:53:0", { "1.1": [server(9)], sv: 5 })]);
+    const before = await k.catalog.get(["e:53:0"]);
+    writes = 0;
+    assert.equal(await ensureTitle("53", OPT), "kept");
+    assert.equal(writes, 0);
+    assert.deepEqual(await k.catalog.get(["e:53:0"]), before);
+  } finally { Date.now = real; }
+});
+
+test("a host that hangs does not use up the time of the next one", async () => {
+  const { hits } = setup({ 54: sealTitle(file("54")) }, { hang: RAW });
+  const t0 = Date.now();
+  assert.equal(await ensureTitle("54", { ...OPT, timeoutMs: 2000, hosts: [RAW, REL] }), "updated");
+  assert.ok(Date.now() - t0 < 2000);
+  assert.deepEqual(hits.map((h) => h.slice(0, 20)), [RAW.slice(0, 20), REL.slice(0, 20)]);
 });

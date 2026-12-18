@@ -39,20 +39,22 @@ async function local(id) {
   const t = rows.find((r) => r.id === `t:${id}`) || null;
   const b0 = rows.find((r) => r.id !== `t:${id}`) || null;
   const sv = b0 && b0.data && b0.data.sv;
-  return { t, have: !!b0, fresh: !!(t && typeof sv === "number" && num(t.data && t.data.sv) <= sv) };
+  return { t, have: !!b0, sv: typeof sv === "number" ? sv : null, fresh: !!(t && typeof sv === "number" && num(t.data && t.data.sv) <= sv) };
 }
 
-async function run(id, path, { force, timeoutMs = FILE_TIMEOUT_MS, key }) {
+async function run(id, path, { force, timeoutMs = FILE_TIMEOUT_MS, key, hosts = TITLE_HOSTS }) {
   let st;
   try { st = await local(id); } catch { return "missing"; }
   if (!force && st.fresh) return "fresh";
   const now = Date.now(), last = tried.get(id);
   // either direction: a clock that jumped must not lock a title out
   if (last !== undefined && Math.abs(now - last) < FLOOR_MS) return st.have ? "kept" : "missing";
-  tried.set(id, now);
   try {
-    const doc = await download(id, path, timeoutMs, key);
-    if (!doc) return st.have ? "kept" : "missing";
+    const doc = await download(id, path, timeoutMs, key, hosts);
+    if (!doc) return st.have ? "kept" : "missing"; // a failed download sets no floor
+    tried.set(id, now);
+    // raw can serve a previous copy: never replace newer blocks with older ones
+    if (st.sv !== null && doc.sv <= st.sv) return st.fresh ? "fresh" : "kept";
     await store(id, doc, st);
     return "updated";
   } catch {
@@ -61,13 +63,13 @@ async function run(id, path, { force, timeoutMs = FILE_TIMEOUT_MS, key }) {
 }
 
 /** The checked file of the first host that gives a valid one, or null. timeoutMs is for all hosts together. */
-async function download(id, path, timeoutMs, key) {
+async function download(id, path, timeoutMs, key, hosts) {
   const end = Date.now() + Math.min(timeoutMs, FILE_TIMEOUT_MS);
-  for (const host of TITLE_HOSTS) {
+  for (let h = 0; h < hosts.length; h++) {
     const left = Math.ceil(end - Date.now());
     if (left < 1) break;
-    try {
-      const r = await kino.fetch(host + path, { timeoutMs: left });
+    try { // a slow host gets only its share, so the next one still has time
+      const r = await kino.fetch(hosts[h] + path, { timeoutMs: Math.max(1, Math.floor(left / (hosts.length - h))) });
       if (r.ok) return check(id, unseal(await r.base64(), key));
     } catch { /* the next host */ }
   }

@@ -125,11 +125,11 @@ test("buildLists gives what sync stores for the same titles", () => {
 - Produces:
   - `titlePath(id: string): string | null`: `"t/07/107.enc"`; null unless `id` is 1 to 15 digits
   - `ensureTitle(id, { force?: boolean, timeoutMs?: number, key?: string }): Promise<"fresh" | "updated" | "kept" | "missing">`. Never throws. `fresh`: nothing to do; `updated`: new blocks stored; `kept`: not current, but local blocks exist; `missing`: no blocks at all
-- Freshness: block 0 exists, has `sv`, and `t.sv <= block0.sv`. A block 0 without `sv` (an older install) is never fresh, and it is what `kept` falls back to.
+- Freshness: block 0 exists, has `sv`, and `t.sv <= block0.sv`. A block 0 without `sv` (an older install) is never fresh, and it is what `kept` falls back to. A file whose `sv` is not greater than the stored block 0's `sv` writes nothing (raw can serve a previous copy): `fresh` if the title is fresh by the index, else `kept`; so `updated` always means new links, with or without `force`.
 - Download: each host in `TITLE_HOSTS` in order (raw; Task 0 Step 4 adds the second one). The first 16 base64 characters are the iv. `doc.i` must equal `id` and `doc.v` must be 1; anything else counts as a failed download.
 - Write: one upsert of the file's records (in batches of 500), then remove the title's blocks past the new count. The file's `t:` is written only when there is no local `t:` or `doc.sv > t.sv`.
 - A file whose `sv` is below the index's is stored with its own `sv`, so it stays not fresh.
-- Floor: an in-memory `Map` of id to last try; inside 10 minutes there is no new download, with or without `force`. Concurrent calls for one id share one promise.
+- Floor: an in-memory `Map` of id to the last time a host gave a valid file (a failed download sets none); inside 10 minutes there is no new download, with or without `force`. With several hosts left, each gets at most the time left divided by the hosts left. Concurrent calls for one id share one promise.
 
 - [ ] **Step 1: Write the failing tests**, one per name:
   - `"first open: downloads the file, stores its blocks, then is fresh with no request"`: `"updated"`, then `"fresh"`; one fetch
