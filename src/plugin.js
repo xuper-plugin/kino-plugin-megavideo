@@ -21,6 +21,7 @@ import { wordmark, WORDMARK_ASPECT } from "./ui/brand.js";
 import { cleanBytes, saveDescriptor, readBytes } from "./bytes.js";
 import { isSupporter, enter, paywallView, KOFI, CAFECITO } from "./paywall.js";
 import { makeStandardScreen } from "./std/index.js";
+import { tgOpen, tgPlainHome, tgDecorate, tgHandle } from "./telegram.js";
 import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
 import { caps } from "./ui/caps.js";
@@ -683,7 +684,10 @@ export async function screen(arg) {
     if (state.syncFailed) return gateView(state, device, "failed");
   }
   const inExplore = c.route && c.route.name === "explore" && (!c.installed || c.installed[RESOLVER_REPO]) && !state.syncing && !state.syncFailed;
-  const tree = inExplore ? await exView(c) : await catalogView(c, settings);
+  const drawn = inExplore ? await exView(c) : await catalogView(c, settings);
+  // Telegram (owner's switch, src/telegram.js): the floating button and the welcome pop-up on the home section only
+  const onHome = !inExplore && !settings && !!(c.installed && c.installed[RESOLVER_REPO]) && (isSection(state.section) ? state.section : "home") === "home";
+  const tree = onHome ? tgDecorate(drawn, c) : drawn;
   // A usable catalog with changes still to apply: the rows are on show and a timer applies them, one step at a time. It runs on
   // Explorar and Settings too: the import must not pause there.
   if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && tree && typeof tree === "object") {
@@ -787,7 +791,9 @@ export async function screenEvent(ev) {
         return { go: { url: { href: name === "pwKofi" ? KOFI : CAFECITO, title: "MegaVideo" } } };
       case "pwEnter": // no payment required (owner's decision, 2026-12-02): the welcome is only an invitation
         if (!isSupporter()) enter();
-        return screenEvent({ ...ev, name: "open" });
+        return screenEvent({ ...ev, name: "open", tgAfterPaywall: true }); // the Telegram welcome waits for a later opening
+      case "tgJoin": // the Telegram welcome's picture or Join
+        return tgHandle(ev);
       case PIN_YES:
       case PIN_NO: { // the "add MegaVideo to your home screen" card (home, phone): asked once; Add pins Kino's launcher shortcut
         try { kino.storage.set("pin1", "1"); } catch { /* no storage: the card stays */ }
@@ -802,10 +808,14 @@ export async function screenEvent(ev) {
       case "open": {
         if (!isSupporter()) return { state: { ready: true }, focus: "pwEnter" }; // the welcome: the TV opens on Ingresar, not on the Close
         // No catalog (or an import in flight) and no Home to draw (not even famili's): the gate prepares it, with no tap needed.
-        if (!status().usable && !(await fetchPreHome())) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
         // A catalog the person can already use (even with the base still coming in): its rows at once, all local; the catchUp
         // timer reads the index, takes in changes and finishes the import.
-        return ready(ev, { syncing: false, catchUp: true, ...importFlags() });
+        const opened = !status().usable && !(await fetchPreHome()) ? { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } }
+          : ready(ev, { syncing: false, catchUp: true, ...importFlags() });
+        // The owner's Telegram switch (the home's floating button); its welcome only over the drawn home, on a plain opening, never
+        // in the one that just passed the paywall (the paywall goes first) nor under the resolver or catalog gate.
+        const drawnHome = !opened.state.syncing && !!(ev.installed && ev.installed[RESOLVER_REPO]);
+        return tgOpen(opened, ev, { id: "megavideo", allowWelcome: drawnHome && !ev.tgAfterPaywall && tgPlainHome(ev) });
       }
       case "refreshCatalog": // the Reload button: the person picks what it does
         if (!status().usable) return { toast: { text: "El catálogo todavía se está preparando.", textEn: "The catalog is still being prepared.", role: "info" } };

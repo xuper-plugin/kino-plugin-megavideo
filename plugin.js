@@ -48,9 +48,9 @@ async function fetchIndexV3({ timeoutMs = INDEX_TIMEOUT_MS } = {}) {
   }
   return null;
 }
-async function fetchFile(file, { timeoutMs = FILE_TIMEOUT_MS, host = 0 } = {}) {
+async function fetchFile(file, { timeoutMs = FILE_TIMEOUT_MS, host: host2 = 0 } = {}) {
   const t2 = { timeoutMs: Math.min(FILE_TIMEOUT_MS, timeoutMs) };
-  const r = file.url ? await fetchRelease(file.url, t2) : await kino.fetch(HOSTS[host % HOSTS.length] + file.name, t2);
+  const r = file.url ? await fetchRelease(file.url, t2) : await kino.fetch(HOSTS[host2 % HOSTS.length] + file.name, t2);
   if (!r.ok) throw Object.assign(fail("download_failed", "download_failed " + r.status), { status: r.status });
   return r.base64();
 }
@@ -2371,7 +2371,7 @@ var MAX = 160;
 var CONCURRENCY = 3;
 var OVERVIEW_MAX = 160;
 var HTTPS2 = /^https:\/\//;
-function makeMetaCache({ kino: kino2, key: KEY2 = DEFAULT_KEY, titleOf: titleOf3 = (c) => c.title, typeOf = (c) => c.kind === "series" ? "series" : "movie", tmdbPictures = false, clock = { now: () => Date.now() } }) {
+function makeMetaCache({ kino: kino2, key: KEY3 = DEFAULT_KEY, titleOf: titleOf3 = (c) => c.title, typeOf = (c) => c.kind === "series" ? "series" : "movie", tmdbPictures = false, clock = { now: () => Date.now() } }) {
   const usable = () => {
     try {
       return typeof kino2.meta === "function" && kino2.meta.byTitle === true;
@@ -2383,7 +2383,7 @@ function makeMetaCache({ kino: kino2, key: KEY2 = DEFAULT_KEY, titleOf: titleOf3
   function read2() {
     if (book) return book;
     try {
-      const o = JSON.parse(kino2.storage.get(KEY2) || "null");
+      const o = JSON.parse(kino2.storage.get(KEY3) || "null");
       book = o && typeof o === "object" && !Array.isArray(o) ? o : {};
     } catch (_) {
       book = {};
@@ -2394,7 +2394,7 @@ function makeMetaCache({ kino: kino2, key: KEY2 = DEFAULT_KEY, titleOf: titleOf3
     try {
       const ids = Object.keys(book);
       if (ids.length > MAX) for (const id of ids.slice(0, ids.length - MAX)) delete book[id];
-      kino2.storage.set(KEY2, JSON.stringify(book));
+      kino2.storage.set(KEY3, JSON.stringify(book));
     } catch (_) {
     }
   }
@@ -2845,6 +2845,162 @@ function makeStandardScreen({ kino: kino2, name, nameEn, nameStyle = null, logo 
   return { screen: screen2, screenEvent: screenEvent2, notePlayed };
 }
 
+// src/telegram.js
+var CONFIG_URL = "https://raw.githubusercontent.com/xuper-plugin/kino-assets/main/config.json";
+var TG_URL = "https://t.me/Kinoapptv";
+var IMG_TV = "https://raw.githubusercontent.com/xuper-plugin/kino-assets/main/telegram/welcome-tv.jpg";
+var IMG_PHONE = "https://raw.githubusercontent.com/xuper-plugin/kino-assets/main/telegram/welcome-phone.jpg";
+var KEY = "tgWelcome";
+var CFG_KEY = "tgConfig";
+var CFG_TTL_MS = 15 * 60 * 1e3;
+var CFG_TIMEOUT_MS = 4e3;
+var TG_POPUP = "tgWelcome";
+var host = (k) => k || globalThis.kino;
+var isHttps = (s) => typeof s === "string" && s.length <= 2048 && /^https:\/\/[^\s/]+\.[^\s/]+\/\S*$/.test(s);
+var isTgUrl = (s) => isHttps(s) && (s.startsWith("https://t.me/") || s.startsWith("https://telegram.me/"));
+function tgParse(t2) {
+  if (!t2 || typeof t2 !== "object" || Array.isArray(t2)) return null;
+  if (!isTgUrl(t2.url) || !isHttps(t2.imageTv) || !isHttps(t2.imagePhone)) return null;
+  if (!Number.isInteger(t2.welcomeVersion) || t2.welcomeVersion < 1) return null;
+  const exclude = t2.exclude === void 0 ? [] : t2.exclude;
+  if (!Array.isArray(exclude) || !exclude.every((x) => typeof x === "string")) return null;
+  return {
+    enabled: t2.enabled === true,
+    welcome: t2.welcome === true,
+    button: t2.button === true,
+    welcomeVersion: t2.welcomeVersion,
+    url: t2.url,
+    imageTv: t2.imageTv,
+    imagePhone: t2.imagePhone,
+    exclude
+  };
+}
+var readCache = (k) => {
+  try {
+    const o = JSON.parse(host(k).storage.get(CFG_KEY) || "null");
+    return o && typeof o === "object" && Number.isFinite(o.at) ? o : null;
+  } catch (_) {
+    return null;
+  }
+};
+async function tgLoad(k) {
+  const now = Date.now();
+  const kept = readCache(k);
+  if (kept && now - kept.at >= 0 && now - kept.at < CFG_TTL_MS) return tgParse(kept.cfg);
+  try {
+    const r = await host(k).fetch(CONFIG_URL, { timeoutMs: CFG_TIMEOUT_MS });
+    if (!r || !r.ok) throw new Error("config " + (r && r.status));
+    let o = null;
+    try {
+      o = JSON.parse(await r.text());
+    } catch (_) {
+      o = null;
+    }
+    const cfg2 = tgParse(o && o.telegram);
+    try {
+      host(k).storage.set(CFG_KEY, JSON.stringify({ at: now, cfg: cfg2 }));
+    } catch (_) {
+    }
+    return cfg2;
+  } catch (_) {
+    const cfg2 = kept ? tgParse(kept.cfg) : null;
+    try {
+      host(k).storage.set(CFG_KEY, JSON.stringify({ at: now, cfg: cfg2 }));
+    } catch (_2) {
+    }
+    return cfg2;
+  }
+}
+function tgShouldWelcome(cfg2, k) {
+  if (!cfg2) return false;
+  try {
+    const o = JSON.parse(host(k).storage.get(KEY) || "null");
+    const v = o && Number.isInteger(o.v) ? o.v : o ? 0 : -1;
+    return v < cfg2.welcomeVersion;
+  } catch (_) {
+    return false;
+  }
+}
+function tgMarkWelcomed(v, k) {
+  try {
+    host(k).storage.set(KEY, JSON.stringify({ at: Date.now(), v }));
+  } catch (_) {
+  }
+}
+function tgPlainHome(ev) {
+  const r = ev && ev.route;
+  return !r || (r.name == null || r.name === "main") && !(r.args && typeof r.args === "object" && Object.keys(r.args).length);
+}
+async function tgOpen(answer, ev, { id, allowWelcome = true, kino: k } = {}) {
+  const base = answer && typeof answer === "object" ? answer : {};
+  let tg = null;
+  let open = false;
+  try {
+    const cfg2 = typeof id === "string" && id ? await tgLoad(k) : null;
+    if (cfg2 && cfg2.enabled && !cfg2.exclude.includes(id)) {
+      open = !!allowWelcome && cfg2.welcome && tgShouldWelcome(cfg2, k);
+      if (open) tgMarkWelcomed(cfg2.welcomeVersion, k);
+      const tv = !!ev && ev.device === "tv";
+      tg = { fab: cfg2.button, welcome: open, url: cfg2.url, img: tv ? cfg2.imageTv : cfg2.imagePhone };
+    }
+  } catch (_) {
+    tg = null;
+    open = false;
+  }
+  return { ...base, state: { ...base.state || {}, tg }, ...open ? { ui: [...base.ui || [], { open: TG_POPUP }] } : {} };
+}
+var tgOf = (ctx) => {
+  const t2 = ctx && ctx.state && ctx.state.tg;
+  return t2 && typeof t2 === "object" && isTgUrl(t2.url) && isHttps(t2.img) ? t2 : null;
+};
+var goUrl = (url) => ({ go: { url: { href: url, title: "Telegram" } } });
+function tgWelcomePopup(ctx) {
+  const tv = !!ctx && ctx.device === "tv";
+  const t2 = tgOf(ctx);
+  const image = {
+    type: "Image",
+    key: "tgWelcomeImage",
+    url: t2 ? t2.img : tv ? IMG_TV : IMG_PHONE,
+    aspect: tv ? "16:9" : "3:4",
+    fit: "contain",
+    alt: "\xDAnete a Kino en Telegram",
+    altEn: "Join Kino on Telegram"
+  };
+  const close = { label: "Cerrar", labelEn: "Close", variant: tv ? "primary" : "text" };
+  return {
+    type: "AlertDialog",
+    key: TG_POPUP,
+    // On a TV the picture's QR is scanned with the phone: nothing to press but Close (its first focus).
+    children: [tv ? image : { type: "Card", key: "tgWelcomeCard", flush: true, onTap: "tgJoin", children: [image] }],
+    buttons: tv ? [close] : [{ label: "Unirme", labelEn: "Join", event: "tgJoin", variant: "primary" }, close]
+  };
+}
+function tgFab(ctx) {
+  const t2 = tgOf(ctx);
+  return { type: "FloatingActionButton", key: "tgFab", icon: "send", labelText: "Telegram", labelTextEn: "Telegram", onPressed: goUrl(t2 ? t2.url : TG_URL) };
+}
+function tgHandle(event) {
+  const name = event && (event.name != null ? event.name : event.event);
+  if (name !== "tgJoin") return null;
+  const t2 = tgOf(event);
+  return t2 ? { ...goUrl(t2.url), ui: [{ close: TG_POPUP }] } : null;
+}
+function tgDecorate(tree, ctx) {
+  const t2 = tgOf(ctx);
+  if (!t2 || !t2.fab && !t2.welcome || !tree || typeof tree !== "object") return tree;
+  const popup = t2.welcome ? [tgWelcomePopup(ctx)] : [];
+  if (tree.type !== "Scaffold") {
+    if (Array.isArray(tree.children)) {
+      const fab = t2.fab && !tree.children.some((n) => n && n.type === "FloatingActionButton") ? [tgFab(ctx)] : [];
+      return { ...tree, children: [...tree.children, ...fab, ...popup] };
+    }
+    return tgDecorate({ type: "Scaffold", body: tree }, ctx);
+  }
+  const b = tree.body;
+  const body = !popup.length ? b : b && Array.isArray(b.children) ? { ...b, children: [...b.children, ...popup] } : { type: "Column", key: "tgBody", children: [...b ? [{ ...b, flex: 1 }] : [], ...popup] };
+  return { ...tree, ...t2.fab && !tree.floatingActionButton ? { floatingActionButton: tgFab(ctx) } : {}, ...body ? { body } : {} };
+}
+
 // src/logo.js
 var LOGO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAMAAADVRocKAAABgFBMVEWgXpTUpFXWpY3o1J25kUq5jGNhJV+rh0l0bWCZZ2BwYy3bx8gwAziaN7C7oaWqqlX//3+seD2hfkOYZiMyCkONcDnewGa+kTuHNGpJGjnQplaUczj/f3+Ic0////97U2Gogz6/vz/WvsF9YzQcHFWgNMAqKirCfZRHPydGBXL+/fxYCYh5EqiVGceHFrdlDZRrEZcAAADTp1T85ZQ2AGnpxnCMRmjWtVrIl0lzCqv86qmrdzL02IyFVBsxAVPz6NKPXCW3hjf+867WqVaodzGYZSbktlXbtm3SpleTWG2LSFRqN1DRqWmSV09MFlNpJm9XFHCveFCxh5Hku2uteG98SGisdorr2K+XZG6laHHGmk5cEIeIOmznyIzHmGu5h0lzNmv8+M/Ckj5zRVSiay+naIdXJlCIC8LbxKz31Hm3l5P/qlXauo15JIqTdkaCDLrp2sn//wDz7OOKN422Y6eEJZajalHSuKvJqKiNKanOp4iyikbAjDyyhDlCCFKqVVXEVFprAAAAgHRSTlP/7f//pfL/Ywv/Ev////8DAhNV/f9i/////62dAhkB/5oE/1oG/wb/IP//////////APr+//7///3//v3+/f///v79sN7+//7Y////+/////////7////////U///+//3///7//v/////+/wP//y7//wH///////////+L/tT/A6uskmgAAAtxSURBVHjatZqJY5rYFsaJW7am022m05k3+7wF8MkiRBCC4jy1Cu5mNxpjmiZp9kz2Nv3X37ksV1DTmabtaYzIvff7nQ0wBYLDNvEIXk9uwhJ/p5mW3T2+Er558jvHvZnoqxJ46w3HHdxIvLijxu9rqroj8is3B5bYAOD4R+4gNKiedCxztyU9ZkOAETrgfjz2A/7BceO8aKmrYj5xT8u7Cvw4ZNsLeM9NhBo7aOybDSVdBJv9SGu1Wt8Wi+mnz79BDLURmgBRDHjPHaw00EBCL7XOYrH/3tNisbNWSc9bQaxMoLTYgAnuhxUxrsZFvXQWg1mufYwyXhM7S+uW2MoP3JQNOH40AfrxOJ9tRaP3kfczotFWNgFyEMObYwvwhgtZ+mlW9ujfGxCLyftpHhFCqFsJ7ituvIH0S1HZG8DHErwr5ahFyI+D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";
 var LOGO_ASPECT = "1:1";
@@ -3026,7 +3182,7 @@ function menuView(ctx) {
 }
 
 // src/data/home.js
-var KEY = "ui1:home";
+var KEY2 = "ui1:home";
 var MAX_AGE_MS = 10 * 60 * 1e3;
 var limits = { maxChars: 9e5 };
 var CURATED = /* @__PURE__ */ new Set(["home.1", "home.2", "home.3", "home.4", "home.5"]);
@@ -3050,7 +3206,7 @@ var seenAt = () => {
 };
 function readHome2() {
   if (memo) return memo;
-  const d = stored(KEY, null);
+  const d = stored(KEY2, null);
   if (d && Array.isArray(d.rows) && Array.isArray(d.fresh)) memo = d;
   return memo;
 }
@@ -3184,7 +3340,7 @@ function keep(data) {
     let text = JSON.stringify(data);
     if (text.length > limits.maxChars) text = JSON.stringify(trimmed(data, data.rows.filter((r) => !/^sec[.]/.test(r.id))));
     if (text.length > limits.maxChars) text = JSON.stringify(trimmed(data, data.rows.filter((r) => !/^sec[.]/.test(r.id)).slice(0, 6)));
-    if (text.length <= limits.maxChars) kino.storage.set(KEY, text);
+    if (text.length <= limits.maxChars) kino.storage.set(KEY2, text);
   } catch {
   }
 }
@@ -3550,8 +3706,8 @@ async function episodes(ref) {
 }
 var HOST_LABEL = /^[a-z0-9-]+$/i;
 var SECOND_LEVEL = /^(co|com|net|org|gov|gob|edu|ac|ne|or|go|nom|ltd|plc)$/;
-function hostName(host) {
-  const labels = String(host || "").toLowerCase().replace(/^www\./, "").split(".").filter((x) => HOST_LABEL.test(x));
+function hostName(host2) {
+  const labels = String(host2 || "").toLowerCase().replace(/^www\./, "").split(".").filter((x) => HOST_LABEL.test(x));
   let at = labels.length - 2;
   if (labels.length >= 3 && labels[labels.length - 1].length === 2 && SECOND_LEVEL.test(labels[labels.length - 2])) at--;
   const name = at >= 0 ? labels[at] : labels[0] || "";
@@ -3584,9 +3740,9 @@ function ranked(list) {
     hs = hostScores();
   } catch {
   }
-  const host = (sv) => typeof hs[sv[5]] === "number" ? hs[sv[5]] : 0.5;
+  const host2 = (sv) => typeof hs[sv[5]] === "number" ? hs[sv[5]] : 0.5;
   const lang = (sv) => ({ L: 3, E: 2, S: 1 })[sv[1]] || 0;
-  return list.map((sv, at) => ({ sv, at })).sort((a, b) => Number(b.sv[1] === pref) - Number(a.sv[1] === pref) || lang(b.sv) - lang(a.sv) || speed(b.sv) - speed(a.sv) || host(b.sv) - host(a.sv) || (b.sv[2] || 0) - (a.sv[2] || 0) || a.at - b.at).map((x) => x.sv);
+  return list.map((sv, at) => ({ sv, at })).sort((a, b) => Number(b.sv[1] === pref) - Number(a.sv[1] === pref) || lang(b.sv) - lang(a.sv) || speed(b.sv) - speed(a.sv) || host2(b.sv) - host2(a.sv) || (b.sv[2] || 0) - (a.sv[2] || 0) || a.at - b.at).map((x) => x.sv);
 }
 async function serversOf(id, kind, key) {
   let m = await titleOf2(id, kind);
@@ -3839,7 +3995,9 @@ async function screen(arg) {
     if (state.syncFailed) return gateView2(state, device, "failed");
   }
   const inExplore = c.route && c.route.name === "explore" && (!c.installed || c.installed[RESOLVER_REPO]) && !state.syncing && !state.syncFailed;
-  const tree = inExplore ? await exView(c) : await catalogView(c, settings);
+  const drawn = inExplore ? await exView(c) : await catalogView(c, settings);
+  const onHome = !inExplore && !settings && !!(c.installed && c.installed[RESOLVER_REPO]) && (isSection(state.section) ? state.section : "home") === "home";
+  const tree = onHome ? tgDecorate(drawn, c) : drawn;
   if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && tree && typeof tree === "object") {
     const own = { ms: state.importing ? 1e3 : CATCHUP_MS, event: "catchUp", ...caps(c).steadyTimers ? { steady: true } : {} };
     const std2 = tree.every ? Array.isArray(tree.every) ? tree.every : [tree.every] : [];
@@ -3948,7 +4106,9 @@ async function screenEvent(ev) {
         return { go: { url: { href: name === "pwKofi" ? KOFI : CAFECITO, title: "MegaVideo" } } };
       case "pwEnter":
         if (!isSupporter()) enter();
-        return screenEvent({ ...ev, name: "open" });
+        return screenEvent({ ...ev, name: "open", tgAfterPaywall: true });
+      case "tgJoin":
+        return tgHandle(ev);
       case PIN_YES:
       case PIN_NO: {
         try {
@@ -3965,8 +4125,9 @@ async function screenEvent(ev) {
       }
       case "open": {
         if (!isSupporter()) return { state: { ready: true }, focus: "pwEnter" };
-        if (!status().usable && !await fetchPreHome()) return { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } };
-        return ready(ev, { syncing: false, catchUp: true, ...importFlags() });
+        const opened = !status().usable && !await fetchPreHome() ? { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } } : ready(ev, { syncing: false, catchUp: true, ...importFlags() });
+        const drawnHome = !opened.state.syncing && !!(ev.installed && ev.installed[RESOLVER_REPO]);
+        return tgOpen(opened, ev, { id: "megavideo", allowWelcome: drawnHome && !ev.tgAfterPaywall && tgPlainHome(ev) });
       }
       case "refreshCatalog":
         if (!status().usable) return { toast: { text: "El cat\xE1logo todav\xEDa se est\xE1 preparando.", textEn: "The catalog is still being prepared.", role: "info" } };
