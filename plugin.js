@@ -198,9 +198,13 @@ var LOGOS_MAX = 3e3;
 function cleanLogos(doc) {
   const raw = doc && doc.logos && typeof doc.logos === "object" && !Array.isArray(doc.logos) ? doc.logos : {};
   const out = {};
+  let n = 0;
   for (const [id, path] of Object.entries(raw)) {
-    if (Object.keys(out).length >= LOGOS_MAX) break;
-    if (/^[^:\s]{1,100}$/.test(id) && typeof path === "string" && /^\/[A-Za-z0-9._-]{1,80}$/.test(path)) out[id] = path;
+    if (n >= LOGOS_MAX) break;
+    if (/^[^:\s]{1,100}$/.test(id) && typeof path === "string" && /^\/[A-Za-z0-9._-]{1,80}$/.test(path)) {
+      out[id] = path;
+      n++;
+    }
   }
   return out;
 }
@@ -377,15 +381,23 @@ async function readIndex(timeoutMs, key, { home: home2 = true, deadline = 0 } = 
   sSet(K.index, JSON.stringify(ix));
   sSet(K.nextRead, nextReadAt(ix, got.serverNow));
   if (sGet(K.refreshDue) != null) sDel(K.refreshDue);
-  if (home2) await readHome(ix, key, deadline);
+  if (home2 && status().usable) await readHome(ix, key, deadline);
   return ix;
 }
+var homeKept = { storage: (
+  /** @type {any} */
+  null
+), sha: "" };
+var homeIs = (sha) => homeKept.storage === kino.storage && homeKept.sha === sha;
 async function readHome(ix, key, deadline = 0) {
   const h = ix.home;
-  if (!h || typeof h !== "object" || typeof h.url !== "string" || typeof h.sha256 !== "string") return;
+  if (!h || typeof h !== "object" || typeof h.url !== "string" || typeof h.sha256 !== "string" || homeIs(h.sha256)) return;
   try {
     const have = parse(sGet(K.home), null);
-    if (have && have.sha === h.sha256 && have.logos && typeof have.logos === "object") return;
+    if (have && have.sha === h.sha256 && have.logos && typeof have.logos === "object") {
+      homeKept = { storage: kino.storage, sha: h.sha256 };
+      return;
+    }
     if (Date.now() - int(sGet(K.homeTry)) < HOME_RETRY_MS) return;
     const room = deadline ? deadline - SAFETY_MS - Date.now() : HOME_TIMEOUT_MS;
     if (room < 1500) return;
@@ -406,11 +418,12 @@ async function readHome(ix, key, deadline = 0) {
 }
 var reinstallDue = () => sGet(K.seq) != null && sGet(K.importBase) == null && sGet(K.listsV) !== String(LISTS_V);
 async function ensureFresh({ force = false, timeoutMs = 0, key, home: home2 = true, deadline = 0 } = {}) {
-  const kept = home2 ? parse(sGet(K.home), null) : null;
+  const named2 = home2 ? storedIndex()?.home : null;
+  const kept = home2 && !(named2 && homeIs(named2.sha256)) ? parse(sGet(K.home), null) : null;
   const logosOwed2 = !!kept && !kept.logos && Date.now() - int(sGet("homeLogosTry")) > HOME_LOGOS_RETRY_MS;
   if (logosOwed2) sSet("homeLogosTry", Date.now());
   if (!force && sGet(K.refreshDue) == null && !reinstallDue() && !logosOwed2 && !readDue()) {
-    if (home2) {
+    if (home2 && status().usable) {
       const ix = storedIndex();
       if (ix) await readHome(ix, key, deadline);
     }
@@ -609,6 +622,7 @@ function dropOld() {
 var BACKOFF_MS = 5e3;
 var BACKOFF_MAX_MS = 3e5;
 var BUSY_MS = 3e3;
+var POLL_HOLD_MS = 1500;
 async function backingOff(file, o) {
   const had = failure(file);
   if (!had || Date.now() >= int(had.until)) return false;
@@ -651,6 +665,10 @@ async function nativeRun(file, o) {
     let st = await kino.catalog.importStatus(job.job);
     while (o.waitMs && st.state === "running" && Date.now() + o.waitMs < o.end) {
       await kino.sleep(o.waitMs);
+      st = await kino.catalog.importStatus(job.job);
+    }
+    while (o.pollMs && st.state === "running" && Date.now() + o.pollMs < Math.min(o.end, o.t0 + POLL_HOLD_MS)) {
+      await kino.sleep(o.pollMs);
       st = await kino.catalog.importStatus(job.job);
     }
     o.phase = st.phase;
@@ -822,6 +840,7 @@ async function step(opts = {}) {
     const importing = sGet(K.importBase);
     o.backoff = int(opts.backoffMs ?? BACKOFF_MS);
     o.waitMs = int(opts.waitMs);
+    o.pollMs = int(opts.pollMs);
     let r = null;
     if (importing != null ? importing !== baseKey(ix) || sGet(K.wipe) != null && sGet(K.seq) != null : await needsBase(ix)) {
       let downloaded = false;
@@ -829,7 +848,9 @@ async function step(opts = {}) {
       await startBase(ix, await startsEmpty());
       if (downloaded) r = progress(ix, o);
     }
+    const drawn = status().usable;
     r = r || await fileStep(ix, o);
+    if (!drawn && status().usable) await readHome(ix, o.key, o.deadline);
     if (sGet(K.noSpace) != null) sDel(K.noSpace);
     logStep(o);
     return r;
@@ -3324,7 +3345,7 @@ var HOME_STEP_MS = 3e3;
 var HOME_STEP_EVERY_MS = 60 * 1e3;
 async function homeStep(now = Date.now()) {
   try {
-    if (!status().usable && !readHome2()) return false;
+    if (!status().ready) return false;
     const last = Number(kino.storage.get("homeStepAt")) || 0;
     if (now - last < HOME_STEP_EVERY_MS && now >= last) return false;
     kino.storage.set("homeStepAt", now);
@@ -3741,6 +3762,7 @@ var CATCHUP_MS = 2500;
 var EVENT_MS = 17e3;
 var CHAIN_MS = 1500;
 var RETRY_MAX = 30;
+var IMPORT_POLL_MS = 100;
 var CATCHUP_BUDGET_MS = 3e3;
 var std = null;
 function standard() {
@@ -3996,7 +4018,7 @@ async function screenEvent(ev) {
             }
           }
           const seq = kino.storage.get("seq");
-          const r = await step({ budgetMs: CATCHUP_BUDGET_MS, indexTried: tried2, deadline });
+          const r = await step({ budgetMs: CATCHUP_BUDGET_MS, pollMs: IMPORT_POLL_MS, indexTried: tried2, deadline });
           if (!status().usable && !readHome2()) return gate(r.label);
           if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...done(), ...st.refreshing ? { refreshing: true, updating: true, refreshed: st.refreshed || kino.storage.get("seq") !== seq } : {} } };
           const said = (changed) => st.refreshing ? { toast: changed ? { text: "Cat\xE1logo actualizado.", textEn: "Catalog updated.", role: "success" } : { text: "Ya tienes la \xFAltima versi\xF3n del cat\xE1logo.", textEn: "You already have the latest catalog.", role: "info" } } : {};

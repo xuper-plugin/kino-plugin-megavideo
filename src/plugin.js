@@ -121,11 +121,12 @@ const HOME_STEP_EVERY_MS = 60 * 1000; // at most once a minute: Kino's Home asks
 /**
  * Interim (this plugin declares no job): every time Kino loads its Home, a short step applies what famili published
  * since (the daily changes are a few KB to a few hundred), so the catalog keeps up without the person opening MegaVideo. Only on a
- * usable catalog: the first install's base still needs the screen (or setup). Never throws: the rows come anyway.
+ * complete catalog: the first install's base is the screen's (or setup's) work, and this call would hold it up for its whole 20 s on a
+ * slow TV. Never throws: the rows come anyway.
  */
 export async function homeStep(now = Date.now()) {
   try {
-    if (!status().usable && !readHome()) return false; // no catalog and no Home on show: Kino's setup drives the first part
+    if (!status().ready) return false;
     const last = Number(kino.storage.get("homeStepAt")) || 0;
     if (now - last < HOME_STEP_EVERY_MS && now >= last) return false;
     kino.storage.set("homeStepAt", now);
@@ -576,6 +577,7 @@ const CATCHUP_MS = 2500; // the screen's timer while the catalog catches up with
 const EVENT_MS = 17000; // an event's work ends by this long after it starts (Kino cuts it at 20 s)
 const CHAIN_MS = 1500; // a gate step this quick (a download) is followed by another in the same event
 const RETRY_MAX = 30; // ticks a failing import waits at most before it tries again (backoff: 1, 2, 4... ticks)
+const IMPORT_POLL_MS = 100; // how often a catch-up step looks at Kino's import while it waits for it
 const CATCHUP_BUDGET_MS = 3000; // a catch-up step's own budget: the person's taps wait behind it on the screen's worker
 
 let std = null;
@@ -840,7 +842,7 @@ export async function screenEvent(ev) {
           try { await ensureFresh({ deadline }); tried = true; } catch (e) { try { kino.log("refresh failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ } }
           const seq = kino.storage.get("seq");
           // once the rows are on show a step is short (3 s) and alone: the person's taps wait behind it
-          const r = await step({ budgetMs: CATCHUP_BUDGET_MS, indexTried: tried, deadline });
+          const r = await step({ budgetMs: CATCHUP_BUDGET_MS, pollMs: IMPORT_POLL_MS, indexTried: tried, deadline });
           if (!status().usable && !readHome()) return gate(r.label); // the step started a new base and there is no Home to show: the gate's ticks finish it
           // the Reload button found changes still to apply: the line on top says so until they are in
           if (!r.done) return { state: { catchUp: true, retry: 0, wait: 0, ...done(), ...(st.refreshing ? { refreshing: true, updating: true, refreshed: st.refreshed || kino.storage.get("seq") !== seq } : {}) } };

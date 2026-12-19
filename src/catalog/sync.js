@@ -131,19 +131,22 @@ async function readIndex(timeoutMs, key, { home = true, deadline = 0 } = {}) {
   sSet(K.index, JSON.stringify(ix));
   sSet(K.nextRead, nextReadAt(ix, got.serverNow));
   if (sGet(K.refreshDue) != null) sDel(K.refreshDue);
-  if (home) await readHome(ix, key, deadline);
+  if (home && status().usable) await readHome(ix, key, deadline); // a first install reads it once part 1 is in (step)
   return ix;
 }
 
 /** The curated Home rows named by the index (`home`): downloaded when they changed; an index without them, a failed download
  *  or a file that is not what it says leaves the last ones. Never throws. */
+let homeKept = { storage: /** @type {any} */ (null), sha: "" }; // the curated file known to be kept: its ~280 KB are not read and parsed on every tick
+const homeIs = (sha) => homeKept.storage === kino.storage && homeKept.sha === sha;
+
 async function readHome(ix, key, deadline = 0) {
   const h = ix.home;
-  if (!h || typeof h !== "object" || typeof h.url !== "string" || typeof h.sha256 !== "string") return;
+  if (!h || typeof h !== "object" || typeof h.url !== "string" || typeof h.sha256 !== "string" || homeIs(h.sha256)) return;
   try {
     const have = parse(sGet(K.home), null);
     // (a copy kept by a plugin that did not keep the logos has the sha but no `logos`: read once more)
-    if (have && have.sha === h.sha256 && have.logos && typeof have.logos === "object") return;
+    if (have && have.sha === h.sha256 && have.logos && typeof have.logos === "object") { homeKept = { storage: kino.storage, sha: h.sha256 }; return; }
     // a failed try waits a minute before the next; the event's deadline (when given) bounds the download
     if (Date.now() - int(sGet(K.homeTry)) < HOME_RETRY_MS) return;
     const room = deadline ? deadline - SAFETY_MS - Date.now() : HOME_TIMEOUT_MS;
@@ -174,12 +177,13 @@ const reinstallDue = () => sGet(K.seq) != null && sGet(K.importBase) == null && 
  */
 export async function ensureFresh({ force = false, timeoutMs = 0, key, home = true, deadline = 0 } = {}) {
   // while the stored curated rows lack `logos` (a copy kept by an older plugin) the index is read at once, tried at most every 10 minutes
-  const kept = home ? parse(sGet(K.home), null) : null;
+  const named = home ? storedIndex()?.home : null;
+  const kept = home && !(named && homeIs(named.sha256)) ? parse(sGet(K.home), null) : null;
   const logosOwed = !!kept && !kept.logos && Date.now() - int(sGet("homeLogosTry")) > HOME_LOGOS_RETRY_MS;
   if (logosOwed) sSet("homeLogosTry", Date.now());
   if (!force && sGet(K.refreshDue) == null && !reinstallDue() && !logosOwed && !readDue()) {
     // the index is not due, but the curated rows it names may still be owed (a failed download, or resolve skipped it)
-    if (home) { const ix = storedIndex(); if (ix) await readHome(ix, key, deadline); }
+    if (home && status().usable) { const ix = storedIndex(); if (ix) await readHome(ix, key, deadline); }
     return true;
   }
   return (await readIndex(timeoutMs, key, { home, deadline })) != null;
@@ -427,6 +431,7 @@ function dropOld() {
 const BACKOFF_MS = 5000; // a failed import waits this, doubling per failure up to BACKOFF_MAX_MS
 const BACKOFF_MAX_MS = 300000;
 const BUSY_MS = 3000;
+const POLL_HOLD_MS = 1500; // a screen step waits this long at most for Kino's import: the person's taps wait behind it
 
 /** True while this file's last failure still makes it wait (setup's loop has no timer: it sleeps here instead of spinning). */
 async function backingOff(file, o) {
@@ -480,6 +485,8 @@ async function nativeRun(file, o) {
     let st = await kino.catalog.importStatus(job.job);
     // setup's loop (waitMs) has no timer behind it: poll here, paced, until the file is in or the step's budget ends
     while (o.waitMs && st.state === "running" && Date.now() + o.waitMs < o.end) { await kino.sleep(o.waitMs); st = await kino.catalog.importStatus(job.job); }
+    // the screen's tick (pollMs) waits a little too: an import takes less than the 1-2 s between ticks, and each file would cost two
+    while (o.pollMs && st.state === "running" && Date.now() + o.pollMs < Math.min(o.end, o.t0 + POLL_HOLD_MS)) { await kino.sleep(o.pollMs); st = await kino.catalog.importStatus(job.job); }
     o.phase = st.phase;
     if (st.state === "failed") throw fail((st.error && st.error.code) || "import_failed", st.error && st.error.message);
     if (st.state !== "done") return null; // running, or a state this plugin does not know: never taken as done
@@ -647,7 +654,7 @@ function chunksStatus(ix) {
  * (404) or is not the one named (bad_hash) on every host also marks the index owed (refreshDue). A download that only
  * failed (offline, timeout, a server error) keeps the index: what is already kept is still applied offline.
  * A step refused for low free space throws `no_space` (status().noSpace until a step works again).
- * @param {{key?:string, batch?:number, batches?:number, budgetMs?:number, indexTried?:boolean, deadline?:number, waitMs?:number, backoffMs?:number}} [opts] waitMs: setup's loop (no timer behind it) polls Kino's import every waitMs inside the step; backoffMs: first retry wait of a failed import (5 s). key: hex AES key
+ * @param {{key?:string, batch?:number, batches?:number, budgetMs?:number, indexTried?:boolean, deadline?:number, waitMs?:number, pollMs?:number, backoffMs?:number}} [opts] pollMs: the screen's tick: waits up to POLL_HOLD_MS for Kino's import, looking every pollMs; waitMs: setup's loop (no timer behind it) polls Kino's import every waitMs inside the step; backoffMs: first retry wait of a failed import (5 s). key: hex AES key
  *   (tests); batch (≤ 500 records per upsert call) and batches (calls per step) bound the step, besides its time budget;
  *   budgetMs: a shorter budget than the usual 10 s (the screen's catch-up asks 3 s, so the person's taps never wait long);
  *   indexTried: the caller has just tried the index (ensureFresh), so this step never reads it again (one read per tick).
@@ -676,6 +683,7 @@ export async function step(opts = {}) {
     const importing = sGet(K.importBase);
     o.backoff = int(opts.backoffMs ?? BACKOFF_MS);
     o.waitMs = int(opts.waitMs);
+    o.pollMs = int(opts.pollMs);
     let r = null;
     // a "Recargar todo" asked in the middle of an import over a catalog starts it again, now empty
     if (importing != null ? importing !== baseKey(ix) || (sGet(K.wipe) != null && sGet(K.seq) != null) : await needsBase(ix)) {
@@ -688,7 +696,9 @@ export async function step(opts = {}) {
       await startBase(ix, await startsEmpty());
       if (downloaded) r = progress(ix, o);
     }
+    const drawn = status().usable;
     r = r || await fileStep(ix, o);
+    if (!drawn && status().usable) await readHome(ix, o.key, o.deadline); // the rows can be drawn now: the curated ones are wanted
     if (sGet(K.noSpace) != null) sDel(K.noSpace);
     logStep(o);
     return r;

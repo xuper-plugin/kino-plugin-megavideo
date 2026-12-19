@@ -275,3 +275,22 @@ test("the label follows Kino's phase; an unknown state is never taken as done", 
   assert.equal(b.kino.storage.get("importPart"), "1", "the lists are in, part 1 is not");
   assert.equal(await b.kino.catalog.count(), 0);
 });
+
+test("pollMs: a screen step waits a moment for Kino's import and starts the next file itself, without a tick per file", async () => {
+  const { starts } = setup({ polls: 2 });
+  await step({ ...OPTS, pollMs: 5 }); // the lists, then every part as soon as the one before it is in
+  assert.ok(names(starts).length >= 2, "more than one file in one step: " + names(starts));
+  // an import that takes long does not hold the step: the person's taps wait behind it
+  setup({ polls: 1e6 });
+  const t = Date.now();
+  await step({ ...OPTS, pollMs: 5 });
+  assert.ok(Date.now() - t < 2500, "it lets go after about 1.5 s");
+});
+
+test("pollMs never sleeps through a backoff (only setup's loop does)", async () => {
+  const { kino } = setup({ script: { "v3-b0": ["network", "network", "network"] } });
+  for (let i = 0; i < 12 && !(JSON.parse(kino.storage.get("importFail") || "{}").n >= 3); i++) { try { await step({ backoffMs: 60000, pollMs: 5 }); } catch { /* the failures */ } }
+  const t = Date.now();
+  await step({ backoffMs: 60000, pollMs: 5 });
+  assert.ok(Date.now() - t < 1000);
+});

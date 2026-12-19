@@ -79,9 +79,10 @@ export const LOGOS_MAX = 3000; // every title the TV can focus, not only Tendenc
 export function cleanLogos(doc) {
   const raw = doc && doc.logos && typeof doc.logos === "object" && !Array.isArray(doc.logos) ? doc.logos : {};
   const out = {};
+  let n = 0; // counted here: asking the object for its keys each time took about 10 s on a slow TV
   for (const [id, path] of Object.entries(raw)) {
-    if (Object.keys(out).length >= LOGOS_MAX) break;
-    if (/^[^:\s]{1,100}$/.test(id) && typeof path === "string" && /^\/[A-Za-z0-9._-]{1,80}$/.test(path)) out[id] = path;
+    if (n >= LOGOS_MAX) break;
+    if (/^[^:\s]{1,100}$/.test(id) && typeof path === "string" && /^\/[A-Za-z0-9._-]{1,80}$/.test(path)) { out[id] = path; n++; }
   }
   return out;
 }
