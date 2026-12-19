@@ -45,7 +45,8 @@ function fresh(telegram = ON) {
   return globalThis.kino;
 }
 const ev = (name, state = {}, device = "phone") => screenEvent({ name, state, route: main, device, installed });
-const opensWelcome = (a) => !!(a && Array.isArray(a.ui) && a.ui.some((o) => o.open === "tgWelcome"));
+const welcomeDue = (a) => !!(a && a.state && a.state.tg && a.state.tg.welcome);
+const noUi = (a) => assert.ok(!a.ui, "no pop-up: the welcome is the home itself");
 const nodes = (t, out = []) => {
   if (Array.isArray(t)) { for (const x of t) nodes(x, out); return out; }
   if (!t || typeof t !== "object") return out;
@@ -62,40 +63,53 @@ async function toHome(state) {
 test("the paywall goes first: no switch read, no welcome, no button over it", async () => {
   fresh();
   const a = await ev("open");
-  assert.ok(!opensWelcome(a));
+  assert.ok(!welcomeDue(a));
   assert.equal(a.state.tg, undefined);
   const tree = await screen({ state: a.state, device: "phone", installed, route: main });
   assert.match(JSON.stringify(tree), /"pwEnter"/);
   assert.ok(!nodes(tree).some((n) => n.type === "FloatingActionButton" || n.key === "tgWelcome"));
 });
 
-test("Ingresar never opens the Telegram welcome; the next opening over the drawn home does, once; the button stays", async () => {
+test("Ingresar never shows the Telegram welcome; the next opening over the drawn home does (in place of the home) until Close; the button stays", async () => {
   const k = fresh();
   const entered = await ev("pwEnter");
-  assert.ok(!opensWelcome(entered), "not in the opening that passed the paywall");
-  assert.equal(k.storage.get("tgWelcome"), null);
+  assert.ok(!welcomeDue(entered), "not in the opening that passed the paywall");
+  assert.equal(k.storage.get("tgSeen"), null);
   const state = await toHome(entered.state);
   const later = await ev("open", state);
-  assert.ok(opensWelcome(later), "a later opening shows it");
-  const home = await screen({ state: { ...state, ...later.state }, device: "phone", installed, route: main });
+  assert.ok(welcomeDue(later), "a later opening shows it");
+  noUi(later);
+  assert.equal(k.storage.get("tgSeen"), null, "open does not mark it seen");
+  const full = { ...state, ...later.state };
+  const welcome = await screen({ state: full, device: "phone", installed, route: main });
+  assert.equal(welcome.body.key, "tgWelcome");
+  assert.ok(!welcome.floatingActionButton, "no FAB while the welcome shows");
+  assert.deepEqual(checkScreenTree(JSON.parse(JSON.stringify(welcome)), "es", undefined, { apiVersion: manifest.apiVersion }).dropped, []);
+  const joined = await screenEvent({ name: "tgJoin", arg: "join", state: full, route: main, device: "phone", installed });
+  assert.deepEqual(joined.go, { url: { href: TG, title: "Vas a salir al grupo de Telegram oficial de Kino" } });
+  assert.deepEqual(checkScreenAnswer(JSON.parse(JSON.stringify(joined)), "es", {}).dropped, []);
+  const closed = await screenEvent({ name: "tgJoin", arg: "close", state: full, route: main, device: "phone", installed });
+  assert.equal(closed.state.tg.welcome, false);
+  assert.ok(k.storage.get("tgSeen"));
+  const home = await screen({ state: { ...full, ...closed.state }, device: "phone", installed, route: main });
   assert.equal(home.floatingActionButton.key, "tgFab");
-  assert.deepEqual(home.floatingActionButton.onPressed, { go: { url: { href: TG, title: "Telegram" } } });
-  assert.ok(nodes(home).some((n) => n.key === "tgWelcome"));
-  assert.deepEqual(checkScreenTree(JSON.parse(JSON.stringify(home)), "es", undefined, { apiVersion: manifest.apiVersion }).dropped, []);
-  assert.ok(!opensWelcome(await ev("open", state)), "never again");
-  const j = await ev("tgJoin", { ...state, ...later.state });
-  assert.deepEqual(j.go, { url: { href: TG, title: "Telegram" } });
-  assert.deepEqual(checkScreenAnswer(JSON.parse(JSON.stringify(j)), "es", {}).dropped, []);
+  assert.deepEqual(home.floatingActionButton.onPressed, { go: { url: { href: TG, title: "Vas a salir al grupo de Telegram oficial de Kino" } } });
+  assert.ok(!nodes(home).some((n) => n.key === "tgWelcome"));
+  assert.ok(!welcomeDue(await ev("open", state)), "never again");
 });
 
-test("TV: the home with the switch on keeps every node (FAB and the 16:9 pop-up with only Close)", async () => {
+test("TV: the welcome replaces the home (16:9 picture, only Close); after Close the home has the FAB; every node kept", async () => {
   fresh();
   const state = await toHome((await ev("pwEnter", {}, "tv")).state);
   const later = await ev("open", state, "tv");
-  const home = await screen({ state: { ...state, ...later.state }, device: "tv", installed, route: main });
-  const pop = nodes(home).find((n) => n.key === "tgWelcome");
-  assert.equal(nodes(pop.children).find((n) => n.type === "Image").aspect, "16:9");
-  assert.deepEqual(pop.buttons.map((b) => b.label), ["Cerrar"]);
+  const full = { ...state, ...later.state };
+  const welcome = await screen({ state: full, device: "tv", installed, route: main });
+  assert.equal(welcome.body.key, "tgWelcome");
+  assert.equal(nodes(welcome.body).find((n) => n.type === "Image").aspect, "16:9");
+  assert.deepEqual(nodes(welcome.body).filter((n) => /Button$/.test(n.type) && n.key !== "tgCloseX").map((b) => b.labelText), ["Continuar"]);
+  assert.deepEqual(checkScreenTree(JSON.parse(JSON.stringify(welcome)), "es", undefined, { apiVersion: manifest.apiVersion }).dropped, []);
+  const closed = await screenEvent({ name: "tgJoin", arg: "close", state: full, route: main, device: "tv", installed });
+  const home = await screen({ state: { ...full, ...closed.state }, device: "tv", installed, route: main });
   assert.equal(home.floatingActionButton.key, "tgFab");
   assert.deepEqual(checkScreenTree(JSON.parse(JSON.stringify(home)), "es", undefined, { apiVersion: manifest.apiVersion }).dropped, []);
 });
@@ -105,7 +119,7 @@ test("switch off or config never read: no welcome and no button; settings and Ex
     fresh(telegram);
     const state = await toHome((await ev("pwEnter")).state);
     const later = await ev("open", state);
-    assert.ok(!opensWelcome(later));
+    assert.ok(!welcomeDue(later));
     assert.equal(later.state.tg, null);
     const home = await screen({ state: { ...state, ...later.state }, device: "phone", installed, route: main });
     assert.ok(!nodes(home).some((n) => n.type === "FloatingActionButton" || n.key === "tgWelcome"));
@@ -117,4 +131,14 @@ test("switch off or config never read: no welcome and no button; settings and Ex
     const t = await screen({ state: { ...state, tg }, device: "phone", installed, route });
     assert.ok(!nodes(t).some((n) => n.type === "FloatingActionButton" || n.key === "tgWelcome"), route.name);
   }
+});
+
+test("a later opening shows the welcome even while the catalog is still syncing (round 3: it is only drawn with the home)", async () => {
+  fresh();
+  const entered = await ev("pwEnter");
+  const syncing = { ...entered.state, syncing: true };
+  const later = await ev("open", syncing);
+  assert.equal(later.state.syncing, true, "the catalog is still syncing");
+  assert.ok(welcomeDue(later), "allowed as soon as the paywall is passed");
+  noUi(later);
 });

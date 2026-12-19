@@ -812,10 +812,9 @@ export async function screenEvent(ev) {
         // timer reads the index, takes in changes and finishes the import.
         const opened = !status().usable && !(await fetchPreHome()) ? { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } }
           : ready(ev, { syncing: false, catchUp: true, ...importFlags() });
-        // The owner's Telegram switch (the home's floating button); its welcome only over the drawn home, on a plain opening, never
-        // in the one that just passed the paywall (the paywall goes first) nor under the resolver or catalog gate.
-        const drawnHome = !opened.state.syncing && !!(ev.installed && ev.installed[RESOLVER_REPO]);
-        return tgOpen(opened, ev, { id: "megavideo", allowWelcome: drawnHome && !ev.tgAfterPaywall && tgPlainHome(ev) });
+        // The owner's Telegram switch (the home's floating button). The welcome is drawn in place of the home (tgDecorate) and marked seen only
+        // on a tap, so it may come on any plain opening once the paywall is passed, never in the one that just passed it.
+        return tgOpen(opened, ev, { id: "megavideo", allowWelcome: !ev.tgAfterPaywall && tgPlainHome(ev) });
       }
       case "refreshCatalog": // the Reload button: the person picks what it does
         if (!status().usable) return { toast: { text: "El catálogo todavía se está preparando.", textEn: "The catalog is still being prepared.", role: "info" } };

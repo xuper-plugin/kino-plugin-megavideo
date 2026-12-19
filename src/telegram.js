@@ -1,13 +1,14 @@
-// telegram 1.1.0 — the Telegram welcome and floating button of the xuper-plugin plugins (owner request 2026-12-19; spec:
+// telegram 1.2.0 — the Telegram welcome and floating button of the xuper-plugin plugins (owner request 2026-12-19; spec:
 // C:\dev\xuper-plugin\_standard\TELEGRAM-WELCOME.md; golden copy: C:\dev\xuper-plugin\_standard\src\std\telegram.js).
 // Self-contained (no imports): std plugins get it inside src/std; any other plugin copies this file as it is.
 //
 // Everything is behind the owner's remote switch (CONFIG_URL, key `telegram`), read from the answer to the reserved `open`
 // event and kept 15 minutes in kino.storage; a failed read uses the last one kept, and with none ever read nothing shows.
-// - Welcome, once per device and welcomeVersion: a declared AlertDialog with the TV picture (a QR to scan, only Close) or the
-//   phone picture (a tap or "Unirme" opens the group, and Close), opened by the `open` answer, marked seen as it opens.
+// - Welcome, once per device and welcomeVersion: drawn IN PLACE of the home (1.2.0; the 1.1.0 pop-up opened through `ui` never
+//   showed on a phone: Kino drops it when std's background tab tick supersedes the render it waits for). TV: the picture (a QR
+//   to scan) and Close; phone: the picture (a tap or "Unirme" opens the group) and Close. Marked seen on Close or Join.
 // - The floating button on the home: opens the group through Kino's own link sheet (a QR on a TV).
-// screen() stays pure: both come from `state.tg`, which only the `open` answer sets (tgOpen).
+// screen() stays pure: both come from `state.tg`, which the `open` answer sets (tgOpen) and `tgJoin` updates (tgHandle).
 
 export const CONFIG_URL = "https://raw.githubusercontent.com/xuper-plugin/kino-assets/main/config.json";
 // Shape defaults only: nothing is ever drawn without a valid config, which gives the real url and pictures.
@@ -15,13 +16,12 @@ export const TG_URL = "https://t.me/Kinoapptv";
 export const IMG_TV = "https://raw.githubusercontent.com/xuper-plugin/kino-assets/main/telegram/welcome-tv.jpg";
 export const IMG_PHONE = "https://raw.githubusercontent.com/xuper-plugin/kino-assets/main/telegram/welcome-phone.jpg";
 /** kino.storage key of the welcome shown on this device: JSON `{ at, v }` (v: the config's welcomeVersion then). */
-export const KEY = "tgWelcome";
+export const KEY = "tgSeen"; // 1.2.0: not "tgWelcome", which 1.1.0 marked at open even when Kino dropped the pop-up
 /** kino.storage key of the last config read: JSON `{ at, cfg }` (cfg null: read but switched off or not valid). */
 export const CFG_KEY = "tgConfig";
-export const CFG_TTL_MS = 15 * 60 * 1000;
-export const CFG_TIMEOUT_MS = 4000;
-/** The pop-up's key: what `ui: [{ open: TG_POPUP }]` names. */
-export const TG_POPUP = "tgWelcome";
+export const CFG_TTL_MS = 5 * 60 * 1000; // a change to the switch reaches people within ~10 min (GitHub raw ~5 + this)
+export const CFG_TIMEOUT_MS = 8000; // mobile data on a first connection can take a few seconds
+export const CFG_RETRY_MS = 60 * 1000; // after a failed read, try again a minute later (not 15: one bad moment must not hide it for long)
 
 // `k` defaults to the runtime's global `kino`; std passes its own (tests give a fake one).
 const host = (k) => k || globalThis.kino;
@@ -54,7 +54,9 @@ const readCache = (k) => {
 export async function tgLoad(k) {
   const now = Date.now();
   const kept = readCache(k);
-  if (kept && now - kept.at >= 0 && now - kept.at < CFG_TTL_MS) return tgParse(kept.cfg);
+  if (kept && kept.cfg && now - kept.at >= 0 && now - kept.at < CFG_TTL_MS) return tgParse(kept.cfg);
+  // A read failed a moment ago: the last good copy (none: off) without waiting on the network again.
+  if (kept && Number.isFinite(kept.failAt) && now - kept.failAt >= 0 && now - kept.failAt < CFG_RETRY_MS) return kept.cfg ? tgParse(kept.cfg) : null;
   try {
     const r = await host(k).fetch(CONFIG_URL, { timeoutMs: CFG_TIMEOUT_MS });
     if (!r || !r.ok) throw new Error("config " + (r && r.status));
@@ -64,9 +66,9 @@ export async function tgLoad(k) {
     try { host(k).storage.set(CFG_KEY, JSON.stringify({ at: now, cfg })); } catch (_) { /* full storage: asked again next time */ }
     return cfg;
   } catch (_) {
-    // The last copy (none: off), kept again for the next 15 minutes: a blocked or slow host does not cost every opening 4 s.
-    const cfg = kept ? tgParse(kept.cfg) : null;
-    try { host(k).storage.set(CFG_KEY, JSON.stringify({ at: now, cfg })); } catch (_) { /* full storage */ }
+    // The last good copy (none: off), its age kept, so the next opening after CFG_RETRY_MS asks again.
+    const cfg = kept && kept.cfg ? tgParse(kept.cfg) : null;
+    try { host(k).storage.set(CFG_KEY, JSON.stringify({ at: kept && kept.cfg ? kept.at : 0, cfg, failAt: now })); } catch (_) { /* full storage */ }
     return cfg;
   }
 }
@@ -81,7 +83,7 @@ export function tgShouldWelcome(cfg, k) {
   } catch (_) { return false; }
 }
 
-/** Notes the welcome as shown (call it as it opens, so a killed app does not show it again). */
+/** Notes the welcome as seen (on its Close or Join: tgHandle). */
 export function tgMarkWelcomed(v, k) {
   try { host(k).storage.set(KEY, JSON.stringify({ at: Date.now(), v })); } catch (_) { /* full storage: it may show once more */ }
 }
@@ -93,24 +95,23 @@ export function tgPlainHome(ev) {
 }
 
 /**
- * The `open` answer with the switch applied: `state.tg` = { fab, welcome, url, img } (or null: nothing shows) and, when the
- * welcome is due and `allowWelcome` (the plain home, no gate or paywall on show), `ui: [{ open: TG_POPUP }]`.
- * `id`: this plugin's manifest id (the config's `exclude`); without one nothing shows. Never throws.
+ * The `open` answer with the switch applied: `state.tg` = { fab, welcome, url, img } (or null: nothing shows). `welcome` is
+ * true when the welcome is due and `allowWelcome` (the plain home, no gate or paywall on show); it is marked seen only when
+ * the person closes or joins (tgHandle), so the home is drawn as the welcome until then. `id`: this plugin's manifest id (the
+ * config's `exclude`); without one nothing shows. Never throws.
  */
 export async function tgOpen(answer, ev, { id, allowWelcome = true, kino: k } = {}) {
   const base = answer && typeof answer === "object" ? answer : {};
   let tg = null;
-  let open = false;
   try {
     const cfg = typeof id === "string" && id ? await tgLoad(k) : null; // no id: nothing to show, nothing to read
     if (cfg && cfg.enabled && !cfg.exclude.includes(id)) {
-      open = !!allowWelcome && cfg.welcome && tgShouldWelcome(cfg, k);
-      if (open) tgMarkWelcomed(cfg.welcomeVersion, k);
+      const welcome = !!allowWelcome && cfg.welcome && tgShouldWelcome(cfg, k);
       const tv = !!ev && ev.device === "tv";
-      tg = { fab: cfg.button, welcome: open, url: cfg.url, img: tv ? cfg.imageTv : cfg.imagePhone };
+      tg = { fab: cfg.button, welcome, url: cfg.url, img: tv ? cfg.imageTv : cfg.imagePhone };
     }
-  } catch (_) { tg = null; open = false; }
-  return { ...base, state: { ...(base.state || {}), tg }, ...(open ? { ui: [...(base.ui || []), { open: TG_POPUP }] } : {}) };
+  } catch (_) { tg = null; }
+  return { ...base, state: { ...(base.state || {}), tg } };
 }
 
 /** `state.tg` when it is one the `open` answer made (urls checked again), else null. */
@@ -118,55 +119,81 @@ const tgOf = (ctx) => {
   const t = ctx && ctx.state && ctx.state.tg;
   return t && typeof t === "object" && isTgUrl(t.url) && isHttps(t.img) ? t : null;
 };
-const goUrl = (url) => ({ go: { url: { href: url, title: "Telegram" } } });
+// Kino's own «Abrir un enlace» sheet shows this under «Texto del plugin:» (at most 60 characters): say where the person goes.
+const LINK_TITLE = { es: "Vas a salir al grupo de Telegram oficial de Kino", en: "You will go to Kino's official Telegram group" };
+const goUrl = (url, lang) => ({ go: { url: { href: url, title: lang === "en" ? LINK_TITLE.en : LINK_TITLE.es } } });
+const JOIN = { event: "tgJoin", arg: "join" };
+const CLOSE = { event: "tgJoin", arg: "close" };
 
-/** The welcome pop-up (hidden until `{ open: TG_POPUP }`): TV picture + Close; phone picture (tap joins) + Join + Close. */
-export function tgWelcomePopup(ctx) {
+/**
+ * The welcome's body, drawn in place of the home while `state.tg.welcome` (no pop-up: Kino drops a pending `ui` open when a
+ * background tick supersedes the render it waits for). TV: the 16:9 picture (its QR is scanned with the phone) and Close,
+ * focused. Phone: the 3:4 picture (a tap joins), Join and Close. Centered and scrollable.
+ */
+export function tgWelcomeView(ctx) {
   const tv = !!ctx && ctx.device === "tv";
   const t = tgOf(ctx);
   const image = { type: "Image", key: "tgWelcomeImage", url: t ? t.img : tv ? IMG_TV : IMG_PHONE, aspect: tv ? "16:9" : "3:4", fit: "contain",
     alt: "Únete a Kino en Telegram", altEn: "Join Kino on Telegram" };
-  const close = { label: "Cerrar", labelEn: "Close", variant: tv ? "primary" : "text" };
-  return {
-    type: "AlertDialog", key: TG_POPUP,
-    // On a TV the picture's QR is scanned with the phone: nothing to press but Close (its first focus).
-    children: [tv ? image : { type: "Card", key: "tgWelcomeCard", flush: true, onTap: "tgJoin", children: [image] }],
-    buttons: tv ? [close] : [{ label: "Unirme", labelEn: "Join", event: "tgJoin", variant: "primary" }, close],
-  };
+  const picture = tv ? { ...image, maxWidth: 560 } : { type: "Card", key: "tgWelcomeCard", flush: true, maxWidth: 400, onTap: JOIN, children: [image] };
+  // Joining is optional: Close is a full button as visible as Join (owner, 2026-12-19), plus the usual X in the top right corner.
+  // "Continuar", not "Cerrar": it goes on into the plugin, so nobody reads it as closing the plugin (owner, 2026-12-19).
+  const close = { type: tv ? "ElevatedButton" : "Button", ...(tv ? {} : { variant: "secondary" }), key: "tgClose", icon: "arrow_forward",
+    labelText: "Continuar", labelTextEn: "Continue", onPressed: CLOSE, ...(tv ? { autofocus: true } : {}) };
+  const corner = { type: "IconButton", key: "tgCloseX", icon: "close", labelText: "Cerrar", labelTextEn: "Close", onPressed: CLOSE,
+    positioned: { top: 8, right: 8 } };
+  const framed = { type: "Stack", key: "tgWelcomeFrame", children: [picture, corner] };
+  const buttons = tv ? [close] : [{ type: "ElevatedButton", key: "tgJoinButton", icon: "send", labelText: "Unirme", labelTextEn: "Join", onPressed: JOIN }, close];
+  return { type: "SingleChildScrollView", key: "tgWelcome", flex: 1, children: [{ type: "Column", key: "tgWelcomeColumn",
+    padding: { compact: 16, expanded: 24 }, gap: 16, crossAxisAlignment: "center", children: [
+      framed, { type: "Row", key: "tgWelcomeButtons", gap: 12, mainAxisAlignment: "center", children: buttons }] }] };
 }
 
 /** The floating "Telegram" button of the home: Kino's own link sheet (a QR on a TV), no plugin call. */
 export function tgFab(ctx) {
   const t = tgOf(ctx);
-  return { type: "FloatingActionButton", key: "tgFab", icon: "send", labelText: "Telegram", labelTextEn: "Telegram", onPressed: goUrl(t ? t.url : TG_URL) };
-}
-
-/** The answer to `tgJoin` (the pop-up's picture or Join): the link, and the pop-up closes. Null for any other event. */
-export function tgHandle(event) {
-  const name = event && (event.name != null ? event.name : event.event);
-  if (name !== "tgJoin") return null;
-  const t = tgOf(event);
-  return t ? { ...goUrl(t.url), ui: [{ close: TG_POPUP }] } : null;
+  return { type: "FloatingActionButton", key: "tgFab", icon: "send", labelText: "Telegram", labelTextEn: "Telegram", onPressed: goUrl(t ? t.url : TG_URL, ctx && ctx.lang) };
 }
 
 /**
- * A home tree with what `state.tg` allows: the floating button (unless the tree has one: Kino draws one per screen) and the
- * welcome pop-up. A Scaffold gets the button in its slot and the pop-up at the end of its body; any other root with children
- * gets both as children; a root with neither is wrapped in a Scaffold. Without a `state.tg` the tree comes back as it was.
+ * The answer to `tgJoin`: arg "close" (the welcome's Close) marks the welcome seen and draws the home again; anything else (the
+ * welcome's picture or Join, or none) opens the link, marking a showing welcome seen. Null for any other event, or without a
+ * `state.tg`. `k`: as tgOpen's (the welcomeVersion comes from the config kept by tgLoad).
+ */
+export function tgHandle(event, k) {
+  const name = event && (event.name != null ? event.name : event.event);
+  if (name !== "tgJoin") return null;
+  const t = tgOf(event);
+  if (!t) return null;
+  const closing = event.arg === "close";
+  if (!closing && !t.welcome) return goUrl(t.url, event.lang);
+  const kept = readCache(k);
+  const cfg = kept && tgParse(kept.cfg);
+  if (cfg) tgMarkWelcomed(cfg.welcomeVersion, k);
+  const state = { state: { tg: { ...t, welcome: false } } };
+  return closing ? state : { ...goUrl(t.url, event.lang), ...state };
+}
+
+/**
+ * A home tree with what `state.tg` allows. While the welcome is due: the welcome in place of the home, on a Scaffold that keeps
+ * the home's `appBar` (a Scaffold's) and `every` (the background loading goes on); no FAB. Else the floating button (unless the
+ * tree has one: Kino draws one per screen): a Scaffold gets it in its slot, any other root with children as a child, a root with
+ * neither is wrapped in a Scaffold. Without a `state.tg` the tree comes back as it was. Never mutates the tree.
  */
 export function tgDecorate(tree, ctx) {
   const t = tgOf(ctx);
   if (!t || (!t.fab && !t.welcome) || !tree || typeof tree !== "object") return tree;
-  const popup = t.welcome ? [tgWelcomePopup(ctx)] : [];
-  if (tree.type !== "Scaffold") {
-    if (Array.isArray(tree.children)) {
-      const fab = t.fab && !tree.children.some((n) => n && n.type === "FloatingActionButton") ? [tgFab(ctx)] : [];
-      return { ...tree, children: [...tree.children, ...fab, ...popup] };
-    }
-    return tgDecorate({ type: "Scaffold", body: tree }, ctx);
+  if (t.welcome) {
+    // Back is left to Kino (it closes the screen; the welcome shows again on the next opening).
+    return { type: "Scaffold", ...(tree.type === "Scaffold" && tree.appBar ? { appBar: tree.appBar } : {}),
+      ...(tree.every ? { every: tree.every } : {}), ...(tree.lifecycle ? { lifecycle: tree.lifecycle } : {}), body: tgWelcomeView(ctx) };
   }
-  const b = tree.body;
-  const body = !popup.length ? b : b && Array.isArray(b.children) ? { ...b, children: [...b.children, ...popup] }
-    : { type: "Column", key: "tgBody", children: [...(b ? [{ ...b, flex: 1 }] : []), ...popup] };
-  return { ...tree, ...(t.fab && !tree.floatingActionButton ? { floatingActionButton: tgFab(ctx) } : {}), ...(body ? { body } : {}) };
+  if (tree.type !== "Scaffold") {
+    // Kino draws a FAB only as a Scaffold's slot or a plain layout's child, never inside a list (a ListView root dropped it on a
+    // phone, 2026-12-19): any root that is not a Scaffold goes into one, its own root keys (timers, lifecycle) lifted with it.
+    if (Array.isArray(tree.children) && tree.children.some((n) => n && n.type === "FloatingActionButton")) return tree;
+    const { every, lifecycle, layout, ...inner } = tree;
+    return tgDecorate({ type: "Scaffold", ...(every ? { every } : {}), ...(lifecycle ? { lifecycle } : {}), ...(layout ? { layout } : {}), body: inner }, ctx);
+  }
+  return tree.floatingActionButton ? tree : { ...tree, floatingActionButton: tgFab(ctx) };
 }

@@ -2850,11 +2850,11 @@ var CONFIG_URL = "https://raw.githubusercontent.com/xuper-plugin/kino-assets/mai
 var TG_URL = "https://t.me/Kinoapptv";
 var IMG_TV = "https://raw.githubusercontent.com/xuper-plugin/kino-assets/main/telegram/welcome-tv.jpg";
 var IMG_PHONE = "https://raw.githubusercontent.com/xuper-plugin/kino-assets/main/telegram/welcome-phone.jpg";
-var KEY = "tgWelcome";
+var KEY = "tgSeen";
 var CFG_KEY = "tgConfig";
-var CFG_TTL_MS = 15 * 60 * 1e3;
-var CFG_TIMEOUT_MS = 4e3;
-var TG_POPUP = "tgWelcome";
+var CFG_TTL_MS = 5 * 60 * 1e3;
+var CFG_TIMEOUT_MS = 8e3;
+var CFG_RETRY_MS = 60 * 1e3;
 var host = (k) => k || globalThis.kino;
 var isHttps = (s) => typeof s === "string" && s.length <= 2048 && /^https:\/\/[^\s/]+\.[^\s/]+\/\S*$/.test(s);
 var isTgUrl = (s) => isHttps(s) && (s.startsWith("https://t.me/") || s.startsWith("https://telegram.me/"));
@@ -2886,7 +2886,8 @@ var readCache = (k) => {
 async function tgLoad(k) {
   const now = Date.now();
   const kept = readCache(k);
-  if (kept && now - kept.at >= 0 && now - kept.at < CFG_TTL_MS) return tgParse(kept.cfg);
+  if (kept && kept.cfg && now - kept.at >= 0 && now - kept.at < CFG_TTL_MS) return tgParse(kept.cfg);
+  if (kept && Number.isFinite(kept.failAt) && now - kept.failAt >= 0 && now - kept.failAt < CFG_RETRY_MS) return kept.cfg ? tgParse(kept.cfg) : null;
   try {
     const r = await host(k).fetch(CONFIG_URL, { timeoutMs: CFG_TIMEOUT_MS });
     if (!r || !r.ok) throw new Error("config " + (r && r.status));
@@ -2903,9 +2904,9 @@ async function tgLoad(k) {
     }
     return cfg2;
   } catch (_) {
-    const cfg2 = kept ? tgParse(kept.cfg) : null;
+    const cfg2 = kept && kept.cfg ? tgParse(kept.cfg) : null;
     try {
-      host(k).storage.set(CFG_KEY, JSON.stringify({ at: now, cfg: cfg2 }));
+      host(k).storage.set(CFG_KEY, JSON.stringify({ at: kept && kept.cfg ? kept.at : 0, cfg: cfg2, failAt: now }));
     } catch (_2) {
     }
     return cfg2;
@@ -2934,27 +2935,27 @@ function tgPlainHome(ev) {
 async function tgOpen(answer, ev, { id, allowWelcome = true, kino: k } = {}) {
   const base = answer && typeof answer === "object" ? answer : {};
   let tg = null;
-  let open = false;
   try {
     const cfg2 = typeof id === "string" && id ? await tgLoad(k) : null;
     if (cfg2 && cfg2.enabled && !cfg2.exclude.includes(id)) {
-      open = !!allowWelcome && cfg2.welcome && tgShouldWelcome(cfg2, k);
-      if (open) tgMarkWelcomed(cfg2.welcomeVersion, k);
+      const welcome = !!allowWelcome && cfg2.welcome && tgShouldWelcome(cfg2, k);
       const tv = !!ev && ev.device === "tv";
-      tg = { fab: cfg2.button, welcome: open, url: cfg2.url, img: tv ? cfg2.imageTv : cfg2.imagePhone };
+      tg = { fab: cfg2.button, welcome, url: cfg2.url, img: tv ? cfg2.imageTv : cfg2.imagePhone };
     }
   } catch (_) {
     tg = null;
-    open = false;
   }
-  return { ...base, state: { ...base.state || {}, tg }, ...open ? { ui: [...base.ui || [], { open: TG_POPUP }] } : {} };
+  return { ...base, state: { ...base.state || {}, tg } };
 }
 var tgOf = (ctx) => {
   const t2 = ctx && ctx.state && ctx.state.tg;
   return t2 && typeof t2 === "object" && isTgUrl(t2.url) && isHttps(t2.img) ? t2 : null;
 };
-var goUrl = (url) => ({ go: { url: { href: url, title: "Telegram" } } });
-function tgWelcomePopup(ctx) {
+var LINK_TITLE = { es: "Vas a salir al grupo de Telegram oficial de Kino", en: "You will go to Kino's official Telegram group" };
+var goUrl = (url, lang) => ({ go: { url: { href: url, title: lang === "en" ? LINK_TITLE.en : LINK_TITLE.es } } });
+var JOIN = { event: "tgJoin", arg: "join" };
+var CLOSE = { event: "tgJoin", arg: "close" };
+function tgWelcomeView(ctx) {
   const tv = !!ctx && ctx.device === "tv";
   const t2 = tgOf(ctx);
   const image = {
@@ -2966,39 +2967,75 @@ function tgWelcomePopup(ctx) {
     alt: "\xDAnete a Kino en Telegram",
     altEn: "Join Kino on Telegram"
   };
-  const close = { label: "Cerrar", labelEn: "Close", variant: tv ? "primary" : "text" };
-  return {
-    type: "AlertDialog",
-    key: TG_POPUP,
-    // On a TV the picture's QR is scanned with the phone: nothing to press but Close (its first focus).
-    children: [tv ? image : { type: "Card", key: "tgWelcomeCard", flush: true, onTap: "tgJoin", children: [image] }],
-    buttons: tv ? [close] : [{ label: "Unirme", labelEn: "Join", event: "tgJoin", variant: "primary" }, close]
+  const picture = tv ? { ...image, maxWidth: 560 } : { type: "Card", key: "tgWelcomeCard", flush: true, maxWidth: 400, onTap: JOIN, children: [image] };
+  const close = {
+    type: tv ? "ElevatedButton" : "Button",
+    ...tv ? {} : { variant: "secondary" },
+    key: "tgClose",
+    icon: "arrow_forward",
+    labelText: "Continuar",
+    labelTextEn: "Continue",
+    onPressed: CLOSE,
+    ...tv ? { autofocus: true } : {}
   };
+  const corner = {
+    type: "IconButton",
+    key: "tgCloseX",
+    icon: "close",
+    labelText: "Cerrar",
+    labelTextEn: "Close",
+    onPressed: CLOSE,
+    positioned: { top: 8, right: 8 }
+  };
+  const framed = { type: "Stack", key: "tgWelcomeFrame", children: [picture, corner] };
+  const buttons = tv ? [close] : [{ type: "ElevatedButton", key: "tgJoinButton", icon: "send", labelText: "Unirme", labelTextEn: "Join", onPressed: JOIN }, close];
+  return { type: "SingleChildScrollView", key: "tgWelcome", flex: 1, children: [{
+    type: "Column",
+    key: "tgWelcomeColumn",
+    padding: { compact: 16, expanded: 24 },
+    gap: 16,
+    crossAxisAlignment: "center",
+    children: [
+      framed,
+      { type: "Row", key: "tgWelcomeButtons", gap: 12, mainAxisAlignment: "center", children: buttons }
+    ]
+  }] };
 }
 function tgFab(ctx) {
   const t2 = tgOf(ctx);
-  return { type: "FloatingActionButton", key: "tgFab", icon: "send", labelText: "Telegram", labelTextEn: "Telegram", onPressed: goUrl(t2 ? t2.url : TG_URL) };
+  return { type: "FloatingActionButton", key: "tgFab", icon: "send", labelText: "Telegram", labelTextEn: "Telegram", onPressed: goUrl(t2 ? t2.url : TG_URL, ctx && ctx.lang) };
 }
-function tgHandle(event) {
+function tgHandle(event, k) {
   const name = event && (event.name != null ? event.name : event.event);
   if (name !== "tgJoin") return null;
   const t2 = tgOf(event);
-  return t2 ? { ...goUrl(t2.url), ui: [{ close: TG_POPUP }] } : null;
+  if (!t2) return null;
+  const closing = event.arg === "close";
+  if (!closing && !t2.welcome) return goUrl(t2.url, event.lang);
+  const kept = readCache(k);
+  const cfg2 = kept && tgParse(kept.cfg);
+  if (cfg2) tgMarkWelcomed(cfg2.welcomeVersion, k);
+  const state = { state: { tg: { ...t2, welcome: false } } };
+  return closing ? state : { ...goUrl(t2.url, event.lang), ...state };
 }
 function tgDecorate(tree, ctx) {
   const t2 = tgOf(ctx);
   if (!t2 || !t2.fab && !t2.welcome || !tree || typeof tree !== "object") return tree;
-  const popup = t2.welcome ? [tgWelcomePopup(ctx)] : [];
-  if (tree.type !== "Scaffold") {
-    if (Array.isArray(tree.children)) {
-      const fab = t2.fab && !tree.children.some((n) => n && n.type === "FloatingActionButton") ? [tgFab(ctx)] : [];
-      return { ...tree, children: [...tree.children, ...fab, ...popup] };
-    }
-    return tgDecorate({ type: "Scaffold", body: tree }, ctx);
+  if (t2.welcome) {
+    return {
+      type: "Scaffold",
+      ...tree.type === "Scaffold" && tree.appBar ? { appBar: tree.appBar } : {},
+      ...tree.every ? { every: tree.every } : {},
+      ...tree.lifecycle ? { lifecycle: tree.lifecycle } : {},
+      body: tgWelcomeView(ctx)
+    };
   }
-  const b = tree.body;
-  const body = !popup.length ? b : b && Array.isArray(b.children) ? { ...b, children: [...b.children, ...popup] } : { type: "Column", key: "tgBody", children: [...b ? [{ ...b, flex: 1 }] : [], ...popup] };
-  return { ...tree, ...t2.fab && !tree.floatingActionButton ? { floatingActionButton: tgFab(ctx) } : {}, ...body ? { body } : {} };
+  if (tree.type !== "Scaffold") {
+    if (Array.isArray(tree.children) && tree.children.some((n) => n && n.type === "FloatingActionButton")) return tree;
+    const { every, lifecycle, layout, ...inner } = tree;
+    return tgDecorate({ type: "Scaffold", ...every ? { every } : {}, ...lifecycle ? { lifecycle } : {}, ...layout ? { layout } : {}, body: inner }, ctx);
+  }
+  return tree.floatingActionButton ? tree : { ...tree, floatingActionButton: tgFab(ctx) };
 }
 
 // src/logo.js
@@ -4126,8 +4163,7 @@ async function screenEvent(ev) {
       case "open": {
         if (!isSupporter()) return { state: { ready: true }, focus: "pwEnter" };
         const opened = !status().usable && !await fetchPreHome() ? { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } } : ready(ev, { syncing: false, catchUp: true, ...importFlags() });
-        const drawnHome = !opened.state.syncing && !!(ev.installed && ev.installed[RESOLVER_REPO]);
-        return tgOpen(opened, ev, { id: "megavideo", allowWelcome: drawnHome && !ev.tgAfterPaywall && tgPlainHome(ev) });
+        return tgOpen(opened, ev, { id: "megavideo", allowWelcome: !ev.tgAfterPaywall && tgPlainHome(ev) });
       }
       case "refreshCatalog":
         if (!status().usable) return { toast: { text: "El cat\xE1logo todav\xEDa se est\xE1 preparando.", textEn: "The catalog is still being prepared.", role: "info" } };
