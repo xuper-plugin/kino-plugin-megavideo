@@ -75,6 +75,8 @@ export function tvHomeView(ctx, data, { section = "home", kind } = {}) {
   ] };
   // the rows scroll under the head, which stays: one row at a time at the bottom, as the mockup
   const list = { type: "SingleChildScrollView", key: "tvRows", gap: 24, padding: { top: 0, bottom: 24, start: side, end: sp(16 + c.insets.right) },
-    positioned: { top: INFO_H, left: 0, right: 0, bottom: 0 }, children: [...importingRows(ctx && ctx.state), ...rows] };
-  return shell(ctx, { section, body: [info, list], back, root: sectionRoot(ctx && ctx.state, section), inset: false });
+    positioned: { top: INFO_H, left: 0, right: 0, bottom: 0 }, children: rows };
+  // the import banner stays put at the head's right: inside the rows, the focus Kino gives the first card scrolled it off the screen
+  const banner = importingRows(ctx && ctx.state).map((b) => ({ ...b, positioned: { top: NAV_CLEAR, right: 48 + c.insets.right, width: "30%" } }));
+  return shell(ctx, { section, body: [info, list, ...banner], back, root: sectionRoot(ctx && ctx.state, section), inset: false });
 }

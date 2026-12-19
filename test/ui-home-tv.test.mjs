@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkScreenTree, countNodes } from "../sdk/screen.mjs";
-import { tvHomeView, focusDataOf } from "../src/ui/tv.js";
+import { tvHomeView, focusDataOf, INFO_H } from "../src/ui/tv.js";
 
 const ZERO = { top: 0, bottom: 0, left: 0, right: 0 };
 const ctx = (caps, state = {}) => ({ device: "tv", state, ...(caps ? { caps, insets: ZERO } : {}) });
@@ -239,6 +239,16 @@ test("the import banner (Descargando catálogo… N %, a bar, N de M títulos) t
     assert.deepEqual(check(tree).dropped, []);
   }
   assert.ok(!nodes(tvHomeView(ctx(ON, { importing: false }), full())).some((n) => n.key === "importing"));
+});
+
+test("on the TV the import banner stays put above the rows: inside them, the focus Kino gives the first card scrolled it off the screen", () => {
+  const state = { importing: true, importPct: 42, importTitles: 4200, importTotal: 10000 };
+  const tree = tvHomeView(ctx(ON, state), full());
+  const scroll = nodes(tree).find((n) => n.key === "tvRows");
+  assert.ok(!nodes(scroll).some((n) => n.key === "importing"), "not in the rows that scroll");
+  const banner = nodes(tree).find((n) => n.key === "importing");
+  assert.ok(banner && banner.positioned && banner.positioned.top !== undefined, "pinned to the screen");
+  assert.ok(banner.positioned.top + 150 <= INFO_H, "within the head, clear of the rows");
 });
 
 test("every card and Top 10 cell carries focusData with its own ref, kind and id (the play slot works from any of them)", () => {
