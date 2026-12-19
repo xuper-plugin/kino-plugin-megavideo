@@ -313,3 +313,15 @@ test("the stored index names home A (kept without logos), the live index home B 
   assert.equal((await loadHome()).logo.m1, "https://image.tmdb.org/t/p/w500/l1.png");
   assert.deepEqual(stored(kino).logos, { 1: "/l1.png" });
 });
+
+test("scripts/gen-home.mjs over a schema-3 release: the same rows as the imported catalog, with no title file and no stored index to lean on", async () => {
+  const { generate } = await import("../scripts/gen-home.mjs");
+  const { rel } = await setup(null);
+  const want = await homeData();
+  rel.reset();
+  const made = await generate({ key, fetchImpl: rel.fetchImpl });
+  assert.ok(made.rows.some((r) => r.items.length));
+  assert.deepEqual(made.rows, want.rows);
+  assert.equal(rel.hits.filter(([, name]) => name.startsWith("t/")).length, 0, "no title file is downloaded");
+  assert.ok(rel.fetches["index-v3.json"] >= 1, "the index is read from the network, not from storage");
+});

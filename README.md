@@ -7,39 +7,58 @@ updates itself, from this repository's [`catalog` release](../../releases/tag/ca
 
 ## The catalog (release `catalog`)
 
-Every file is at `https://github.com/xuper-plugin/kino-plugin-megavideo/releases/download/catalog/<name>`.
+The plugin reads a light index and one small file per title. The index (`index-v3.json`, schema 3) holds what the app needs to
+list and search every title; a title's links are not in it: the plugin downloads them when the title is opened. A new install
+imports about 4 MB of index instead of the 100+ MB of links the older formats carried.
+
+Every file except `index-v3.json` is sealed (see "Sealed files"). The plugin asks the publisher's hosts in this order: its own
+router, this repository's `data` branch (served raw), then the `catalog` Release. A file is the host's address plus its `name`; an
+index or file one host cannot give is asked from the next. The title files live on the router only.
 
 | File | What it is |
 |---|---|
-| `index.json` | What exists. Plain JSON. Always read first; uploaded last, so it only names files already there. |
-| `base-<id>-part-<nn>.json.gz.enc` | The whole catalog as of change `base.seq`: every playable title with its live servers, whole titles per part, many parts (each ≤ 3 MB unpacked, ≤ 1.2 MB sealed). |
-| `chunk-<n>-<from>-<to>.json.gz.enc` | Every change numbered `from`..`to`, each in its current (absolute) state (≤ 3 MB unpacked, ≤ 1.2 MB sealed). The last chunk is open: it grows once a day and is uploaded under a new name (the old one is removed) until it passes ~2.5 MB unpacked, then it is sealed and never changes. |
+| `index-v3.json` | What exists. Plain JSON, always read first, uploaded last, so it only names files already there. |
+| `v3-base-<id>-part-<nn>-<hash>.enc` | The index as of change `base.seq`: the `t:` record of every playable title (and the `t:k` pages of the few series that need them), at most 1.5 MB unpacked per part, the verified titles first, then the newest. No links. |
+| `v3-lists-<hash>.enc` | The lists the screens draw from, already computed for `base.seq` (see "Lists"). |
+| `v3-chunk-<from>-<to>-<hash>.enc` | Every change numbered `from`..`to`: the `t:` records that changed or left, and a `summary` the plugin applies to its lists. |
+| `t/<id % 100, two digits>/<id>.enc` | One title: its links. About 0.5 KB sealed for the median title, 104 KB at most. Fixed name; it is rewritten only when the title's `sv` grows. |
 
-Parts and chunks are kept small because the plugin opens one at a time inside Kino's 64 MB script heap (the unpacked
-text is held about twice while it is parsed). The plugin needs Kino 0.9.94 (`apiVersion` 35, for `catalogLarge`).
-
-`index.json`:
+`index-v3.json`:
 
 ```json
-{ "schema": 1, "cipher": "aes-256-gcm", "head": 182340, "at": "…",
-  "base":   { "id": 3, "seq": 150000, "parts": [{ "name": "…", "url": "…", "sha256": "…", "bytes": 3400000, "iv": "…", "titles": 9500 }] },
-  "chunks": [{ "n": 41, "from": 150001, "to": 158200, "name": "…", "url": "…", "sha256": "…", "bytes": 1000000, "iv": "…", "sealed": true }],
-  "oldest": 120001 }
+{ "schema": 3, "cipher": "aes-256-gcm", "head": 500000, "at": "…", "nextAt": "…", "oldest": 490000,
+  "base":   { "id": 1, "seq": 496739, "parts": [{ "name": "…", "sha256": "…", "iv": "…", "bytes": 1200000, "titles": 4000 }] },
+  "lists":  { "name": "…", "sha256": "…", "iv": "…", "bytes": 300000 },
+  "chunks": [{ "name": "…", "from": 496740, "to": 498100, "sha256": "…", "iv": "…", "bytes": 90000 }],
+  "home":   { "name": "…", "sha256": "…", "iv": "…", "bytes": 50000, "url": "…" }, "hosts": { } }
 ```
+
+`nextAt` is when the publisher plans its next publication; `hosts` is the share of plays that worked per host. Parts and chunks
+have no `url`; only `home` (the curated rows) keeps one.
+
+Parts and chunks are kept small because the plugin opens one at a time inside Kino's 64 MB script heap. The plugin needs Kino 0.9.94
+(`apiVersion` 35, for `catalogLarge`).
+
+The publisher still makes `index.json` and `index-v2.json` (the older formats) for plugins older than 0.6.0. This plugin never reads
+them and carries no code for them: a Kino that cannot read the schema-3 index keeps what it has until the plugin is updated.
 
 ### Sealed files
 
-Every data file is its gzip encrypted with AES-256-GCM: a random 12-byte IV per file (`iv` in the index, hex) and the
-16-byte tag appended, as `kino.crypto.decrypt` takes it. The key is the manifest's sealed secret `catalogKey`
-(`use: "cipher-key"`, sealed for this repository): only Kino opens it, and the plugin's code never sees it. Reading a file:
+Every data file is its gzip encrypted with AES-256-GCM, the 16-byte tag appended, as `kino.crypto.decrypt` takes it. In the index a
+file's random 12-byte IV is `iv` (hex); in a title file it travels in the file itself, as its first 12 bytes (a title has no entry
+in the index). The key is the manifest's sealed secret `catalogKey` (`use: "cipher-key"`, sealed for this repository): only Kino
+opens it, and the plugin's code never sees it. Reading a file named by the index:
 
 ```js
-const r = await kino.fetch(file.url, { timeoutMs: 15000 });                       // ≤ 1.2 MB
+const r = await kino.fetch(host + file.name, { timeoutMs: 15000 });               // ≤ 1.2 MB
 if (kino.crypto.hash("sha256", r.base64(), { inputEncoding: "base64" }) !== file.sha256) throw …;
 const gz = kino.crypto.decrypt("aes-256-gcm", { key: kino.secret("catalogKey"), iv: file.iv, ivEncoding: "hex",
   data: r.base64(), outputEncoding: "base64" });
-const doc = JSON.parse(kino.crypto.gunzip(gz));                                    // ≤ 3 MB unpacked
+const doc = JSON.parse(kino.crypto.gunzip(gz));                                    // ≤ 1.5 MB unpacked
 ```
+
+A title file is checked differently: it has no hash in the index, so the AES-GCM tag is what says it is intact, and the `i` inside
+must be the title that was asked for.
 
 The seal only opens when the plugin is installed from this repository's default branch (not `@branch`, not a manifest
 URL). The release URLs redirect to GitHub's download hosts (`release-assets.githubusercontent.com`, formerly
@@ -50,51 +69,61 @@ file). The kit cannot open a seal: it runs only where `.kino-secrets.json` holds
 never committed). `sdk/kino-shim.mjs` here unzips up to 15 MB as the app does (PluginCrypto.MAX_GUNZIP_BYTES); the
 upstream kit still says 5 MB.
 
-### File format (schema 1, gzip JSON)
+### File format (schema 3, gzip JSON)
 
-- `pre`: `[[prefix, host, referer|null], …]`. A **server** is `[preIndex, rest, flags]`, or `[preIndex, rest, flags, kbps]`
-  when its speed is known (the median kbps people got in the last 7 days: sort by it for "best first"); its URL is
-  `prefix + rest`, and `referer` (when there is one) goes with it to the resolver.
-- `img`: `[prefix, …]`. A **picture** is `[imgIndex, rest]`.
-- `flags`: the language letter (`L` latino, `E` castellano, `S` subtitulado, `O` original, `?`) and the quality mask in
-  base 36 (1 = 360, 2 = 480, 4 = 720, 8 = 1080, 16 = 2160; 0 unknown). `"L8"` = latino 1080p.
-- **Title**: `{ i: id, k: "m"|"s", t: name, o?: original name, y?: year, tm?: TMDB id, im?: IMDb id, g?: genres, ok?: 1, l?: languages (`LES`),
-  p?: poster, b?: backdrop, s?: [server] (movie), e?: [[season, episode, [server]]] (series) }`. `s` and `e` only in a base.
-- `g`: a JSON array of integer genre codes (at most 5, the category first) from a fixed table the plugin carries
-  (`src/genres.js`, ES and EN names): 1 Anime, 2 Doramas, 3 Documentales, 4 Animados, 5 Donghua (the categories), then TMDB's
-  genres from 10 (Acción 10 ... Política 32). Codes are never renumbered; a `g` that is still text (older data) is ignored.
-  `ok`: 1 when the title has a server verified in the last 30 days, absent otherwise. `l`: the languages with an active
-  server, letters in the fixed order `LES` (L latino, E castellano, S subtitulado), absent when unknown. A change of `ok`,
-  `g` or `l` is a change of the title (it comes in a chunk). A base is ordered `ok` first, then newest (highest id) first,
-  so part 1 holds what is verified and the newest.
-- **Base**: `{ v: 1, type: "base", base, part, parts, seq, pre, img, titles }`.
-- **Chunk**: `{ v: 1, type: "chunk", n, from, to, pre, img, titles, servers }`; `titles` has the metadata of every title the
-  chunk touches, and `servers` is `[[titleId, season|null, episode|null, preIndex, rest, flags, alive, kbps?]]`. A server
-  is known by its URL inside its title and episode: `alive` 1 adds or updates it (with `kbps` when known), 0 removes it.
+- **Part**: `{ v: 1, upsert: [record, …], remove: [] }`. **Chunk**: the same, with `remove` holding the `t:` and `t:k` ids that left and
+  a `summary`: one row `[id, kind, genres, ok, year, languages]` per title it touches, or `[id]` for a title that left the catalog.
+  The plugin applies the summary to its lists; the records go into `kino.catalog` as they are.
+- **`t:<id>` record** (what search and the rows read): `{ id, title, sort, data }` with `data.k` (`m` movie, `s` series),
+  `data.sv` (see below), the year, genres, languages, `ok`, the poster, the TMDB and IMDb ids, and the counts of link blocks the
+  title has. A series that needs them also has `t:<id>:k<n>` pages that list its episodes.
+- **`sv`**, the title's version: the largest `servers.seq` of the title, dead servers included (without them, removing the newest
+  server would lower it and a device would not notice). It follows the servers only, not the metadata: a change of verified
+  flag, languages or genres changes the `t:` record (it comes in a chunk) but leaves `sv` and the title file as they were.
+- **Lists** (`v3-lists`): `{ v: 1, seq, values }`, `values` being what `buildLists` (`src/catalog/lists.js`) returns: `recentM`,
+  `recentS`, `genres`, `buckets`, `cats`, `facets`, `gnames` and `titles`. The publisher and the plugin use the same function.
+- **Title file** (`t/…/<id>.enc`): 12-byte iv, ciphertext, 16-byte tag; unpacked it is `{ v: 1, i, sv, upsert: [record, …] }`: the
+  title's `t:` record and its link blocks (`v:<id>:<n>` for a movie, `e:<id>:<n>` for a series; its `t:k` pages too). Block 0 carries `sv`. A link block holds the
+  servers, with `pre` and `img` tables of its own as the older formats had. The plugin keeps the `sv` it has of each title in
+  its block 0.
 - A published server is one the catalog believes plays, including one that failed for someone and is waiting for the
   catalog's own check; a reported link appears only after the catalog played it.
-
-Each file has its own `pre` and `img`: a part or a chunk is read alone. Every part and chunk, unpacked, is at most ~3 MB
-(≤ 1.2 MB sealed); a big base is many parts.
+- The genre codes are a fixed table the plugin carries (`src/genres.js`, ES and EN names): 1 Anime, 2 Doramas, 3 Documentales,
+  4 Animados, 5 Donghua (the categories), then TMDB's genres from 10 (Acción 10 ... Política 32). Codes are never renumbered.
+  A base is ordered `ok` (a server verified in the last 30 days) first, then newest (highest id) first, so part 1 holds what is
+  verified and the newest.
 
 ### How the plugin keeps it (the same rule for every install)
 
-It keeps `baseId` and `seq` (the last change applied) and reads `index.json` at most every 6 hours:
+It keeps `baseId` and `seq` (the last change applied), the index it read and when the next read is due. It reads `index-v3.json` when
+`nextAt` has passed, measured against the `Date` header of the server's answer (a TV's own clock is often wrong): between 1 and 24 hours
+from now, 12 hours without that header, plus up to 30 minutes at random. It never asks sooner than that, except when a file it needs
+is gone.
 
-- **No catalog yet** (new install or reinstall), **`schema` changed**, or **too far behind** (`seq + 1 < oldest`): download
-  the current base part by part (resumable), set `seq = base.seq`, then apply the chunks with `to > seq`.
-- **Behind**: download only the chunks with `to > seq` and apply them in order. The base is never downloaded again.
-- **Up to date** (`seq == head`): nothing.
+- **No catalog yet** (new install or reinstall), **`schema` changed**, or **too far behind** (`seq + 1 < oldest`): import the current
+  base file by file (resumable): `lists` first, then each part, set `seq = base.seq`, then apply the chunks with `to > seq`. A catalog
+  that is already there is not cleared: the new index is imported over it, in the background, and everything works on the old one meanwhile. The
+  titles its old lists named and the new ones do not are removed.
+- **Behind**: download only the chunks with `to > seq` and apply them in order (about 90-140 KB on a normal day). The base is never downloaded again.
+- **Up to date** (`head` unchanged): nothing else is downloaded.
 
-Every file is checked against its `sha256` before it is applied. A new base comes out every ~90 days (or when the chunks
-since the last one weigh more than half of it); installs that already have a catalog keep using chunks. The last two bases
-and ~120 days of chunks stay in the release.
+Each file goes through one step on every Kino. With **Kino 0.9.97 or later** (`kino.catalog.importFile`) Kino downloads, checks, decrypts,
+inflates and writes it, and the plugin only applies the returned `summary` to its lists; on an older Kino the plugin does the same work
+itself, in batches of 500 records. The `lists` file is always opened and stored by the plugin. Every file is checked against its `sha256` before it
+is applied. If a host fails, the next one is tried at once; the retry waits (5 s, doubling) only after every host has failed. A file gone
+from every host, or with a wrong hash, makes the plugin read the index again. This plugin declares no background `job`: the steps run from
+Kino's setup, from the screen, and from a short step at most once a minute when Kino loads its Home.
 
-**Kino 0.9.97 or later** (it has `kino.catalog.importFile`) and an `index-v2.json` in the release (same fields, `schema: 2`, files
-in Kino's catalog-import format): each base part or chunk is one `importFile`; Kino downloads, checks, decrypts, inflates and
-writes it, and the plugin only applies the returned `summary` to its lists. A device that moves to it installs one fresh base. A file
-gone from the release or with a wrong hash makes the plugin read the index again. Older Kinos, or a release without
-`index-v2.json`, keep the path above, unchanged.
+**A title's links** are downloaded when it is opened: `prepare` (when the person stays a moment on the page), `details`, `episodes` and `resolve` all
+call the same function, which downloads the title file if its blocks are missing or the index's `sv` is greater than the stored one. The
+title's blocks are written in one operation and the ones left over are removed. It always uses the plugin's own JavaScript path, not
+`importFile`, which takes one import at a time and would collide with the index's. A title is asked for at most once every 10 minutes;
+a copy older than the stored one (raw's cache lasts about 5 minutes) is not used. If the download fails, the stored links are used;
+with none, the title says it is unavailable and asks to try again. If no link plays, the file is asked again at once (not through the
+index), once per 10 minutes per title.
+
+A new base comes out every ~90 days (or when the chunks since the last one weigh more than half of it); installs that already have a
+catalog keep using chunks. The last two bases and ~120 days of chunks stay published.
 
 ### What the screen shows
 
@@ -130,13 +159,13 @@ gone from the release or with a wrong hash makes the plugin read the index again
   then (`status().ready`). A title of it that is not imported yet answers "Este título todavía se está importando" (`unavailable`).
   Without the file (or when it fails), the first load is the one below.
 - **First load**: Kino holds every call to the plugin until `setupStatus` says ready, so the plugin says it as soon as the
-  catalog is usable (part 1 of the base is in: `status().usable`) or there is home data to draw; `setupRun` is done then too. The rest imports behind the
-  screen's rows through the catch-up timer (1 s timer, 3 s steps, with a backoff when a step fails) with the label
-  "Importando catálogo… N %"; search and rows work on what is in. A background `job` cannot do it: jobs may not use
-  `kino.catalog`. A part is opened once: the parsed file is kept in memory between steps (Kino keeps a plugin's runtime
-  between calls, 5 minutes idle) and re-opened from the stored copy when the runtime was discarded. The gate's tick chains a
-  second step after a quick download only when the event still has time for a whole download (steps take an event
-  `deadline`). Steps log `[mv] open …` and `[mv] step …` timing lines (download, open, build, upsert, lists) through
+  catalog is usable (the `lists` file and part 1 of the index are in: `status().usable`) or there is home data to draw; `setupRun` is done then too. The first screen
+  and the titles on it can be opened before the index finishes: a title's links come from its own file. The rest of the index imports behind the
+  screen's rows through the catch-up timer (1 s timer, 3 s steps, with a backoff when every host has failed) with the label
+  "Importando catálogo… N %"; the rows work on what is in, and search turns on when the last part is. A part is opened once: the
+  parsed file is kept in memory between steps (Kino keeps a plugin's runtime between calls, 5 minutes idle) and re-opened from the stored copy
+  when the runtime was discarded. The gate's tick chains a second step after a quick download only when the event still has time for
+  a whole download (steps take an event `deadline`). Steps log `[mv] step …` timing lines (download, open, upsert) through
   `kino.log` when they take 300 ms or more.
 
 - **Curated rows** (`index.home`, a small sealed file read with the index and kept in `kino.storage` under `home`, at most 50 KB):
