@@ -51,7 +51,7 @@
 // pages (dropGone); their v:/e: blocks stay (nothing reads them without a `t:`).
 //
 // Who runs the steps: Kino's setup (setupRun) and the screen (the gate's ticks, then the catch-up timer behind the rows).
-// There is no background job (Kino does not let a job write kino.catalog yet): besides the screen and setup, Kino's Home call
+// This plugin declares no job (kino.catalog is writable from a job since Kino 0.9.95, but it has none): besides the screen and setup, Kino's Home call
 // (home(), homeStep in plugin.js) applies a short step at most once a minute; a chunk published while all of them are idle is applied the next time
 // the screen is open (its catch-up) or setup runs; resolve only marks the index read as due.
 
@@ -437,8 +437,8 @@ async function backingOff(file, o) {
 }
 
 /**
- * A failed (or refused) import: its job is forgotten and the next try waits (cancelled: none; busy: a little) and takes the other
- * host. Throws real failures. `both`: every host was asked in this very try.
+ * A failed (or refused) import: its job is forgotten and the next try takes the next host at once, and waits only once every host
+ * has failed (cancelled: none; busy: a little). Throws real failures. `both`: every host was asked in this very try.
  */
 function importFailed(file, e, o, both = false) {
   sDel(K.job);
@@ -447,7 +447,11 @@ function importFailed(file, e, o, both = false) {
   if (code === "no_space") throw e; // not the file's fault: no wait, the step says so
   const had = failure(file);
   const n = code === "busy" ? (had ? int(had.n) : 0) : (had ? int(had.n) : 0) + 1;
-  const wait = code === "busy" ? Math.min(BUSY_MS, o.backoff) : Math.min(BACKOFF_MAX_MS, o.backoff * 2 ** Math.max(0, n - 1));
+  // Another host has not failed yet: try it at once (with the first one down, a wait per file would cost 5 s on every part). The backoff
+  // starts when every host has failed (a JS try asks them all, so `both` is that already) and doubles from there. Each failure still
+  // ends the step, so setup's loop and the screen's ticks run at most HOSTS.length quick tries before the first wait.
+  const wait = code === "busy" ? Math.min(BUSY_MS, o.backoff)
+    : !both && n < HOSTS.length ? 0 : Math.min(BACKOFF_MAX_MS, o.backoff * 2 ** Math.max(0, both ? n - 1 : n - HOSTS.length));
   sSet(K.jobFail, JSON.stringify({ sha: file.sha256, n, until: Date.now() + wait }));
   if (code === "busy") return;
   // a file gone from the host (Kino reports a 404 as `network`) or not the one the index names, on every host: the index is owed a

@@ -42,7 +42,7 @@ test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force:
  * `script` can hold, per file name, a list of outcomes for its starts: "ok", or an error code (start refused: "busy"; otherwise the
  * job fails with it); `polls`: running answers before done.
  */
-function setup({ chunk, native = true, polls = 1, script = {}, storage, phase = "download" } = {}) {
+function setup({ chunk, native = true, polls = 1, script = {}, storage, phase = "download", routerDown = false, allDown = false } = {}) {
   const rel = release();
   const docs = new Map();
   publish(rel, docs, { chunk });
@@ -55,7 +55,7 @@ function setup({ chunk, native = true, polls = 1, script = {}, storage, phase = 
     async importFile(o) {
       const name = nameOf(o.url);
       starts.push(o);
-      const out = (script[name.replace(/-[0-9a-f]{12}\.enc$/, "")] || []).shift() ?? "ok";
+      const out = allDown || (routerDown && o.url.startsWith(ROUTER)) ? "network" : (script[name.replace(/-[0-9a-f]{12}\.enc$/, "")] || []).shift() ?? "ok";
       if (out === "busy") throw Object.assign(new Error("busy"), { code: "busy" });
       const job = `j${++n}`;
       jobs.set(job, { doc: docs.get(name), left: polls, out });
@@ -126,21 +126,48 @@ test("a chunk summary row [i] drops the title from the lists", async () => {
   assert.equal((await kino.catalog.get(["t:4"])).length, 0);
 });
 
-test("a failed import retries with backoff, from the other host, and then goes on", async () => {
-  const { starts, kino } = setup({ script: { "v3-b0": ["network"] } });
-  await step({ backoffMs: 60000 }); // started, running
-  await assert.rejects(step({ backoffMs: 60000 }), { code: "network" }); // failed
+const failOnce = async (opts) => { for (let i = 0; i < 10; i++) { try { await step(opts); } catch { return; } } assert.fail("never failed"); };
+const retry = (kino) => { const f = JSON.parse(kino.storage.get("importFail")); kino.storage.set("importFail", JSON.stringify({ ...f, until: 0 })); };
+
+test("a failed import goes to the next host at once, and the backoff starts when every host has failed", async () => {
+  const { starts, kino } = setup({ script: { "v3-b0": ["network", "network", "network"] } });
+  const waitOf = () => JSON.parse(kino.storage.get("importFail")).until - Date.now();
+  await failOnce({ backoffMs: 60000 });
+  assert.ok(waitOf() <= 0, "the router failed: the next host has no wait");
+  await failOnce({ backoffMs: 60000 });
+  assert.ok(waitOf() <= 0, "raw failed: the Release has no wait");
+  await failOnce({ backoffMs: 60000 });
+  assert.ok(waitOf() > 50000, "every host failed: now it waits");
   const n = starts.length;
   const r = await step({ backoffMs: 60000 }); // inside the wait: nothing is started again
   assert.equal(starts.length, n);
   assert.equal(r.done, false);
-  const f = JSON.parse(kino.storage.get("importFail"));
-  assert.equal(f.n, 1);
-  kino.storage.set("importFail", JSON.stringify({ ...f, until: 0 })); // the wait is over
+  assert.equal(JSON.parse(kino.storage.get("importFail")).n, 3);
+  retry(kino); // the wait is over
   const labels = await until(OPTS);
   assert.equal(labels.at(-1), "Catálogo al día");
   const b0 = starts.filter((o) => o.url.includes("v3-b0")).map((o) => o.url.slice(0, o.url.indexOf("v3-b0")));
-  assert.deepEqual(b0, [ROUTER, RAW], "the router first, the next host after its failure");
+  assert.deepEqual(b0, [ROUTER, RAW, REL, ROUTER], "the next host after each failure, the router again once all failed");
+});
+
+test("with the first host down a whole base goes in with no backoff wait", async () => {
+  const { starts, kino } = setup({ routerDown: true });
+  const labels = await until({ backoffMs: 60000 }); // any wait would leave a file stuck for 60 s
+  assert.equal(labels.at(-1), "Catálogo al día");
+  assert.equal(kino.storage.get("seq"), "15");
+  assert.equal(starts.filter((o) => o.url.startsWith(ROUTER)).length, starts.filter((o) => o.url.startsWith(RAW)).length, "every file tried the router once, then raw");
+});
+
+test("with every host down the waits are 5 s, 10 s, 20 s", async () => {
+  const { kino } = setup({ allDown: true });
+  const waits = [];
+  for (let i = 0; i < 5; i++) {
+    await failOnce({ backoffMs: 5000 });
+    const f = JSON.parse(kino.storage.get("importFail"));
+    if (f.n >= 3) waits.push(Math.round((f.until - Date.now()) / 1000));
+    retry(kino);
+  }
+  assert.deepEqual(waits.map((w) => Math.round(w / 5) * 5), [5, 10, 20]);
 });
 
 test("cancelled and busy are not failures: the file is started again", async () => {
@@ -170,16 +197,15 @@ test("without importFile the plugin imports the same files itself", async () => 
 });
 
 test("a failed status without an error is import_failed and backs off", async () => {
-  const { starts } = setup({ script: { "v3-b0": ["", ""] } });
-  await step({ backoffMs: 60000 });
-  await assert.rejects(step({ backoffMs: 60000 }), { code: "import_failed" });
+  const { starts } = setup({ script: { "v3-b0": ["", "", ""] } });
+  await failOnce({ backoffMs: 60000 });
+  await failOnce({ backoffMs: 60000 });
+  await assert.rejects(async () => { for (let i = 0; i < 5; i++) await step({ backoffMs: 60000 }); }, { code: "import_failed" });
   const n = starts.length;
   await step({ backoffMs: 60000 });
   assert.equal(starts.length, n, "backing off");
 });
 
-const failOnce = async (opts) => { for (let i = 0; i < 10; i++) { try { await step(opts); } catch { return; } } assert.fail("never failed"); };
-const retry = (kino) => { const f = JSON.parse(kino.storage.get("importFail")); kino.storage.set("importFail", JSON.stringify({ ...f, until: 0 })); };
 
 test("a chunk gone from the release (HTTP 404) marks the index owed only after every host failed it, and the renamed chunk is imported", async () => {
   const { kino, rel, republish } = setup({ script: { "v3-c1": ["network404", "network404", "network404"] } });

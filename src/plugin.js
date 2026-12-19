@@ -119,7 +119,7 @@ const HOME_STEP_MS = 3000; // the catalog's own step inside Kino's home call (Ki
 const HOME_STEP_EVERY_MS = 60 * 1000; // at most once a minute: Kino's Home asks again on every visit
 
 /**
- * Interim (until Kino lets a job write kino.catalog): every time Kino loads its Home, a short step applies what famili published
+ * Interim (this plugin declares no job): every time Kino loads its Home, a short step applies what famili published
  * since (the daily changes are a few KB to a few hundred), so the catalog keeps up without the person opening MegaVideo. Only on a
  * usable catalog: the first install's base still needs the screen (or setup). Never throws: the rows come anyway.
  */
