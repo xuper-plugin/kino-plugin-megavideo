@@ -689,7 +689,9 @@ export async function screen(arg) {
   if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && tree && typeof tree === "object") {
     const own = { ms: state.importing ? 1000 : CATCHUP_MS, event: "catchUp", ...(caps(c).steadyTimers ? { steady: true } : {}) }; // Kino's floor is 1 s; steady: it rests max(ms, took/4) instead of 2x a slow tick
     const std = tree.every ? (Array.isArray(tree.every) ? tree.every : [tree.every]) : [];
-    return { ...tree, every: [...std, own] };
+    // lifecycle.ready: the first step runs once the rows are drawn, not a timer (and a slow first render) later
+    const ready = caps(c).lifecycle && !(tree.lifecycle && tree.lifecycle.ready) ? { lifecycle: { ...tree.lifecycle, ready: "catchUp" } } : {};
+    return { ...tree, every: [...std, own], ...ready };
   }
   return tree;
 }

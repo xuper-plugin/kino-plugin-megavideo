@@ -14,6 +14,7 @@ export function caps(ctx) {
     searchHere: list.includes("searchHere"),
     focusLogo: list.includes("focusLogo"),
     steadyTimers: list.includes("steadyTimers"),
+    lifecycle: list.includes("lifecycle"),
     insets: { top: dp(i.top), bottom: dp(i.bottom), left: dp(i.left), right: dp(i.right) },
   };
 }

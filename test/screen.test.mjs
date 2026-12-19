@@ -324,6 +324,17 @@ test("with Kino's steadyTimers cap the gate and catch-up timers are steady", asy
   assert.deepEqual(idle.every.filter((e) => e.event === "catchUp"), [{ ms: 2500, event: "catchUp", steady: true }]);
 });
 
+test("with Kino's lifecycle cap the first catch-up step runs as soon as the rows are drawn, not after the timer", async () => {
+  fresh();
+  const state = (await open()).state;
+  const importing = { ...state, syncing: false, syncFailed: false, catchUp: true, importing: true };
+  const t = await screen({ state: importing, device: "tv", installed, route: main, caps: ["lifecycle"] });
+  assert.equal(t.lifecycle && t.lifecycle.ready, "catchUp");
+  assert.ok(t.every.some((e) => e.event === "catchUp"), "the timer stays for the steps after it");
+  assert.equal((await screen({ state: importing, device: "tv", installed, route: main })).lifecycle, undefined, "an older Kino: no lifecycle");
+  assert.equal((await screen({ state: { ...importing, catchUp: false }, device: "tv", installed, route: main, caps: ["lifecycle"] })).lifecycle, undefined, "nothing to catch up");
+});
+
 test("without the cap the timers carry no steady key", async () => {
   fresh();
   const state = (await open()).state;

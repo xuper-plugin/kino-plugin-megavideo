@@ -1019,6 +1019,7 @@ function caps(ctx) {
     searchHere: list.includes("searchHere"),
     focusLogo: list.includes("focusLogo"),
     steadyTimers: list.includes("steadyTimers"),
+    lifecycle: list.includes("lifecycle"),
     insets: { top: dp(i.top), bottom: dp(i.bottom), left: dp(i.left), right: dp(i.right) }
   };
 }
@@ -3842,7 +3843,8 @@ async function screen(arg) {
   if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && tree && typeof tree === "object") {
     const own = { ms: state.importing ? 1e3 : CATCHUP_MS, event: "catchUp", ...caps(c).steadyTimers ? { steady: true } : {} };
     const std2 = tree.every ? Array.isArray(tree.every) ? tree.every : [tree.every] : [];
-    return { ...tree, every: [...std2, own] };
+    const ready2 = caps(c).lifecycle && !(tree.lifecycle && tree.lifecycle.ready) ? { lifecycle: { ...tree.lifecycle, ready: "catchUp" } } : {};
+    return { ...tree, every: [...std2, own], ...ready2 };
   }
   return tree;
 }
