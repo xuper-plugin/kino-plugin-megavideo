@@ -81,7 +81,7 @@ const T = {
 };
 const t = (k) => (isEs() ? T.es : T.en)[k];
 /** A title the local catalog lacks: while the catalog imports (famili's Home is on show) it may just not be in yet. */
-const notIn = (msg) => (status().ready
+const notIn = (msg) => (status().ready && !status().importing
   ? kino.error("not_found", msg, { userMessage: t("notFound") })
   : kino.error("unavailable", msg, { userMessage: t("notYet") }));
 

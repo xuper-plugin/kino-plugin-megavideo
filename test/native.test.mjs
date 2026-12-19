@@ -115,7 +115,7 @@ test("importFile + index-v3: the lists come over HTTP, the parts go through Kino
   assert.equal(kino.storage.get("schema"), "3");
   assert.equal((await kino.catalog.get(["t:3"]))[0].title, "Titulo 3 nuevo");
   assert.equal(await kino.catalog.count(), 5);
-  assert.deepEqual(status(), { ready: true, importing: false, cursor: 0, total: 0, titles: 5, noSpace: false, usable: true });
+  assert.deepEqual(status(), { ready: true, importing: false, cursor: 0, total: 0, titles: 5, noSpace: false, usable: true, inPlace: false });
 });
 
 test("a chunk summary row [i] drops the title from the lists", async () => {

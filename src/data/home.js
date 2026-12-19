@@ -28,8 +28,8 @@ const PRE_TIMEOUT_MS = 8000;
 
 let memo = /** @type {HomeData | null} */ (null);
 
-/** The catalog the data was read from: its sequence and its title count (a sync or an import moves either, and the rows with them). */
-const catKey = () => JSON.stringify([kino.storage.get("seq"), kino.storage.get("titles")]);
+/** The catalog the data was read from: its sequence, its title count, its schema and base (a sync or an import moves them, and the rows with them; an import over a catalog moves `schema` or `baseId` only when it ends). */
+const catKey = () => JSON.stringify([kino.storage.get("seq"), kino.storage.get("titles"), kino.storage.get("schema"), kino.storage.get("baseId")]);
 /** The curated rows file the data was read with (its sha, else its date): a new one moves the Top 10, the hero and the rows. */
 const curKey = () => { const h = stored("home", null); return h && typeof h === "object" ? String(h.sha || h.at || (Array.isArray(h.rows) ? h.rows.length : "")) + ":" + (h.logos ? Object.keys(h.logos).length : "-") : ""; };
 /** The language the badges ("T2 · E5" / "S2 · E5") were written in: a change of the app's language reads the data again. */

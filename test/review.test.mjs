@@ -32,7 +32,7 @@ function fresh(parts = 2) {
 }
 const finish = async () => { for (let n = 0; n < 100 && !status().ready; n++) await step({ key }); assert.equal(status().ready, true); };
 
-test("a catalog whose lists were made by an older plugin (no marker) is installed again", async () => {
+test("a catalog whose lists were made by an older plugin (no marker) is installed again, in place", async () => {
   const { kino } = fresh();
   await finish();
   assert.equal(kino.storage.get("listsV"), String(LISTS_V));
@@ -41,8 +41,10 @@ test("a catalog whose lists were made by an older plugin (no marker) is installe
   kino.storage.remove("listsV"); // what a 0.2.x install looks like
   await step({ key });
   assert.equal(status().importing, true, "the base starts again");
-  assert.equal(status().ready, false);
-  await finish();
+  assert.equal(status().ready, true, "over the catalog on hand: it is not cleared");
+  assert.equal(status().usable, false, "but the stale lists draw no rows until the new ones and part 1 are in");
+  for (let n = 0; n < 100 && status().importing; n++) await step({ key }); // ready all the time: the end is the import's end
+  assert.equal(status().importing, false);
   assert.equal(kino.storage.get("listsV"), String(LISTS_V));
   assert.equal(JSON.parse(kino.storage.get("buckets")).m[1].length, 4, "the rows' lists are whole again");
 });

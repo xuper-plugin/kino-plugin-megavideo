@@ -187,10 +187,10 @@ test("buildLists gives what sync stores for the same titles", () => {
 - Test: `test/migrate.test.mjs`
 
 **Interfaces:**
-- `startBase(ix)` clears `kino.catalog` only for a first install or after `requestReinstall` (storage key `wipe`). Any other base (another schema, too far behind, stale lists) is imported over the catalog in place.
-- `status().ready` and `.usable` stay true during such an import, so search and the rows go on.
-- When `lists` is applied over a catalog: the ids in the stored `recentM` and `recentS` that are not in the new ones lose their `t:` and `t:k` records first; then the new lists are written. A cut in between repeats it.
-- Leftovers of the old paths are dropped once: `stash*`, `chunkSha`, `chunkCursor`, `chunkRemove`, `importJob`, `importFail`.
+- `startBase(ix, empty)` clears `kino.catalog` only for a first install (no `seq`: also an older plugin's cut v1/v2 import, which has no complete catalog), after `requestReinstall` (storage key `wipe`), or when Kino emptied it. Any other base (another schema, too far behind, stale lists, another base published in the middle) is imported over the catalog in place: `seq`, `schema` and the lists stay the old ones until the import ends. An older plugin's cut import has another `importBase` format (this plugin's starts with `3/`) and its half lists never count as usable.
+- `status().ready` is "a catalog is on hand" and `.usable` stays true during such an import (except over stale lists: usable once the new lists and part 1 are in); `.inPlace` tells the two imports apart. The history prune and `notIn` wait while `importing`.
+- When `lists` is applied over a catalog: the ids in the stored `recentM` and `recentS` that are not in the new ones lose their `t:` and `t:k` records first (slices of 500 titles, cursor in `importCursor`, at least one slice per step, none after the step's end); then the new lists are written. A cut in between repeats it. Their v:/e: blocks stay.
+- Leftovers of the old paths are dropped once (`migrated`): `stash*`, `chunkSha`, `chunkCursor`, `chunkRemove`, `dropped`, `skipped`, `indexAt`, `importJob`, `importFail`.
 
 - [ ] **Step 1: Write the failing tests:**
   - `"a schema-2 install moves to the index in place: never cleared, searchable throughout, history and settings kept"`

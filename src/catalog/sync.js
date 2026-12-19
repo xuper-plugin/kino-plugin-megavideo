@@ -21,6 +21,8 @@
 //   importTotal               first, then each part), and how many titles the whole base has (for the progress)
 //   importCursor              the record of the file being applied (by the JS path) that the next step goes on from: "<sha>:<n>"
 //   importJob, importFail     the Kino import job in flight {job, sha}; the last failure {sha, n, until} (retry backoff, and the host to try next)
+//   wipe                      "Recargar todo" was asked: the next base starts from an empty catalog (cleared once its first file is in hand)
+//   migrated                  the leftovers of the older plugins' import paths were dropped (dropOld), once
 //   stash, stash.<j>          the file being applied as downloaded (sealed, base64) in pieces of 1.5 MB (a part of <= 1.2 MB
 //                             sealed is <= 1.6 MB of base64: 2 values). A step that downloads only checks and keeps it; the next
 //                             steps open it (sha256, decrypt, gunzip, parse) from storage. Never the decrypted text. If even the
@@ -41,6 +43,13 @@
 // records within BUDGET_MS. A cut in the middle of a file goes on from importCursor: upserts are absolute, so a repeat is harmless.
 // A file gone from every host or with a wrong hash marks the index owed (refreshDue).
 //
+// A catalog that is already there (an older plugin's, another schema, too far behind, stale lists) is imported OVER, in place:
+// kino.catalog is not cleared, `seq` and `schema` stay the old ones until the import ends (a cut finds its way back to the same
+// import), and status() stays ready and usable (search and the rows go on). Only a first install, an install of an older plugin that
+// was cut in the middle of its own import (it has no complete catalog), "Recargar todo" (`wipe`) and a catalog Kino emptied start from
+// an empty catalog. Before the new lists are written, the titles the old lists name and the new ones do not lose their `t:` and key
+// pages (dropGone); their v:/e: blocks stay (nothing reads them without a `t:`).
+//
 // Who runs the steps: Kino's setup (setupRun) and the screen (the gate's ticks, then the catch-up timer behind the rows).
 // There is no background job (Kino does not let a job write kino.catalog yet): besides the screen and setup, Kino's Home call
 // (home(), homeStep in plugin.js) applies a short step at most once a minute; a chunk published while all of them are idle is applied the next time
@@ -54,7 +63,7 @@ export const K = {
   importBase: "importBase", importPart: "importPart", importCursor: "importCursor", importTotal: "importTotal",
   stash: "stash", recentM: "recentM", recentS: "recentS", genres: "genres", titles: "titles",
   refreshDue: "refreshDue", noSpace: "noSpace", buckets: "buckets", cats: "cats", facets: "facets", gnames: "gnames", listsV: "listsV", home: "home", homeTry: "homeTry",
-  job: "importJob", jobFail: "importFail",
+  job: "importJob", jobFail: "importFail", wipe: "wipe", migrated: "migrated",
 };
 
 const BATCH = 500; // kino.catalog's most per upsert / get / remove
@@ -182,11 +191,11 @@ export function markRefreshDue() {
 }
 
 /**
- * "Recargar todo": the catalog is installed again from the current base, through the stale-lists path (the live index is read
- * first, and the catalog on hand stays until the new base's first file is downloaded: offline nothing is lost).
+ * "Recargar todo": the catalog is cleared and installed again from the current base (the live index is read first, and the
+ * catalog on hand stays until the new base's first file is downloaded: offline nothing is lost).
  */
 export function requestReinstall() {
-  sDel(K.listsV);
+  sSet(K.wipe, 1);
   sSet(K.refreshDue, 1);
 }
 
@@ -352,14 +361,17 @@ async function openKept(file, o) {
 
 // ---- the base ----
 
-/** What names the import in flight: the base's id and its files' hashes (a base cut again under the same id is another import). */
-const baseKey = (ix) => `${ix.base.id}:${[ix.lists, ...ix.base.parts].map((p) => String((p && p.sha256) || "").slice(0, 8)).join(".")}`;
+/** What names the import in flight: the base's id and its files' hashes (a base cut again under the same id is another import). The
+ *  "3/" tells it from the key an older plugin left, whose half catalog is no usable one. */
+const baseKey = (ix) => `3/${ix.base.id}:${[ix.lists, ...ix.base.parts].map((p) => String((p && p.sha256) || "").slice(0, 8)).join(".")}`;
+const ownKey = (k) => typeof k === "string" && k.startsWith("3/");
 
 const titlesIn = (parts, upto) => parts.slice(0, upto).reduce((n, p) => n + int(p && p.titles), 0);
 
 async function needsBase(ix) {
   const seq = sGet(K.seq);
   if (seq == null) return true; // no catalog yet
+  if (sGet(K.wipe) != null) return true; // "Recargar todo"
   if (sGet(K.listsV) !== String(LISTS_V)) return true; // its lists were made by an older plugin (0.2.x): the rows need them whole
   if (sGet(K.schema) !== String(ix.schema)) return true;
   // Too far behind, only when the current base is ahead of us: a release whose oldest change is past its own base
@@ -369,12 +381,23 @@ async function needsBase(ix) {
   return (await kino.catalog.count()) === 0; // emptied (reset, or a damaged file Kino replaced)
 }
 
-/** A (re)install from the current base: kino.catalog and the lists cleared first (the first file, if in hand, is kept). */
-async function startBase(ix) {
-  await kino.catalog.clear();
+/** The base starts from an empty catalog: no catalog yet (a first install, or an older plugin's cut import), "Recargar todo", or Kino emptied it. */
+async function startsEmpty() {
+  return sGet(K.seq) == null || sGet(K.wipe) != null || (await kino.catalog.count()) === 0;
+}
+
+/**
+ * A (re)install from the current base. `empty`: kino.catalog and the lists are cleared first (the first file, if in hand, is kept);
+ * else the catalog, its lists and its place (`seq`, `schema`) stay as they are and the base is imported over them.
+ */
+async function startBase(ix, empty) {
+  if (empty) {
+    await kino.catalog.clear();
+    for (const k of [K.seq, K.baseId, K.schema, K.recentM, K.recentS, K.genres, K.buckets, K.cats, K.facets, K.gnames, K.titles, K.wipe]) sDel(k);
+  }
   const st = parse(sGet(K.stash), null);
   if (!((held && held.sha === ix.lists.sha256) || (st && st.sha === ix.lists.sha256))) dropStash();
-  for (const k of [K.seq, K.baseId, K.schema, K.recentM, K.recentS, K.genres, K.buckets, K.cats, K.facets, K.gnames, K.titles, K.importCursor]) sDel(k);
+  sDel(K.importCursor);
   sDel(K.job);
   sSet(K.importPart, 0);
   sSet(K.importTotal, titlesIn(ix.base.parts, ix.base.parts.length));
@@ -386,8 +409,17 @@ function finishBase(ix) {
   sSet(K.baseId, ix.base.id);
   sSet(K.listsV, LISTS_V);
   sSet(K.schema, ix.schema);
-  for (const k of [K.importBase, K.importPart, K.importCursor, K.importTotal]) sDel(k);
+  for (const k of [K.importBase, K.importPart, K.importCursor, K.importTotal, K.wipe]) sDel(k);
   dropStash();
+}
+
+/** What the import paths of the older plugins left in storage, dropped once (stash pieces are megabytes). */
+function dropOld() {
+  if (sGet(K.migrated) != null) return;
+  const st = parse(sGet(K.stash), null);
+  for (let j = 0; j < int(st && st.n); j++) sDel(`${K.stash}.${j}`);
+  for (const k of [K.stash, "chunkSha", "chunkCursor", "chunkRemove", "dropped", "skipped", "indexAt", K.job, K.jobFail]) sDel(k);
+  sSet(K.migrated, 1);
 }
 
 // ---- one file, through Kino or through this plugin ----
@@ -494,6 +526,33 @@ async function jsRun(file, o) {
   return Array.isArray(doc.summary) ? doc.summary : [];
 }
 
+/**
+ * Over a catalog: the ids the stored lists name and the new lists `v` do not lose their `t:` record and key pages, before `v` is
+ * written (the stored lists are the list of what is owed, so a cut repeats it). Done in slices of 500 titles with the count kept in
+ * importCursor ("<sha of the lists file>:<done>", in the order of the stored lists), at least one slice per step and no new one after
+ * the step's end. Their key pages go first and the `t:` last, so a cut never loses the count of pages left. True when all are gone.
+ */
+async function dropGone(file, v, o) {
+  const keep = new Set([...v.recentM, ...v.recentS].map(String));
+  const gone = [...parse(sGet(K.recentM), []), ...parse(sGet(K.recentS), [])].map(String).filter((id) => /^\d{1,15}$/.test(id) && !keep.has(id));
+  const mark = `${file.sha256}:`, at = String(sGet(K.importCursor) || "");
+  let done = at.startsWith(mark) ? Math.min(int(at.slice(mark.length)), gone.length) : 0;
+  while (done < gone.length) {
+    if (done && Date.now() >= o.end) return false;
+    const slice = gone.slice(done, done + BATCH);
+    const ids = [];
+    for (const r of await kino.catalog.get(slice.map((i) => `t:${i}`))) {
+      for (let j = 0; j < Math.min(int(r.data && r.data.n), 2000); j++) ids.push(`${r.id}:k${j}`);
+      ids.push(r.id);
+    }
+    await removeAll(ids);
+    done += slice.length;
+    sSet(K.importCursor, mark + done);
+  }
+  sDel(K.importCursor);
+  return true;
+}
+
 /** The `lists` file: opened here on every Kino, its values stored as they are (not a kino.catalog import). Answers like a run: [] once applied, else null. */
 async function listsRun(file, o) {
   if (await backingOff(file, o)) return null;
@@ -507,6 +566,7 @@ async function listsRun(file, o) {
     if (!doc) return null;
     const v = doc.values;
     if (!v || !Array.isArray(v.recentM) || !Array.isArray(v.recentS) || !v.buckets || !v.facets || !v.genres || !v.cats || !Array.isArray(v.gnames)) throw fail("bad_format", "lists file");
+    if (!(await dropGone(file, v, o))) return null; // out of time: the next step goes on
     writeLists(v);
     sDel(K.jobFail);
     dropStash();
@@ -604,6 +664,7 @@ export async function step(opts = {}) {
   o.deadline = int(opts.deadline) || o.t0 + STEP_LIMIT_MS;
   o.end = Math.min(o.t0 + o.budget, o.deadline - SAFETY_MS);
   try {
+    dropOld();
     // a reinstall (stale lists) reads the live index first: the stored one may name a base that is gone (it would install twice)
     if (!opts.indexTried && (sGet(K.refreshDue) != null || reinstallDue())) await readIndex(0, o.key); // owed by resolve; offline, the stored index goes on
     const ix = storedIndex() || (opts.indexTried ? null : await readIndex(0, o.key));
@@ -612,14 +673,15 @@ export async function step(opts = {}) {
     o.backoff = int(opts.backoffMs ?? BACKOFF_MS);
     o.waitMs = int(opts.waitMs);
     let r = null;
-    if (importing != null ? importing !== baseKey(ix) : await needsBase(ix)) {
-      // A catalog already there (stale lists, a base cut again) is emptied only once the new base's first file is in hand: a step
+    // a "Recargar todo" asked in the middle of an import over a catalog starts it again, now empty
+    if (importing != null ? importing !== baseKey(ix) || (sGet(K.wipe) != null && sGet(K.seq) != null) : await needsBase(ix)) {
+      // A catalog already there (stale lists, a base cut again) is touched only once the new base's first file is in hand: a step
       // that cannot download (offline) leaves it as it is. A download ends the step, as it always did: the next one imports.
       // Note: while the old catalog is still there, the new file is kept (openKept) beside it, so the stash is fuller during a reinstall
       // than during a first install: a no_space can show up here on a device that had room for the first one.
       let downloaded = false;
       if (sGet(K.seq) != null || int(sGet(K.importPart)) >= 1) downloaded = !(await openKept(ix.lists, o));
-      await startBase(ix);
+      await startBase(ix, await startsEmpty());
       if (downloaded) r = progress(ix, o);
     }
     r = r || await fileStep(ix, o);
@@ -641,20 +703,25 @@ function logStep(o) {
   try { kino.log(`[mv] step ${total}ms download=${m.download}ms open=${m.open}ms upsert=${m.upsert}ms (${m.calls} calls, ${m.records} records)`); } catch { /* no log */ }
 }
 
-/** Cheap and synchronous: ready = a base finished and no import in flight; cursor/total = titles of the import. */
+/**
+ * Cheap and synchronous. ready: a catalog is on hand (also while a base is imported over it); importing: a base import is in
+ * flight; inPlace: that import is over a complete catalog (nothing turns off); cursor/total: titles of the import.
+ */
 export function status() {
-  const importing = sGet(K.importBase) != null;
+  const importBase = sGet(K.importBase);
+  const importing = importBase != null;
+  const have = sGet(K.seq) != null; // set by a finished base; a start from an empty catalog erases it
   const n = int(sGet(K.importPart)); // base files in: the lists, then each part
   let cursor = 0, total = 0;
   if (importing) {
     total = int(sGet(K.importTotal));
     const ix = storedIndex();
-    const parts = ix && baseKey(ix) === sGet(K.importBase) ? ix.base.parts : [];
+    const parts = ix && baseKey(ix) === importBase ? ix.base.parts : [];
     cursor = Math.min(total, titlesIn(parts, Math.max(0, n - 1)));
   }
-  const ready = sGet(K.seq) != null && !importing;
-  // usable: the rows can be drawn (the lists and part 1 of the base are in, or the base is whole); the rest imports behind them
-  // a catalog whose lists an older plugin made is not usable: the next step installs the base again
-  const stale = sGet(K.seq) != null && !importing && sGet(K.listsV) !== String(LISTS_V);
-  return { ready, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null, usable: !stale && (ready || (importing && n >= 2)) };
+  // usable: the rows can be drawn. With a catalog on hand: its lists are of this plugin's format, or the new lists and part 1 are in;
+  // without one: the lists and part 1 of this plugin's own import are in (the half lists of an older plugin's cut import never count).
+  const stale = have && sGet(K.listsV) !== String(LISTS_V);
+  const usable = have ? !stale || (importing && n >= 2) : importing && ownKey(importBase) && n >= 2;
+  return { ready: have, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null, usable, inPlace: importing && have };
 }

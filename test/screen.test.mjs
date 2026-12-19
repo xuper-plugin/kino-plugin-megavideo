@@ -218,18 +218,18 @@ test("the gate shows the step's label, and an indeterminate bar until the first 
 
 const gateTicks = async (state) => (await tickUntilReady({ ...state, syncing: true })).state;
 
-test("a catch-up tick whose step reinstalls the base sends the person to the gate, whose ticks finish it", async () => {
+test("a catch-up tick whose step takes a new base imports it over the catalog behind the rows: no gate", async () => {
   const { kino, rel } = fresh();
   await tickUntilReady((await open()).state);
-  rel.setIndex({ ...rel.index, head: 100, base: { id: 2, seq: 100, parts: rel.index.base.parts }, oldest: 100 }); // too far behind a new base: the next step clears and reinstalls
+  rel.setIndex({ ...rel.index, head: 100, base: { id: 2, seq: 100, parts: rel.index.base.parts }, oldest: 100 }); // too far behind a new base: the next step imports it in place
   kino.storage.remove("nextRead");
   const o = await open();
   assert.ok(!o.state.syncing, "open stays local");
   const t = await screenEvent({ name: "catchUp", state: o.state, route: main, device: "phone" });
-  assert.equal(t.state.syncing, true);
-  assert.equal(t.state.catchUp, false);
-  const end = await gateTicks({ ...o.state, ...t.state });
-  assert.equal(end.syncing, false);
+  assert.ok(!t.state.syncing, "no gate: the rows stay");
+  assert.equal(t.state.catchUp, true);
+  let state = { ...o.state, ...t.state };
+  for (let n = 0; n < 100 && state.catchUp; n++) { const r = await screenEvent({ name: "catchUp", state, route: main, device: "phone" }); assert.ok(!r.state.syncing); state = { ...state, ...r.state }; }
   assert.equal(kino.storage.get("baseId"), "2");
 });
 

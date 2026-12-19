@@ -89,7 +89,7 @@ test.after(() => { delete globalThis.kino; rmSync(dir, { recursive: true, force:
 test("a new install reaches done in steps: the lists, the parts, the chunks; only t: records stored; seq = head", async () => {
   const { rel, names: n } = published();
   const k = kinoFor(rel);
-  assert.deepEqual(status(), { ready: false, importing: false, cursor: 0, total: 0, titles: 0, noSpace: false, usable: false });
+  assert.deepEqual(status(), { ready: false, importing: false, cursor: 0, total: 0, titles: 0, noSpace: false, usable: false, inPlace: false });
   const first = await step(SMALL);
   assert.equal(first.done, false);
   const s1 = status();
@@ -107,7 +107,7 @@ test("a new install reaches done in steps: the lists, the parts, the chunks; onl
   assert.equal(k.storage.get("baseId"), "1");
   assert.equal(k.storage.get("schema"), "3");
   assert.deepEqual(rel.fetches, { "index-v3.json": 1, [n.lists]: 1, [n.p0]: 1, [n.p1]: 1, [n.c1]: 1, [n.c2]: 1 });
-  assert.deepEqual(status(), { ready: true, importing: false, cursor: 0, total: 0, titles: 12, noSpace: false, usable: true });
+  assert.deepEqual(status(), { ready: true, importing: false, cursor: 0, total: 0, titles: 12, noSpace: false, usable: true, inPlace: false });
 
   const all = await dump(k);
   assert.ok(all.every((x) => x.id.startsWith("t:")), "no link block is stored: " + all.map((x) => x.id).filter((i) => !i.startsWith("t:")));
@@ -176,7 +176,7 @@ test("a new chunk: only it is downloaded, the base never again; changes up to se
   assert.equal(k.storage.get("baseId"), "1");
 });
 
-test("too far behind (oldest > seq + 1): reinstall from the current base, kino.catalog cleared first", async () => {
+test("too far behind (oldest > seq + 1): the current base is imported over the catalog, not cleared", async () => {
   const { rel } = published();
   const k = kinoFor(rel);
   await untilDone();
@@ -190,8 +190,9 @@ test("too far behind (oldest > seq + 1): reinstall from the current base, kino.c
   rel.reset();
   await ensureFresh({ force: true });
   assert.equal((await step(SMALL)).done, false);
-  assert.deepEqual(await k.catalog.get(["x:junk", "t:1", "v:1:0"]), []);
+  assert.deepEqual((await k.catalog.get(["x:junk", "t:1"])).map((x) => x.id).sort(), ["t:1", "x:junk"], "nothing cleared");
   await untilDone();
+  assert.deepEqual((await k.catalog.get(["x:junk", "t:1"])).map((x) => x.id), ["x:junk"], "the title that left loses its t:; the rest stays");
   assert.deepEqual(rel.fetches, { "index-v3.json": 1, [v3.lists.name]: 1, [v3.base.parts[0].name]: 1, [v3.chunks[0].name]: 1 });
   assert.equal(k.storage.get("baseId"), "2");
   assert.equal(k.storage.get("seq"), "42");
@@ -200,7 +201,7 @@ test("too far behind (oldest > seq + 1): reinstall from the current base, kino.c
   assert.deepEqual(lists(k), { m: ["23", "21"], s: ["22", "20"], g: { 10: ["22", "20"], 15: ["23", "21"] } });
 });
 
-test("an install of another schema (an older plugin's) is installed again the same way", async () => {
+test("an install of another schema (an older plugin's) is imported over, the same way", async () => {
   const ref = await reference();
   const { rel, names: n } = published();
   const k = kinoFor(rel);
@@ -212,7 +213,8 @@ test("an install of another schema (an older plugin's) is installed again the sa
   await untilDone();
   assert.deepEqual(rel.fetches, { "index-v3.json": 1, [n.lists]: 1, [n.p0]: 1, [n.p1]: 1, [n.c1]: 1, [n.c2]: 1 });
   assert.equal(k.storage.get("schema"), "3");
-  assert.deepEqual(await dump(k), ref.all);
+  assert.deepEqual((await dump(k)).filter((x) => x.id !== "x:junk"), ref.all);
+  assert.equal((await k.catalog.get(["x:junk"])).length, 1, "not cleared");
   assert.deepEqual(lists(k), ref.lists);
 });
 
