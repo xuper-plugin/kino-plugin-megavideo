@@ -235,9 +235,10 @@ test("the import banner (Descargando catálogo… N %, a bar, N de M títulos) t
     assert.equal(label.text, "Descargando catálogo… 42 %");
     assert.equal(label.textEn, "Downloading catalog… 42 %");
     assert.equal(nodes(tree).find((n) => n.key === "importingCount").text, "4.200 de 10.000 títulos");
-    assert.equal(nodes(tree).find((n) => n.key === "importingHint").text, "Puedes ir viendo el contenido mientras termina de descargarse.");
     assert.deepEqual(check(tree).dropped, []);
   }
+  assert.equal(nodes(homeView({ device: "phone", state }, full())).find((n) => n.key === "importingHint").text, "Puedes ir viendo el contenido mientras termina de descargarse.");
+  assert.ok(!nodes(tvHomeView(ctx(ON, state), full())).some((n) => n.key === "importingHint" || n.key === "importingIcon"), "the TV's is compact");
   assert.ok(!nodes(tvHomeView(ctx(ON, { importing: false }), full())).some((n) => n.key === "importing"));
 });
 

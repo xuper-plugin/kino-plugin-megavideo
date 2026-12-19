@@ -1427,17 +1427,18 @@ var railSkeleton = (n) => ({ type: "Column", key: "skel" + n, gap: 8, children: 
 var sectionRoot = (state, section2, waiting = false) => ({ ...loadRoot(state, waiting), ...section2 === "home" ? {} : { onBack: "nav.home" } });
 var pctOf = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
 var thousands = (n, sep) => String(Math.max(0, Math.trunc(Number(n) || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, sep);
-var importingRows = (state) => {
+var importingRows = (state, { compact = false } = {}) => {
   const importing = !!(state && state.importing), updating = !importing && !!(state && state.updating);
   if (!importing && !updating) return [];
   const pct = pctOf(state.importPct);
   const total = Number(state.importTotal) || 0;
   const done = Math.min(total, Number(state.importTitles) || 0);
   const head = importing ? [`Descargando cat\xE1logo\u2026 ${pct} %`, `Downloading catalog\u2026 ${pct} %`] : ["Descargando cat\xE1logo\u2026", "Downloading catalog\u2026"];
-  return [{ type: "Card", key: "importing", variant: "filled", children: [{ type: "Column", key: "importingIn", padding: 16, gap: 8, children: [
-    { type: "Row", key: "importingHead", gap: 8, crossAxisAlignment: "center", children: [
+  const text = { type: "Text", key: "importingText", style: "label", bold: true, flex: 1, text: head[0], textEn: head[1] };
+  return [{ type: "Card", key: "importing", variant: "filled", children: [{ type: "Column", key: "importingIn", padding: compact ? 12 : 16, gap: 8, children: [
+    compact ? { ...text, flex: void 0 } : { type: "Row", key: "importingHead", gap: 8, crossAxisAlignment: "center", children: [
       { type: "Icon", key: "importingIcon", name: "download", color: "primary" },
-      { type: "Text", key: "importingText", style: "label", bold: true, flex: 1, text: head[0], textEn: head[1] }
+      text
     ] },
     { type: "LinearProgressIndicator", key: "importingBar", ...importing ? { value: pct / 100 } : {} },
     ...importing && total ? [{
@@ -1447,14 +1448,14 @@ var importingRows = (state) => {
       text: `${thousands(done, ".")} de ${thousands(total, ".")} t\xEDtulos`,
       textEn: `${thousands(done, ",")} of ${thousands(total, ",")} titles`
     }] : [],
-    {
+    ...compact ? [] : [{
       type: "Text",
       key: "importingHint",
       style: "caption",
       color: "muted",
       text: "Puedes ir viendo el contenido mientras termina de descargarse.",
       textEn: "You can start watching while it finishes downloading."
-    }
+    }]
   ] }] }];
 };
 function homeView(ctx, data, { section: section2 = "home", kind } = {}) {
@@ -2912,7 +2913,7 @@ function tvHomeView(ctx, data, { section: section2 = "home", kind } = {}) {
     positioned: { top: INFO_H, left: 0, right: 0, bottom: 0 },
     children: rows
   };
-  const banner = importingRows(ctx && ctx.state).map((b) => ({ ...b, positioned: { top: NAV_CLEAR, right: 48 + c.insets.right, width: "30%" } }));
+  const banner = importingRows(ctx && ctx.state, { compact: true }).map((b) => ({ ...b, positioned: { top: NAV_CLEAR, right: 48 + c.insets.right, width: "30%" } }));
   return shell(ctx, { section: section2, body: [info2, list, ...banner], back, root: sectionRoot(ctx && ctx.state, section2), inset: false });
 }
 

@@ -64,23 +64,24 @@ const thousands = (n, sep) => String(Math.max(0, Math.trunc(Number(n) || 0))).re
  * many titles are in, while the base imports (`state.importing`); the same with a moving bar while the Reload button's changes are
  * applied (`state.updating`, which has no percentage). `[]` when neither: it goes once the catalog is in.
  */
-export const importingRows = (state) => {
+export const importingRows = (state, { compact = false } = {}) => {
   const importing = !!(state && state.importing), updating = !importing && !!(state && state.updating);
   if (!importing && !updating) return [];
   const pct = pctOf(state.importPct);
   const total = Number(state.importTotal) || 0;
   const done = Math.min(total, Number(state.importTitles) || 0);
   const head = importing ? [`Descargando catálogo… ${pct} %`, `Downloading catalog… ${pct} %`] : ["Descargando catálogo…", "Downloading catalog…"];
-  return [{ type: "Card", key: "importing", variant: "filled", children: [{ type: "Column", key: "importingIn", padding: 16, gap: 8, children: [
-    { type: "Row", key: "importingHead", gap: 8, crossAxisAlignment: "center", children: [
-      { type: "Icon", key: "importingIcon", name: "download", color: "primary" },
-      { type: "Text", key: "importingText", style: "label", bold: true, flex: 1, text: head[0], textEn: head[1] },
+  const text = { type: "Text", key: "importingText", style: "label", bold: true, flex: 1, text: head[0], textEn: head[1] };
+  // compact (the TV's, pinned beside the head): no icon and no hint, so it stays clear of the rows
+  return [{ type: "Card", key: "importing", variant: "filled", children: [{ type: "Column", key: "importingIn", padding: compact ? 12 : 16, gap: 8, children: [
+    compact ? { ...text, flex: undefined } : { type: "Row", key: "importingHead", gap: 8, crossAxisAlignment: "center", children: [
+      { type: "Icon", key: "importingIcon", name: "download", color: "primary" }, text,
     ] },
     { type: "LinearProgressIndicator", key: "importingBar", ...(importing ? { value: pct / 100 } : {}) },
     ...(importing && total ? [{ type: "Text", key: "importingCount", style: "label",
       text: `${thousands(done, ".")} de ${thousands(total, ".")} títulos`, textEn: `${thousands(done, ",")} of ${thousands(total, ",")} titles` }] : []),
-    { type: "Text", key: "importingHint", style: "caption", color: "muted",
-      text: "Puedes ir viendo el contenido mientras termina de descargarse.", textEn: "You can start watching while it finishes downloading." },
+    ...(compact ? [] : [{ type: "Text", key: "importingHint", style: "caption", color: "muted",
+      text: "Puedes ir viendo el contenido mientras termina de descargarse.", textEn: "You can start watching while it finishes downloading." }]),
   ] }] }];
 };
 
