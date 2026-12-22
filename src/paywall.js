@@ -62,7 +62,9 @@ export function paywallView(ctx) {
     { type: "Text", key: "pwEnterHint", style: "caption", color: "muted", textAlign: "center", text: T.es.enterHint, textEn: T.en.enterHint },
   ];
   return { type: "Scaffold",
-    appBar: { type: "AppBar", title: "MegaVideo", mergeWithKinoBar: true, dense: true,
-      leading: { type: "IconButton", icon: "close", onPressed: "close_screen", labelText: "Cerrar", labelTextEn: "Close" } },
+    // TV: no app bar of the plugin's (Kino's own bar, with its close, is shown instead). Kino < 1.1.2 drops the D-pad focus
+    // when the enter button turns busy and it lands on the screen's first stop: with the plugin's X there a second OK closed it.
+    ...(tv ? {} : { appBar: { type: "AppBar", title: "MegaVideo", mergeWithKinoBar: true, dense: true,
+      leading: { type: "IconButton", icon: "close", onPressed: "close_screen", labelText: "Cerrar", labelTextEn: "Close" } } }),
     body: { type: "SingleChildScrollView", key: "paywall", children: [{ type: "Column", key: "pwCol", crossAxisAlignment: "center", padding: 24, gap: 16, children: tv ? tvKids : children }] } };
 }
