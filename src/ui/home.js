@@ -4,6 +4,9 @@ import { caps } from "./caps.js";
 import { shell, snap, sp } from "./shell.js";
 import { heroSlides, heroView, heroSkeleton } from "./hero.js";
 import { homeRows } from "./rows.js";
+import { LOGO, LOGO_ASPECT } from "../logo.js";
+import { readCartelera, carteleraStale } from "../data/cartelera.js";
+import { carteleraBody } from "./cartelera.js";
 
 export const PIN_YES = "pinYes";
 export const PIN_NO = "pinNo";
@@ -23,6 +26,14 @@ const pinInvite = () => ({ type: "Column", key: "home-pin", background: "surface
     { type: "TextButton", key: "home-pin-no", labelText: "Ahora no", labelTextEn: "Not now", onPressed: { event: PIN_NO } },
     { type: "Button", variant: "primary", key: "home-pin-yes", icon: "add", labelText: "Agregar", labelTextEn: "Add", onPressed: { event: PIN_YES } },
   ] },
+] });
+
+/** The same invite in one row, for "La cartelera": the icon, a line, Add and a cross. */
+const pinRow = () => ({ type: "Row", key: "home-pin", background: "surface", radius: "large", padding: { top: 8, bottom: 8, start: 12, end: 4 }, gap: 8, crossAxisAlignment: "center", children: [
+  { type: "Image", key: "home-pin-av", url: LOGO, aspect: LOGO_ASPECT, fit: "contain", h: 32, radius: "medium", alt: "", altEn: "" },
+  { type: "Text", key: "home-pin-h", style: "p", bold: true, flex: 1, maxLines: 2, text: "Ponla en tu pantalla de inicio", textEn: "Put it on your home screen" },
+  { type: "TextButton", key: "home-pin-yes", labelText: "Agregar", labelTextEn: "Add", onPressed: { event: PIN_YES } },
+  { type: "IconButton", key: "home-pin-no", icon: "close", labelText: "Ahora no", labelTextEn: "Not now", onPressed: { event: PIN_NO } },
 ] });
 
 export const HOME_TICK = "homeTick"; // the timer event that loads the data (a state flag `homeLoad` keeps it running)
@@ -64,13 +75,20 @@ const thousands = (n, sep) => String(Math.max(0, Math.trunc(Number(n) || 0))).re
  * many titles are in, while the base imports (`state.importing`); the same with a moving bar while the Reload button's changes are
  * applied (`state.updating`, which has no percentage). `[]` when neither: it goes once the catalog is in.
  */
-export const importingRows = (state, { compact = false } = {}) => {
+export const importingRows = (state, { compact = false, slim = false } = {}) => {
   const importing = !!(state && state.importing), updating = !importing && !!(state && state.updating);
   if (!importing && !updating) return [];
   const pct = pctOf(state.importPct);
   const total = Number(state.importTotal) || 0;
   const done = Math.min(total, Number(state.importTitles) || 0);
   const head = importing ? [`Descargando catálogo… ${pct} %`, `Downloading catalog… ${pct} %`] : ["Descargando catálogo…", "Downloading catalog…"];
+  // slim (La cartelera): one thin line
+  if (slim) {
+    return [{ type: "Row", key: "importing", gap: 8, crossAxisAlignment: "center", children: [
+      { type: "Text", key: "importingText", style: "caption", color: "muted", text: head[0], textEn: head[1] },
+      { type: "LinearProgressIndicator", key: "importingBar", flex: 1, ...(importing ? { value: pct / 100 } : {}) },
+    ] }];
+  }
   const text = { type: "Text", key: "importingText", style: "label", bold: true, flex: 1, text: head[0], textEn: head[1] };
   // compact (the TV's, pinned beside the head): no icon and no hint, so it stays clear of the rows
   return [{ type: "Card", key: "importing", variant: "filled", children: [{ type: "Column", key: "importingIn", padding: compact ? 12 : 16, gap: 8, children: [
@@ -92,7 +110,11 @@ export function homeView(ctx, data, { section = "home", kind } = {}) {
   // A padding is on Kino's spacing scale (at most 48 dp): the rows clear a side inset of up to 48 dp, with the 16 dp margin only up
   // to 32 (more than 48 dp is not a cutout any phone reports; the hero's text is positioned, so it clears whatever the inset is).
   const side = { top: 0, bottom: 0, start: sp(16 + c.insets.left), end: sp(16 + c.insets.right) };
-  const slides = data ? heroSlides(data, kind) : [];
+  // cartelera.json.gz (the phone's Inicio) is asked for by the load timer too, once per screen, when the copy is old or missing
+  const inicio = section === "home" && !(ctx && ctx.device === "tv");
+  const car = inicio ? readCartelera() : null;
+  const ask = inicio && !state.carTried && !state.homeFailed && carteleraStale();
+  const slides = data && !car ? heroSlides(data, kind) : [];
   const failed = !data && state.homeFailed === true;
   const head = slides.length ? heroView(ctx, slides) : data || failed ? { type: "Spacer", key: "heroGap", h: snap(c.insets.top + 56) } : heroSkeleton();
   const rows = [...(section === "home" && data && askPin(ctx) ? [pinInvite()] : []), ...importingRows(state), ...(data ? homeRows(data, kind)
@@ -104,5 +126,9 @@ export function homeView(ctx, data, { section = "home", kind } = {}) {
     { type: "Column", key: "homeRows", gap: 24, padding: side, crossAxisAlignment: "stretch", children: rows },
     { type: "Spacer", key: "homeEnd", h: snap(c.insets.bottom + 16) },
   ] };
-  return shell(ctx, { section, body, root: sectionRoot(state, section, !data && !failed), inset: false });
+  const root = sectionRoot(state, section, (!data && !failed) || ask);
+  if (!car) return shell(ctx, { section, body, root, inset: false });
+  const notes = [...importingRows(state, { slim: true }), ...(data && askPin(ctx) && !ask ? [pinRow()] : [])];
+  const tail = data ? [] : failed ? rows.slice(-1) : [railSkeleton(1)];
+  return shell(ctx, { section, body: carteleraBody(ctx, car, data, { notes, tail }), root, inset: false, bare: true });
 }

@@ -164,9 +164,9 @@ for (const device of ["phone", "tv"]) {
 test("the menu lists Inicio, Películas, Series, Anime..Donghua, Explorar, Seguir viendo and Ajustes, each with its event; the one it came from is marked", () => {
   const tree = menuView(ctx("phone", ON, { section: "menu", from: "kind.s" }));
   const tiles = nodes(tree).filter((n) => n.type === "ListTile");
-  assert.deepEqual(tiles.map((t) => t.title), ["Inicio", "Películas", "Series", "Anime", "Doramas", "Documentales", "Animados", "Donghua", "Explorar", "Seguir viendo", "Ajustes"]);
-  assert.deepEqual(tiles.map((t) => t.onTap), [...SECTIONS.map((s) => "nav." + s.id), "openSettings"]);
-  for (const t of tiles.slice(0, -1)) assert.ok(navSection(t.onTap), t.onTap);
+  assert.deepEqual(tiles.map((t) => t.title), ["Inicio", "Películas", "Series", "Anime", "Doramas", "Documentales", "Animados", "Donghua", "Explorar", "Seguir viendo", "Recargar", "Ajustes"]);
+  assert.deepEqual(tiles.map((t) => t.onTap), [...SECTIONS.map((s) => "nav." + s.id), "refreshCatalog", "openSettings"]);
+  for (const t of tiles.slice(0, -2)) assert.ok(navSection(t.onTap), t.onTap);
   assert.deepEqual(tiles.filter((t) => t.trailing).map((t) => t.key), ["menu-kind.s"]);
   assert.equal(tree.onBack, "nav.kind.s", "Back goes where the menu was opened");
   assert.equal(menuView(ctx("tv", ON)).onBack, "nav.home");

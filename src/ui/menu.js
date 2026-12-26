@@ -19,6 +19,7 @@ export function menuView(ctx) {
   const body = { type: "SingleChildScrollView", key: "menu", flex: 1, padding: { top: 0, bottom: 0, start: sp(8 + c.insets.left), end: sp(8 + c.insets.right) }, children: [
     { type: "Text", key: "menuTitle", style: "h4", bold: true, padding: { x: 16, y: 8 }, ...twin("Menú", "Menu") },
     ...SECTIONS.map((s) => tile("menu-" + s.id, ICONS[s.id] || "list", s.label, s.labelEn, "nav." + s.id, s.id === from)),
+    ...(ctx && ctx.device === "tv" ? [] : [tile("menu-refresh", "refresh", "Recargar", "Reload", "refreshCatalog", false)]),
     tile("menu-settings", "settings", "Ajustes", "Settings", "openSettings", false),
   ] };
   return shell(ctx, { section: "menu", body, root: { onBack: "nav." + from } });

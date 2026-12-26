@@ -4,6 +4,7 @@
 import { fetchRelease } from "../catalog/release.js";
 import { CATS, merge, langsOf } from "../catalog/lists.js";
 import { status } from "../catalog/sync.js";
+import { carteleraItem } from "./cartelera.js";
 import { makeMetaCache } from "../std/metaCache.js";
 import { isCat, nameOf, codesOf } from "../genres.js";
 import {
@@ -44,11 +45,11 @@ export function readHome() {
   return memo;
 }
 
-/** The card of famili's Home (kept data: rows and fresh) with this ref, or null; only our own refs (m:<id> / s:<id>). */
+/** The card of famili's Home (kept data: rows and fresh) or of La cartelera with this ref, or null; only our own refs (m:<id> / s:<id>). */
 export function preItem(ref) {
+  if (!/^[ms]:[^:]+$/.test(String(ref || ""))) return null;
   const d = readHome();
-  if (!d || !/^[ms]:[^:]+$/.test(String(ref || ""))) return null;
-  return [...d.rows.flatMap((r) => r.items || []), ...d.fresh].find((c) => c && c.ref === ref) || null;
+  return (d && [...d.rows.flatMap((r) => r.items || []), ...d.fresh].find((c) => c && c.ref === ref)) || carteleraItem(ref);
 }
 
 /**

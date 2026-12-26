@@ -29,6 +29,7 @@ import { navSection, isSection } from "./ui/shell.js";
 import { HOME_TICK, HOME_RETRY, PIN_YES, PIN_NO, isHomeTick, nextHomeGen } from "./ui/home.js";
 import { sectionTree, clearTreeCache } from "./ui/section.js";
 import { menuView, fromOf } from "./ui/menu.js";
+import { ensureCartelera, carteleraStale } from "./data/cartelera.js";
 import { readHome, loadHome, homeStale, fetchPreHome, preItem, learnLogos, logosWanted } from "./data/home.js";
 import { isEs, MIN_GENRE, stored, hiddenSet, noteFailed, forgetFailed, bucketOf, recentBucket, unique, getAll, titles, yearOf, idsOf, genresOf, card, cards, HOME_ROW_NAMES, curatedRows, curatedSpecs, noteSeen, seenSpec, rowIds, genreNames, genreSpec, dress } from "./data/rows.js";
 
@@ -898,18 +899,29 @@ export async function screenEvent(ev) {
       }
       case "close_screen":
         return { close: true };
-      case HOME_TICK:
-        // a tick with nothing to load only learns logos from TMDB (a few per tick)
-        if (ev.state && ev.state.homeLogo && !ev.state.homeLoad && readHome() && !homeStale()) return { state: { homeLogo: await learnLogos() } };
-        try { await loadHome(); return { state: { homeLoad: false, homeFailed: false, homeLogo: logosWanted() } }; } catch (e) {
-          try { kino.log("home failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
-          return { state: { homeLoad: false, homeFailed: true } };
+      case HOME_TICK: {
+        // cartelera.json.gz comes in beside the home, never before it; a tick that was only for it ends here
+        const st = (ev && ev.state) || {};
+        const w = {};
+        let car = null;
+        if (ev.device !== "tv" && !st.carTried && carteleraStale()) {
+          car = ensureCartelera();
+          w.carTried = true;
+          if (!st.homeLoad && !st.homeLogo && readHome() && !homeStale()) { await car; return { state: w }; }
         }
+        // a tick with nothing to load only learns logos from TMDB (a few per tick)
+        if (st.homeLogo && !st.homeLoad && readHome() && !homeStale()) { const homeLogo = await learnLogos(); await car; return { state: { ...w, homeLogo } }; }
+        try { await loadHome(); await car; return { state: { ...w, homeLoad: false, homeFailed: false, homeLogo: logosWanted() } }; } catch (e) {
+          try { kino.log("home failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
+          return { state: { ...w, homeLoad: false, homeFailed: true } };
+        }
+      }
       case HOME_RETRY:
         return { state: { homeLoad: true, homeFailed: false, homeGen: nextHomeGen(ev && ev.state) } };
       default:
         if (name === "nav" && typeof ev.value === "string") return screenEvent({ ...ev, name: "nav." + ev.value }); // the TV's tabs
         if (navSection(name)) return navigate(ev, navSection(name));
+        if (typeof name === "string" && name.startsWith("carDay.")) return { state: { carDay: name.slice(7) } };
         if (typeof name === "string" && Object.hasOwn(EX_EVENTS, name)) {
           const v = ev && ev.value !== undefined ? ev.value : ev && ev.arg;
           const ex = exOf(EX_EVENTS[name](exState(ev && ev.state), typeof v === "boolean" ? v : String(v == null ? "all" : v)), exGenres());

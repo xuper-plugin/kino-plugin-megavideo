@@ -3,11 +3,13 @@
 //   SCRIM_TOP    1024 x 64     vertical ramp, #0B0A10 (0.88) at the top to transparent at the bottom (TV: behind the top nav)
 //   SCRIM_RIGHT  64 x 256    horizontal ramp, #0B0A10 at the left to transparent at the right (TV backdrop)
 //   NUMBERS      "1" to "10" outlined digits (outline #6E6690, fill #0B0A10), for the Top 10
+// and for La cartelera (the phone's Inicio): HERO_SHADE (398 x 610 ramp), CLEAR (one transparent pixel), BIG_NUMBERS (each a
+// whole Top 10 cell, outline #8d71ff), DOTS (the hero's page dots) and WORDMARK_HERO (brand.js's wordmark, VIDEO in #a894ff).
 // Node built-ins only (zlib). Run `node scripts/render-ui-art.mjs` to rewrite src/ui/art.js; the test compares it with this output.
 // The scrims are wide (or tall) on purpose: Kino's Image has `cover` and `contain` but no stretch, and a ramp whose lines are all
 // the same looks the same however `cover` crops it, so it fills any box.
-import { deflateSync } from "node:zlib";
-import { writeFileSync } from "node:fs";
+import { deflateSync, inflateSync } from "node:zlib";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -87,27 +89,93 @@ const dist = (px, py, [ax, ay], [bx, by]) => {
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 };
 
-/** The outlined digits of [text] ("1" to "10") as `{ url, aspect }`. */
-function number(text) {
-  const segs = [];
-  [...text].forEach((ch, i) => { for (const line of GLYPH[ch]) for (let k = 1; k < line.length; k++) segs.push([[line[k - 1][0] + i * ADVANCE, line[k - 1][1]], [line[k][0] + i * ADVANCE, line[k][1]]]); });
-  const w = Math.ceil((40 + (text.length - 1) * ADVANCE + 2 * PAD) * S), h = Math.ceil((80 + 2 * PAD) * S);
+/** A w x h PNG of the strokes [segs] thickened to R with an outline [o] units wide; `unit(x, y)`: a pixel in units, [s] pixels per unit. */
+function outlined(w, h, segs, unit, s, o, outline) {
   const q = (v) => Math.round(Math.max(0, Math.min(1, v)) * 4); // quarters: the edge's anti-aliasing in 5 steps
   const cell = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const ux = (x + 0.5) / S - PAD, uy = (y + 0.5) / S - PAD;
+    const [ux, uy] = unit(x + 0.5, y + 0.5);
     let d = Infinity;
     for (const [a, b] of segs) d = Math.min(d, dist(ux, uy, a, b));
-    cell[y * w + x] = q((R - d) * S + 0.5) * 5 + q((R + O - d) * S + 0.5);
+    cell[y * w + x] = q((R - d) * s + 0.5) * 5 + q((R + o - d) * s + 0.5);
   }
   const used = [...new Set(cell)].sort((a, b) => a - b);
   const palette = used.map((c) => {
-    const f = Math.floor(c / 5) / 4, o = (c % 5) / 4;
-    const a = f + (1 - f) * o;
+    const f = Math.floor(c / 5) / 4, edge = (c % 5) / 4;
+    const a = f + (1 - f) * edge;
     if (a === 0) return [0, 0, 0, 0];
-    return [0, 1, 2].map((k) => Math.round((BG[k] * f + OUTLINE[k] * o * (1 - f)) / a)).concat(Math.round(a * 255));
+    return [0, 1, 2].map((k) => Math.round((BG[k] * f + outline[k] * edge * (1 - f)) / a)).concat(Math.round(a * 255));
   });
-  return { url: dataUrl(png(w, h, palette, (x, y) => used.indexOf(cell[y * w + x]))), aspect: `${w}:${h}` };
+  return dataUrl(png(w, h, palette, (x, y) => used.indexOf(cell[y * w + x])));
+}
+const segments = (lines, dx) => lines.flatMap((line) => line.slice(1).map((p, k) => [[line[k][0] + dx, line[k][1]], [p[0] + dx, p[1]]]));
+
+/** The outlined digits of [text] ("1" to "10") as `{ url, aspect }`. */
+function number(text) {
+  const segs = [...text].flatMap((ch, i) => segments(GLYPH[ch], i * ADVANCE));
+  const w = Math.ceil((40 + (text.length - 1) * ADVANCE + 2 * PAD) * S), h = Math.ceil((80 + 2 * PAD) * S);
+  return { url: outlined(w, h, segs, (x, y) => [x / S - PAD, y / S - PAD], S, O, OUTLINE), aspect: `${w}:${h}` };
+}
+
+// ---- La cartelera ----
+
+const BIG_OUTLINE = [0x8d, 0x71, 0xff];
+const BIG_O = 2.4; // 3 dp
+const BIG_U = 126 / (80 + 2 * (R + BIG_O)); // dp per unit: the drawing's digit is 126 dp high
+const BIG_K = 2; // pixels per dp
+/** The wider digits of the big numbers; "1" gets a longer flag, to reach its poster as the drawing's does. */
+const bigGlyph = (ch) => (ch === "1" ? [[[34, 0], [34, 80]], [[34, 0], [4, 20]]] : GLYPH[ch].map((line) => line.map(([x, y]) => [x * 1.25, y])));
+/** A whole Top 10 cell, [width dp, 200]: the number where the drawing has it, the rest clear (the poster goes over it). */
+function bigNumber(text) {
+  const width = text === "1" ? 172 : text === "10" ? 248 : 184;
+  const segs = [...text].flatMap((ch, i) => segments(bigGlyph(ch), i * 52));
+  const left = text === "1" ? 4 : 8, top = 40; // of the digit's visible edge, in the cell
+  const unit = (x, y) => [(x / BIG_K - left) / BIG_U - R - BIG_O, (y / BIG_K - top) / BIG_U - R - BIG_O];
+  return [outlined(width * BIG_K, 200 * BIG_K, segs, unit, BIG_U * BIG_K, BIG_O, BIG_OUTLINE), width];
+}
+
+/** The dots under the hero's button, 120 x 24 dp (the dots at 14..20): page [at] of [n] is 22 x 6 in #a894ff, the others 6 x 6 white at 40 %. */
+function dots(n, at) {
+  const K = 3, w = 120 * K, h = 24 * K;
+  const shapes = [];
+  let x = (120 - (22 + 12 * (n - 1))) / 2;
+  for (let i = 0; i < n; i++) { const len = i === at ? 22 : 6; shapes.push([x, len, i === at]); x += len + 6; }
+  const palette = [[0, 0, 0, 0], ...[1, 2, 3, 4].map((l) => [0xa8, 0x94, 0xff, Math.round((l * 255) / 4)]), ...[1, 2, 3, 4].map((l) => [255, 255, 255, l * 25])];
+  return dataUrl(png(w, h, palette, (px, py) => {
+    const ux = (px + 0.5) / K, uy = (py + 0.5) / K;
+    for (const [left, len, on] of shapes) {
+      const d = dist(ux, uy, [left + 3, 17], [left + len - 3, 17]);
+      const level = Math.round(Math.max(0, Math.min(1, (3 - d) * K + 0.5)) * 4);
+      if (level) return on ? level : 4 + level;
+    }
+    return 0;
+  }));
+}
+
+/** brand.js's wordmark (an 8-bit RGBA PNG) with its purple letters in #a894ff. */
+function wordmarkHero() {
+  const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "src", "ui", "brand.js"), "utf8");
+  const buf = Buffer.from(/const WORDMARK = "data:image\/png;base64,([^"]+)"/.exec(src)[1], "base64");
+  const w = buf.readUInt32BE(16), h = buf.readUInt32BE(20), stride = w * 4;
+  const idat = [];
+  for (let at = 8; at < buf.length; at += 12 + buf.readUInt32BE(at)) if (buf.toString("ascii", at + 4, at + 8) === "IDAT") idat.push(buf.subarray(at + 8, at + 8 + buf.readUInt32BE(at)));
+  const raw = inflateSync(Buffer.concat(idat));
+  const px = Buffer.alloc(stride * h);
+  const paeth = (a, b, c) => { const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c); return pa <= pb && pa <= pc ? a : pb <= pc ? b : c; };
+  for (let y = 0; y < h; y++) for (let x = 0; x < stride; x++) {
+    const filter = raw[y * (stride + 1)], at = y * stride + x;
+    const a = x >= 4 ? px[at - 4] : 0, b = y ? px[at - stride] : 0, c = y && x >= 4 ? px[at - stride - 4] : 0;
+    px[at] = raw[y * (stride + 1) + 1 + x] + [0, a, b, (a + b) >> 1, paeth(a, b, c)][filter];
+  }
+  // a purple pixel (red well under white) moves to the lighter purple by how purple it was
+  for (let at = 0; at < px.length; at += 4) {
+    const t = Math.max(0, Math.min(1, (255 - px[at]) / (255 - 0x6b)));
+    if (t > 0) [0xa8, 0x94, 0xff].forEach((v, k) => { px[at + k] = Math.round(255 + t * (v - 255)); });
+  }
+  const lines = Buffer.alloc((stride + 1) * h);
+  for (let y = 0; y < h; y++) px.copy(lines, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return dataUrl(Buffer.concat([buf.subarray(0, 8), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(lines, { level: 9 })), chunk("IEND", Buffer.alloc(0))]));
 }
 
 /** What src/ui/art.js holds. */
@@ -124,6 +192,15 @@ export function art() {
     `export const SCRIM_RIGHT = ${JSON.stringify(scrimRight)};`,
     "export const NUMBERS = [",
     ...numbers.map((n) => `  [${JSON.stringify(n.url)}, ${JSON.stringify(n.aspect)}],`),
+    "];",
+    `export const CLEAR = ${JSON.stringify(dataUrl(png(1, 1, [[0, 0, 0, 0]], () => 0)))};`,
+    `export const HERO_SHADE = ${JSON.stringify(dataUrl(ramp(199, 305, [[0, 0], [0.45, 0], [0.97, 1], [1, 1]], false)))};`,
+    `export const WORDMARK_HERO = ${JSON.stringify(wordmarkHero())};`,
+    "export const BIG_NUMBERS = [",
+    ...Array.from({ length: 10 }, (_, i) => `  ${JSON.stringify(bigNumber(String(i + 1)))},`),
+    "];",
+    "export const DOTS = [",
+    ...[2, 3, 4, 5].map((n) => `  ${JSON.stringify(Array.from({ length: n }, (_, i) => dots(n, i)))},`),
     "];",
     "",
   ].join("\n");

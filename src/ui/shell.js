@@ -42,7 +42,7 @@ export const isSection = (id) => id === "menu" || (id !== "explore" && SECTIONS.
  * Kino's search: with `searchHere` (additive in apiVersion 35) `go.search` with an empty `q` opens it narrowed to this plugin with an
  * empty box; an older Kino drops an empty `q`, so it gets Kino's plain search screen.
  */
-const searchGo = (c) => {
+export const searchGo = (c) => {
   let ready = true;
   try { ready = status().ready; } catch { /* no kino (a bare unit test of the frame): search as usual */ }
   if (!ready) return "searchWait"; // the catalog is not whole: search() answers nothing, the event says so in a toast
@@ -95,9 +95,10 @@ function tvNav(section, SEARCH) {
  * clears the pill, Search and the status bar. `back`: nodes drawn behind the body (the TV's backdrop and scrims, which need the
  * Stack): a TV with `inset: false` draws the Stack frame even without immersive (Kino's own bar stays above it).
  * `leading`: what the degraded phone bar's arrow does: a pushed page passes its own ("back"), else it is what the system Back does
- * (the root's `onBack`), else it leaves the screen.
+ * (the root's `onBack`), else it leaves the screen. `bare`: a phone body that draws its own bar (no floating controls; the
+ * degraded bar keeps only search and the menu).
  */
-export function shell(ctx, { section = "home", body, root = {}, inset = true, back = [], leading } = {}) {
+export function shell(ctx, { section = "home", body, root = {}, inset = true, back = [], leading, bare = false } = {}) {
   const c = caps(ctx);
   const SEARCH = searchGo(c);
   const tv = ctx && ctx.device === "tv";
@@ -113,7 +114,7 @@ export function shell(ctx, { section = "home", body, root = {}, inset = true, ba
       { type: "Column", key: "cineContent", flex: 1, padding: { start: sp(insets.left), end: sp(insets.right), bottom: sp(insets.bottom) }, children: nodes }] }] : nodes;
     const floating = tv
       ? [{ ...tvNav(section, SEARCH), positioned: { top: PILL_TOP + insets.top, left: 48 + insets.left, right: TV_RIGHT + insets.right } }]
-      : [pill(top, insets.left + 12), refreshHolder(top, insets.right + SEARCH_RIGHT + PILL_H + 8), searchHolder(top, insets.right + SEARCH_RIGHT, SEARCH)];
+      : bare ? [] : [pill(top, insets.left + 12), refreshHolder(top, insets.right + SEARCH_RIGHT + PILL_H + 8), searchHolder(top, insets.right + SEARCH_RIGHT, SEARCH)];
     // TV: a ramp over the backdrop behind the nav so its tabs read over a light picture; under the body (the head's title stays clear)
     const topScrim = tv ? [{ type: "Image", key: "tvScrimTop", url: scrimTop(), fit: "cover", alt: "", altEn: "", h: snap(140 + insets.top), positioned: { top: 0, left: 0, right: 0, height: snap(140 + insets.top) } }] : [];
     return { type: "Scaffold", ...(c.immersive ? { immersive: true } : {}), ...root, body: { type: "Stack", key: "cine", children: [...back, ...topScrim, ...content, ...floating] } };
@@ -125,7 +126,8 @@ export function shell(ctx, { section = "home", body, root = {}, inset = true, ba
   const appBar = { type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false,
     leading: { type: "IconButton", key: "close", icon: "arrow_back", ...twin("Atrás", "Back"), onPressed: leading || root.onBack || { go: { close: true } } },
     title: mark(32),
-    actions: [iconButton("menuButton", "list", "Menú", "Menu", "nav.menu"), refreshButton(), iconButton("searchButton", "search", "Buscar", "Search", SEARCH),
-      iconButton("settingsButton", "settings", "Ajustes", "Settings", "openSettings")] };
+    actions: bare ? [iconButton("searchButton", "search", "Buscar", "Search", SEARCH), iconButton("menuButton", "more_vert", "Menú", "Menu", "nav.menu")]
+      : [iconButton("menuButton", "list", "Menú", "Menu", "nav.menu"), refreshButton(), iconButton("searchButton", "search", "Buscar", "Search", SEARCH),
+        iconButton("settingsButton", "settings", "Ajustes", "Settings", "openSettings")] };
   return { type: "Scaffold", ...root, appBar, body: { type: "Column", key: "cine", children: nodes } };
 }

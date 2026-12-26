@@ -17,7 +17,7 @@ function fail(code, message) {
 
 // The files famili also publishes on each repo's `data` branch, served by raw.githubusercontent.com: no github.com 302 (it took
 // 4-7 s in Kino; raw answers in ~0,06 s). The content-named parts and chunks are not there: they go straight to the Release.
-const DATA_FILES = /^(index(-v2)?\.json|home-[0-9a-f]{6,64}\.json\.gz\.enc|home-screen\.json\.gz|colecciones\.json\.gz|live-[a-z]+\.json\.gz)$/;
+const DATA_FILES = /^(index(-v2)?\.json|home-[0-9a-f]{6,64}\.json\.gz\.enc|home-screen\.json\.gz|colecciones\.json\.gz|cartelera\.json\.gz|live-[a-z]+\.json\.gz)$/;
 const RAW_TIMEOUT_MS = 3000;
 /** The raw.githubusercontent.com copy (`data` branch) of one of this account's Release assets, or null when it has none. */
 export function rawOf(url) {
