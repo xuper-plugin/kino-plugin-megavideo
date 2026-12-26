@@ -73,7 +73,11 @@ test("focus: boxes with a radius and their own key; what opens a page remembers 
     if (typeof n.onTap === "object") assert.deepEqual(n.onTap.ui, [{ focus: n.key }], n.key);
     else assert.match(n.onTap, /^(nav\.|searchWait)/, n.key);
   }
-  for (const n of stops(t).filter((x) => /^tv(Top|Date|)-/.test(x.key) && !x.key.endsWith("-more"))) assert.ok(n.focusData && n.focusData.title && n.tooltip && n.tooltipEn, n.key);
+  for (const n of stops(t).filter((x) => /^tv(Top|Date|)-/.test(x.key) && !x.key.endsWith("-more"))) {
+    assert.ok(n.focusData && n.focusData.title, n.key);
+    // a wide card shows its name; the others say it in Kino's hint
+    assert.equal(!!(n.tooltip && n.tooltipEn), !n.children.some((x) => x.type === "Text"), n.key);
+  }
   assert.equal(find(t, "tvWatch-m1").onTap.go.play.ref, "m:1");
   assert.equal(find(t, "tvInfo-m1").onTap.go.title.ref, "m:1");
   assert.equal(find(t, "tvTop-m100").tooltip, "Titulo 100 · Película · 2026");
@@ -135,4 +139,12 @@ test("the file is asked for from the TV; without it the TV's home is today's", a
   file = full();
   assert.equal((await screenEvent({ name: "homeTick", state: {}, device: "tv" })).state.carTried, true);
   assert.ok(find(draw(), "tvHome"));
+});
+
+test("focus between rows: the stops of every row, and the bar's, sit in a real Row (Kino keeps the column only there)", () => {
+  const t = draw({ carTried: true });
+  const strips = nodes(t).filter((n) => n.type === "SingleChildScrollView" && n.direction === "horizontal" && n.key !== "tvMoods");
+  assert.ok(strips.length > 5);
+  for (const s of strips) assert.ok(s.children.length === 1 && s.children[0].type === "Row" && s.children[0].children.length > 1, s.key);
+  assert.equal(find(t, "tvNav").type, "Row");
 });
