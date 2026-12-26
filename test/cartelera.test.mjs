@@ -130,6 +130,7 @@ test("hero: a page a title with its own dots, the button plays and the poster op
   assert.equal(find(t, "carTag-m1").text, "ESTRENO DE LA SEMANA");
   assert.equal(find(t, "carTag-m1").textEn, "NEW THIS WEEK");
   assert.equal(find(t, "carWatch-m1").onPressed.go.play.ref, "m:1");
+  for (const n of nodes(t)) if (n.type === "Image") assert.equal(n.onTap, undefined, "Kino takes no press on an Image: " + n.key);
   assert.equal(find(t, "carSlide-m1").onTap.go.title.ref, "m:1");
   // Top 10: the number's picture is the cell (the first 172 wide), the poster 112 x 168 over it
   assert.equal(find(t, "carTopN-m100").aspect, "172:200");
@@ -142,7 +143,7 @@ test("day pills: the newest by default, another when picked, an unknown one fall
   await load();
   const on = (state) => {
     const t = homeView(ctx({ carTried: true, ...state }), home());
-    return [find(t, "carPills").children.filter((p) => p.background === "primary").map((p) => p.onTap), nodes(find(t, "carDate-row")).find((n) => n.type === "Image" && n.onTap).onTap.go.title.id];
+    return [find(t, "carPills").children.filter((p) => p.background === "primary").map((p) => p.onTap), nodes(find(t, "carDate-row")).find((n) => n.onTap).onTap.go.title.id];
   };
   assert.deepEqual(on({}), [["carDay." + day(0)], "m200"]);
   assert.deepEqual(on({ carDay: day(2) }), [["carDay." + day(2)], "m240"]);

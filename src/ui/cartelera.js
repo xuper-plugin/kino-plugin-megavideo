@@ -79,7 +79,9 @@ function strip(c, key, items, wide = false) {
       radius: { bottomStart: "large", bottomEnd: "large", topStart: "none", topEnd: "none" }, positioned: at(h - 24, 24), children: [
         { type: "Text", key: id + "-bt", style: "caption", bold: true, maxLines: 1, ...twin(it.badge, it.badge.replace(/^T(?=\d)/, "S")) }] }] : [];
     return [
-      img(id, (wide && it.backdrop) || it.poster, it.title, `${w}:${h}`, { radius: "large", onTap: titleGo(it), positioned: at(0, h) }),
+      // the press on a box around the picture: Kino takes none on an Image
+      { type: "Stack", key: id, radius: "large", onTap: titleGo(it), positioned: at(0, h), children: [
+        img(id + "-i", (wide && it.backdrop) || it.poster, it.title, `${w}:${h}`, { radius: "large", positioned: FILL })] },
       ...badge,
       ...(wide ? [{ type: "Text", key: id + "-t", style: "h5", maxLines: 1, positioned: { top: h + 6, left: pct(x / total), width: pct(w / total) }, ...twin(it.title, it.title) }] : []),
     ];

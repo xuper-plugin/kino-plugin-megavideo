@@ -1783,7 +1783,10 @@ function strip(c, key, items, wide = false) {
       ]
     }] : [];
     return [
-      img(id, wide && it.backdrop || it.poster, it.title, `${w}:${h}`, { radius: "large", onTap: titleGo3(it), positioned: at2(0, h) }),
+      // the press on a box around the picture: Kino takes none on an Image
+      { type: "Stack", key: id, radius: "large", onTap: titleGo3(it), positioned: at2(0, h), children: [
+        img(id + "-i", wide && it.backdrop || it.poster, it.title, `${w}:${h}`, { radius: "large", positioned: FILL2 })
+      ] },
       ...badge2,
       ...wide ? [{ type: "Text", key: id + "-t", style: "h5", maxLines: 1, positioned: { top: h + 6, left: pct(x / total), width: pct(w / total) }, ...twin4(it.title, it.title) }] : []
     ];
