@@ -29,7 +29,7 @@ function bar(c) {
   const { top, left, right } = c.insets;
   const button = (key, icon, es, en, onPressed) => ({ type: "IconButton", key, icon, ...twin(es, en, "labelText"), ...twin(es, en, "tooltip"), onPressed });
   return [
-    img("carTopShade", scrimTop(), "", `${HERO_W}:96`, { positioned: { top: 0, left: 0, right: 0, height: top + 96 } }),
+    img("carTopShade", scrimTop(), "", `${HERO_W}:${top + 96}`, { positioned: { top: 0, left: 0, right: 0, height: top + 96 } }),
     img("carMark", WORDMARK_HERO, "MegaVideo", "239:64", { fit: "contain", positioned: { top: top + 12, left: left + 15, width: 134, height: 36 } }),
     { type: "Row", key: "carBar", positioned: { top: top + 6, right: right + 56 }, children: [
       button("searchButton", "search", "Buscar", "Search", searchGo(c)),
@@ -47,7 +47,7 @@ function page(h, i, n) {
     img("carShade-" + k, HERO_SHADE, "", `${HERO_W}:${HERO_H}`, { positioned: FILL }),
     // 16 dp under the dots: 12 here and 4 in their picture
     { type: "Column", key: "carText-" + k, crossAxisAlignment: "center", positioned: { left: 16, right: 16, bottom: n > 1 ? 12 : 16 }, children: [
-      { type: "Text", key: "carTag-" + k, style: "p", bold: true, color: "muted", textAlign: "center", ...twin(h.tag, h.tagEn) },
+      { type: "Text", key: "carTag-" + k, style: "p", bold: true, color: "secondary", textAlign: "center", ...twin(h.tag, h.tagEn) },
       { type: "Text", key: "carName-" + k, style: "h2", bold: true, textAlign: "center", maxLines: 2, padding: { top: 4, bottom: 12 }, ...twin(c.title, c.title) },
       { type: "ElevatedButton", key: "carWatch-" + k, alignSelf: "center", icon: "play", ...twin("Ver ahora", "Watch now", "labelText"), onPressed: watchAction(c) },
       // the 14 dp over the dots are in the picture itself
