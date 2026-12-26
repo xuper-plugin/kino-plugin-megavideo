@@ -183,6 +183,7 @@ export function tgHandle(event, k) {
 export function tgDecorate(tree, ctx) {
   const t = tgOf(ctx);
   if (!t || (!t.fab && !t.welcome) || !tree || typeof tree !== "object") return tree;
+  if (!t.welcome && ctx && ctx.device === "tv") return tree; // no floating button on a TV (owner, 2026-12-26)
   if (t.welcome) {
     // Back is left to Kino (it closes the screen; the welcome shows again on the next opening).
     return { type: "Scaffold", ...(tree.type === "Scaffold" && tree.appBar ? { appBar: tree.appBar } : {}),

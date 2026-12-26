@@ -67,11 +67,11 @@ test("kino.meta absent or failing leaves the home as it was, with no error", asy
   let { plugin } = await setup(undefined);
   const d = await loadHome();
   assert.equal(logosWanted(), false);
-  assert.deepEqual((await tick(plugin, { homeLogo: true })).state, { homeLogo: false });
+  assert.deepEqual((await tick(plugin, { homeLogo: true, carTried: true })).state, { homeLogo: false });
   assert.equal(d.logo.m3, undefined);
   ({ plugin } = await setup(async () => { throw new Error("boom"); }));
   const e = await loadHome();
-  assert.deepEqual((await tick(plugin, { homeLogo: true })).state, { homeLogo: false });
+  assert.deepEqual((await tick(plugin, { homeLogo: true, carTried: true })).state, { homeLogo: false });
   assert.equal(e.logo.m3, undefined);
   ({ plugin } = await setup(async () => null));
   const n = await loadHome();
