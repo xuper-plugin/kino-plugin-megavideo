@@ -26,7 +26,7 @@ const GENRES = {
   27: ["Terror", "Horror"], 10402: ["Música", "Music"], 9648: ["Misterio", "Mystery"], 10749: ["Romance", "Romance"],
   878: ["Ciencia ficción", "Science Fiction"], 10770: ["Película de TV", "TV Movie"], 53: ["Suspenso", "Thriller"], 10752: ["Bélica", "War"],
   37: ["Western", "Western"], 10759: ["Acción y aventura", "Action & Adventure"], 10762: ["Infantil", "Kids"],
-  10765: ["Ciencia ficción y fantasía", "Sci-Fi & Fantasy"], 10768: ["Guerra y política", "War & Politics"],
+  10765: ["Fantasía", "Sci-Fi & Fantasy"], 10768: ["Guerra y política", "War & Politics"],
 };
 
 // ---- the catalog ----
@@ -190,10 +190,13 @@ export async function airedSeries(ctx, from, to) {
   return out;
 }
 
+/** A local hit of another country (a Polish comedy) can top TMDB's popularity for a week: not for the biggest picture of the Home. */
+const HERO_LANGS = new Set(["en", "es", "ja", "ko"]);
+
 export async function buildHero({ recent, now, ...ctx }) {
   const today = bogotaDay(now), week = bogotaDay(now, 7), tenDays = bogotaDay(now, 10);
   const movies = (await discover(ctx, "movie", { "primary_release_date.gte": bogotaDay(now, 45), "primary_release_date.lte": today }, 20, 3))
-    .filter((m) => m.card.backdrop);
+    .filter((m) => m.card.backdrop && HERO_LANGS.has(m.x.original_language));
   const series = recent.filter((s) => s.card.backdrop);
   const popularity = (a, b) => (b.x.popularity || 0) - (a.x.popularity || 0);
   const sure = [...movies.slice(0, 2), ...series.slice(0, 1)];
@@ -224,7 +227,9 @@ export async function buildDates({ now, ...ctx }) {
   const out = [], used = new Set();
   for (let ago = 0; ago < DAYS; ago++) {
     const day = bogotaDay(now, ago);
-    const movies = (await discover(ctx, "movie", { "release_date.gte": day, "release_date.lte": day, with_release_type: "2|3|4|5|6" }, MAX_SERIES, 3))
+    // primary date too: TMDB lists every re-release (Terminator 2, The Grinch at Christmas) under its day
+    const movies = (await discover(ctx, "movie", { "release_date.gte": day, "release_date.lte": day, with_release_type: "2|3|4|5|6",
+      "primary_release_date.gte": bogotaDay(now, ago + 200) }, MAX_SERIES, 3))
       .map((m) => m.card).filter((c) => !used.has(c.ref));
     const series = (await airedSeries(ctx, day, day)).map((s) => s.card).filter((c) => !used.has(c.ref));
     const items = [];

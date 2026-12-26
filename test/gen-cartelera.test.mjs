@@ -15,7 +15,7 @@ const asMap = (list) => new Map(list.map((r) => [r.id, r]));
 const RECORDS = Array.from({ length: 80 }, (_, j) => [rec(j + 1, "m", j + 1), rec(j + 101, "s", j + 1, { e: "2.4,2.5" })]).flat();
 const BY = cardMap(asMap(RECORDS));
 const ids = (n, from = 1) => Array.from({ length: n }, (_, j) => from + j);
-const results = (list, extra = {}) => ({ results: list.map((id) => ({ id, popularity: 1000 - id, genre_ids: [18], release_date: "2026-12-01", ...extra })), total_pages: 1 });
+const results = (list, extra = {}) => ({ results: list.map((id) => ({ id, popularity: 1000 - id, genre_ids: [18], original_language: "en", release_date: "2026-12-01", ...extra })), total_pages: 1 });
 const ep = (s, e, air_date) => ({ season_number: s, episode_number: e, air_date });
 
 /** A TMDB where every list has titles 1..40 and every series aired 2.5 on `aired`. */
@@ -148,4 +148,13 @@ test("cartelera: se escribe solo si alcanza, con la forma fija y la caché al la
   assert.ok(!readFileSync(path.join(dir, "cartelera_cache.json"), "utf8").includes("SECRET"));
   assert.ok(!logs.join("\n").includes("SECRET"));
   rmSync(dir, { recursive: true });
+});
+
+test("a re-release of an old movie is not a premiere, and the hero takes no local hit of another country", async () => {
+  const asked = [], answer = fake();
+  await buildDates(ctx(async (what, q) => { asked.push(q || {}); return answer(what, q); }));
+  const movies = asked.filter((q) => q["release_date.gte"]);
+  assert.ok(movies.length && movies.every((q) => q["primary_release_date.gte"] > "2026-05-01" && q["primary_release_date.gte"] < q["release_date.gte"]));
+  const polish = async (what, q) => (what === "discover/movie" ? results([1, 2], { original_language: "pl" }) : answer(what, q));
+  assert.deepEqual(await buildHero({ ...ctx(polish), recent: [] }), []);
 });
