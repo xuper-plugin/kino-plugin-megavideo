@@ -8,6 +8,8 @@ import { scrimDown, scrimRight } from "./brand.js";
 import { heroSlides, lineOf } from "./hero.js";
 import { homeRows } from "./rows.js";
 import { homeView, sectionRoot, importingRows } from "./home.js";
+import { readCartelera, carteleraStale } from "../data/cartelera.js";
+import { carteleraTvView } from "./carteleraTv.js";
 
 export const INFO_H = 240; // dp: the top left block (clear of the nav, the title, its line, the button)
 const NAV_CLEAR = 64; // dp under the screen's top: the nav's row
@@ -32,6 +34,11 @@ export function focusDataOf(data, card, withLogo = false) {
 
 /** The TV's home (or section) screen for [ctx] from [data]; without data it is the loading view of the phone's home. */
 export function tvHomeView(ctx, data, { section = "home", kind } = {}) {
+  const state = (ctx && ctx.state) || {};
+  // cartelera.json.gz: asked for by the load timer too, once per screen, when the copy is old or missing
+  const car = section === "home" ? readCartelera() : null;
+  const ask = section === "home" && !state.carTried && !state.homeFailed && carteleraStale();
+  if (car) return carteleraTvView(ctx, car, data, { ask });
   if (!data) return homeView(ctx, data, { section, kind });
   const c = caps(ctx);
   const fd = c.focusDetails;
@@ -78,5 +85,5 @@ export function tvHomeView(ctx, data, { section = "home", kind } = {}) {
     positioned: { top: INFO_H, left: 0, right: 0, bottom: 0 }, children: rows };
   // the import banner stays put at the head's right: inside the rows, the focus Kino gives the first card scrolled it off the screen
   const banner = importingRows(ctx && ctx.state, { compact: true }).map((b) => ({ ...b, positioned: { top: NAV_CLEAR, right: 48 + c.insets.right, width: "30%" } }));
-  return shell(ctx, { section, body: [info, list, ...banner], back, root: sectionRoot(ctx && ctx.state, section), inset: false });
+  return shell(ctx, { section, body: [info, list, ...banner], back, root: sectionRoot(ctx && ctx.state, section, ask), inset: false });
 }

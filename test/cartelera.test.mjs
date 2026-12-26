@@ -165,7 +165,7 @@ test("hidden titles do not show", async () => {
   assert.equal(find(t, "carTopN-m101").alt, "1", "numbered again");
 });
 
-test("without the file Inicio is today's; the tick asks for it once, never on the TV, whose tree does not change", async () => {
+test("without the file Inicio is today's; the tick asks for it once, on the TV too (its screen: cartelera-tv.test.mjs)", async () => {
   reset();
   const t = homeView(ctx(), home());
   assert.ok(find(t, "menuPill") && !find(t, "carHero"));
@@ -174,11 +174,9 @@ test("without the file Inicio is today's; the tick asks for it once, never on th
   assert.ok(sectionTree(ctx(), home(), "home").every, "asks");
   assert.ok(!sectionTree(ctx({ carTried: true }), home(), "home").every, "asked: no timer");
   const tvCtx = { ...ctx(), device: "tv" };
-  assert.ok(!homeView(tvCtx, home()).every);
   clearTreeCache();
-  const tv = JSON.stringify(sectionTree(tvCtx, home(), "home"));
+  assert.ok(sectionTree(tvCtx, home(), "home").every, "the TV asks too");
   file = full(); await ensureCartelera(); clearTreeCache();
-  assert.equal(JSON.stringify(sectionTree(tvCtx, home(), "home")), tv);
   assert.ok(find(sectionTree(ctx({ carTried: true }), home(), "home"), "carHero"));
   reset();
   const out = await screenEvent({ name: "homeTick", state: {} });

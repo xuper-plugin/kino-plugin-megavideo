@@ -4,7 +4,8 @@
 //   SCRIM_RIGHT  64 x 256    horizontal ramp, #0B0A10 at the left to transparent at the right (TV backdrop)
 //   NUMBERS      "1" to "10" outlined digits (outline #6E6690, fill #0B0A10), for the Top 10
 // and for La cartelera (the phone's Inicio): HERO_SHADE (398 x 610 ramp), CLEAR (one transparent pixel), BIG_NUMBERS (each a
-// whole Top 10 cell, outline #8d71ff), DOTS (the hero's page dots) and WORDMARK_HERO (brand.js's wordmark, VIDEO in #a894ff).
+// whole Top 10 cell, outline #8d71ff), DOTS (the hero's page dots) and WORDMARK_HERO (brand.js's wordmark, VIDEO in #a894ff);
+// for its TV screen also TV_SHADE, TV_GLOW and TV_BACK_SHADE.
 // Node built-ins only (zlib). Run `node scripts/render-ui-art.mjs` to rewrite src/ui/art.js; the test compares it with this output.
 // The scrims are wide (or tall) on purpose: Kino's Image has `cover` and `contain` but no stretch, and a ramp whose lines are all
 // the same looks the same however `cover` crops it, so it fills any box.
@@ -178,6 +179,40 @@ function wordmarkHero() {
   return dataUrl(Buffer.concat([buf.subarray(0, 8), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(lines, { level: 9 })), chunk("IEND", Buffer.alloc(0))]));
 }
 
+// ---- La cartelera on the TV (960 x 540 dp) ----
+
+/** The hero's page (960 x 384): the drawing's left-to-right ramp and its ramp to the page at the bottom, in one picture. */
+function tvShade() {
+  const at = (t, stops) => { for (let i = 1; i < stops.length; i++) if (t <= stops[i][0]) { const [a, p] = stops[i - 1], [b, q] = stops[i]; return p + ((q - p) * (t - a)) / (b - a || 1); } return stops[stops.length - 1][1]; };
+  const L = 40; // alpha steps
+  return dataUrl(png(160, 64, Array.from({ length: L + 1 }, (_, i) => [...BG, Math.round((i * 255) / L)]), (x, y) => {
+    const side = at(x / 159, [[0, 0.95], [0.05, 0.95], [0.6, 0.4], [1, 0]]);
+    const down = at(y / 63, [[0, 0], [0.5, 0], [0.97, 1], [1, 1]]);
+    return Math.round((1 - (1 - side) * (1 - down)) * L);
+  }));
+}
+
+/**
+ * The ring and glow of the hero's poster (206 x 309 dp at 40,40 of a 286 x 352 canvas, 1 px a dp; cut under the hero's edge):
+ * 2 dp of #a894ff, a purple glow of 46 dp over a black shadow of 40 dp. Clear under the poster.
+ */
+function tvGlow() {
+  const R16 = 16, W = 206, H = 309;
+  const fade = (d, k) => k * Math.max(0, 1 - d / 40) ** 2; // gone at the canvas edge
+  const PURPLE = [0x6b, 0x47, 0xf5], A = 12, M = 4; // alpha steps, black-to-purple steps
+  const palette = [[0, 0, 0, 0], [0xa8, 0x94, 0xff, 255]];
+  for (let m = 0; m <= M; m++) for (let a = 1; a <= A; a++) palette.push([...PURPLE.map((v) => Math.round((v * m) / M)), Math.round((a * 255) / A)]);
+  return dataUrl(png(286, 352, palette, (x, y) => {
+    const qx = Math.abs(x + 0.5 - (40 + W / 2)) - (W / 2 - R16), qy = Math.abs(y + 0.5 - (40 + H / 2)) - (H / 2 - R16);
+    const d = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - R16;
+    if (d <= 0) return 0;
+    if (d <= 2) return 1;
+    const p = fade(d - 2, 0.67), b = fade(d, 0.6) * (1 - p), a = p + b;
+    const q = Math.round(Math.min(1, a) * A);
+    return q ? 2 + Math.round((p / a) * M) * A + q - 1 : 0;
+  }));
+}
+
 /** What src/ui/art.js holds. */
 export function art() {
   const scrimDown = dataUrl(ramp(1024, 64, [[0, 0], [0.7, 1], [1, 1]], false));
@@ -196,6 +231,10 @@ export function art() {
     `export const CLEAR = ${JSON.stringify(dataUrl(png(1, 1, [[0, 0, 0, 0]], () => 0)))};`,
     `export const HERO_SHADE = ${JSON.stringify(dataUrl(ramp(199, 305, [[0, 0], [0.45, 0], [0.97, 1], [1, 1]], false)))};`,
     `export const WORDMARK_HERO = ${JSON.stringify(wordmarkHero())};`,
+    `export const TV_SHADE = ${JSON.stringify(tvShade())};`,
+    `export const TV_GLOW = ${JSON.stringify(tvGlow())};`,
+    // the fixed backdrop's ramp (960 x 540): solid where the hero ends (384 dp), so the two meet with no line
+    `export const TV_BACK_SHADE = ${JSON.stringify(dataUrl(ramp(240, 135, [[0, 0], [0.5, 0], [0.71, 1], [0.85, 0.5], [1, 0]], false)))};`,
     "export const BIG_NUMBERS = [",
     ...Array.from({ length: 10 }, (_, i) => `  ${JSON.stringify(bigNumber(String(i + 1)))},`),
     "];",

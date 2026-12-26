@@ -22,7 +22,7 @@ const titleGo = (c) => ({ go: { title: { ref: c.ref, kind: c.kind, id: c.id, tit
 const img = (key, url, alt, aspect, extra) => ({ type: "Image", key, url, fit: "cover", aspect, alt, altEn: alt, ...extra });
 const pct = (v) => `${Math.min(100, Math.round(v * 1e6) / 1e4)}%`;
 /** The cards the person has not seen fail lately. */
-const shown = () => { let h; try { h = hiddenSet(); } catch { h = new Set(); } return (c) => !h.has(c.id.slice(1)); };
+export const shown = () => { let h; try { h = hiddenSet(); } catch { h = new Set(); } return (c) => !h.has(c.id.slice(1)); };
 
 /** The wordmark, search and menu over the top of the hero, on a dark ramp; Kino's Close stays at the corner. */
 function bar(c) {
@@ -125,7 +125,7 @@ function byDate(c, dates, picked) {
 }
 
 /** Today's categories that no row of the file already is. */
-const SAME = { "cat.1": "anime", "cat.2": "kdramas" };
+export const SAME = { "cat.1": "anime", "cat.2": "kdramas" };
 
 /**
  * The body of Inicio. `data` is the home's (null while it loads); `notes`: the import's line and the invite, under the hero;

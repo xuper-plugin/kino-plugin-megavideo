@@ -96,7 +96,7 @@ export function sectionTree(ctx, data, section) {
     : section === "seen" ? seenView(ctx, data) : sectionView(ctx, data, section));
   const state = (ctx && ctx.state) || {};
   // La cartelera, or the timer that asks for it, depend on more than the key: built each time
-  const inicio = section === "home" && !(ctx && ctx.device === "tv");
+  const inicio = section === "home";
   if (!data || state.homeLoad || state.importing || state.updating || state.homeFailed || (inicio && (readCartelera() || (!state.carTried && carteleraStale())))) return build();
   const key = cacheKey(ctx, section, data);
   const hit = cache.get(key);

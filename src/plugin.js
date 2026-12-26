@@ -904,7 +904,7 @@ export async function screenEvent(ev) {
         const st = (ev && ev.state) || {};
         const w = {};
         let car = null;
-        if (ev.device !== "tv" && !st.carTried && carteleraStale()) {
+        if (!st.carTried && carteleraStale()) {
           car = ensureCartelera();
           w.carTried = true;
           if (!st.homeLoad && !st.homeLogo && readHome() && !homeStale()) { await car; return { state: w }; }

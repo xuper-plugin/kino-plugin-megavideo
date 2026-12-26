@@ -98,7 +98,7 @@ test("Ingresar never shows the Telegram welcome; the next opening over the drawn
   assert.ok(!welcomeDue(await ev("open", state)), "never again");
 });
 
-test("TV: the welcome replaces the home (16:9 picture, only Close); after Close the home has the FAB; every node kept", async () => {
+test("TV: the welcome replaces the home (16:9 picture, only Close); after Close the home has no FAB on a TV; every node kept", async () => {
   fresh();
   const state = await toHome((await ev("pwEnter", {}, "tv")).state);
   const later = await ev("open", state, "tv");
@@ -110,7 +110,7 @@ test("TV: the welcome replaces the home (16:9 picture, only Close); after Close 
   assert.deepEqual(checkScreenTree(JSON.parse(JSON.stringify(welcome)), "es", undefined, { apiVersion: manifest.apiVersion }).dropped, []);
   const closed = await screenEvent({ name: "tgJoin", arg: "close", state: full, route: main, device: "tv", installed });
   const home = await screen({ state: { ...full, ...closed.state }, device: "tv", installed, route: main });
-  assert.equal(home.floatingActionButton.key, "tgFab");
+  assert.ok(!home.floatingActionButton && home.body);
   assert.deepEqual(checkScreenTree(JSON.parse(JSON.stringify(home)), "es", undefined, { apiVersion: manifest.apiVersion }).dropped, []);
 });
 
