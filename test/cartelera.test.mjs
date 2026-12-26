@@ -61,7 +61,7 @@ const valid = (tree, label) => {
 };
 const reset = () => { store.clear(); clearCartelera(); clearTreeCache(); file = null; hits = []; };
 const load = async (d = full()) => { reset(); file = d; await ensureCartelera(); };
-const order = (t) => find(t, "home-scroll").children.map((n) => n.key);
+const order = (t) => find(t, "home-scroll").items.map((n) => n.key);
 
 test("cleaning and thresholds: bad cards, a short Top 10, short days and short rows go; a short hero drops the file", () => {
   const d = full();

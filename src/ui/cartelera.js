@@ -146,8 +146,13 @@ export function carteleraBody(ctx, car, data, { notes = [], tail = [] } = {}) {
   const padded = (key, children) => ({ type: "Column", key, gap: 16, crossAxisAlignment: "stretch",
     padding: { top: 16, start: sp(16 + c.insets.left), end: sp(16 + c.insets.right) }, children });
   const under = [...(data ? [moodsNode(), ...cats.map((r) => railNode(r))] : []), ...tail];
-  return { type: "SingleChildScrollView", key: "home-scroll", ...(c.immersive ? { positioned: FILL } : { flex: 1 }), children: [
-    hero(c, car.hero.filter((h) => ok(h.card))),
+  // a list places no item across itself: on a big screen a Column does it for the hero, which stays a phone wide
+  const { alignSelf, ...top } = hero(c, car.hero.filter((h) => ok(h.card)));
+  const wide = c.immersive && ctx.size && ctx.size.widthClass !== "compact";
+  // a list: Kino draws only what shows. It loads four pictures at a time, first come first served: with every row drawn at once the
+  // hero waited behind a hundred posters.
+  return { type: "ListView", key: "home-scroll", ...(c.immersive ? { positioned: FILL } : { flex: 1 }), items: [
+    wide ? { type: "Column", key: "carHeroRow", fill: true, children: [{ alignSelf, ...top }] } : top,
     ...(notes.length ? [padded("carNotes", notes)] : []),
     ...(seen ? [padded("carSeen", [railNode(seen, { wide: true })])] : []),
     ...(best.length ? top10(c, best) : []),

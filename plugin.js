@@ -1847,8 +1847,10 @@ function carteleraBody(ctx, car, data, { notes = [], tail = [] } = {}) {
     children
   });
   const under = [...data ? [moodsNode(), ...cats.map((r) => railNode(r))] : [], ...tail];
-  return { type: "SingleChildScrollView", key: "home-scroll", ...c.immersive ? { positioned: FILL2 } : { flex: 1 }, children: [
-    hero(c, car.hero.filter((h) => ok(h.card))),
+  const { alignSelf, ...top } = hero(c, car.hero.filter((h) => ok(h.card)));
+  const wide = c.immersive && ctx.size && ctx.size.widthClass !== "compact";
+  return { type: "ListView", key: "home-scroll", ...c.immersive ? { positioned: FILL2 } : { flex: 1 }, items: [
+    wide ? { type: "Column", key: "carHeroRow", fill: true, children: [{ alignSelf, ...top }] } : top,
     ...notes.length ? [padded("carNotes", notes)] : [],
     ...seen ? [padded("carSeen", [railNode(seen, { wide: true })])] : [],
     ...best.length ? top102(c, best) : [],
