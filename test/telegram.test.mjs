@@ -106,6 +106,7 @@ test("TV: the welcome replaces the home (16:9 picture, only Close); after Close 
   const welcome = await screen({ state: full, device: "tv", installed, route: main });
   assert.equal(welcome.body.key, "tgWelcome");
   assert.equal(nodes(welcome.body).find((n) => n.type === "Image").aspect, "16:9");
+  assert.equal(nodes(welcome.body).find((n) => n.key === "tgWelcomeColumn").fill, true); // without it the picture sits at the left
   assert.deepEqual(nodes(welcome.body).filter((n) => /Button$/.test(n.type) && n.key !== "tgCloseX").map((b) => b.labelText), ["Continuar"]);
   assert.deepEqual(checkScreenTree(JSON.parse(JSON.stringify(welcome)), "es", undefined, { apiVersion: manifest.apiVersion }).dropped, []);
   const closed = await screenEvent({ name: "tgJoin", arg: "close", state: full, route: main, device: "tv", installed });
