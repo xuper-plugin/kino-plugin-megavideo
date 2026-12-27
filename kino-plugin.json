@@ -1,7 +1,7 @@
 {
   "id": "megavideo",
   "name": "MegaVideo",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "telemetry": true,
   "apiVersion": 35,
   "entry": "plugin.js",
@@ -48,6 +48,7 @@
     "highlight": "#C9BBFF"
   },
   "screen": {
+    "orientation": "portrait",
     "label": "MegaVideo",
     "labelEn": "MegaVideo",
     "icon": "movie",
@@ -150,6 +151,6 @@
   },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "82ee4f2e2b7bc1535b62a52edcbf11b76a680218bf1c8cf08616317949a8da0855e54a37b5fe6b4335df4f4080ce7dfe5e673a7555c1580bc081d1283e310f09"
+    "value": "457b5282a333e6138381ceb4a5fd63ad451902a853ab7d50a42cceb20aa268e6c01df422ce7e663a111823b4deabb6adfddc40cfb205d0cd9ca2c7caf9405e00"
   }
 }
