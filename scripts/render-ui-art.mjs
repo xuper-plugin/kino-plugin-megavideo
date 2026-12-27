@@ -6,6 +6,8 @@
 // and for La cartelera (the phone's Inicio): HERO_SHADE (398 x 610 ramp), CLEAR (one transparent pixel), BIG_NUMBERS (each a
 // whole Top 10 cell, outline #8d71ff), DOTS (the hero's page dots) and WORDMARK_HERO (brand.js's wordmark, VIDEO in #a894ff);
 // for its TV screen also TV_SHADE, TV_GLOW and TV_BACK_SHADE.
+// The welcome (src/paywall.js): TICKET_PHONE and TICKET_TV (the ticket and its glow), WORDMARK_TICKET, POSTER_SHADE and
+// POSTER_SHADE_TV (the ramps over the posters behind).
 // Node built-ins only (zlib). Run `node scripts/render-ui-art.mjs` to rewrite src/ui/art.js; the test compares it with this output.
 // The scrims are wide (or tall) on purpose: Kino's Image has `cover` and `contain` but no stretch, and a ramp whose lines are all
 // the same looks the same however `cover` crops it, so it fills any box.
@@ -153,8 +155,8 @@ function dots(n, at) {
   }));
 }
 
-/** brand.js's wordmark (an 8-bit RGBA PNG) with its purple letters in #a894ff. */
-function wordmarkHero() {
+/** brand.js's wordmark (an 8-bit RGBA PNG) with its purple letters in `tint`. */
+function wordmarkIn(tint) {
   const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "src", "ui", "brand.js"), "utf8");
   const buf = Buffer.from(/const WORDMARK = "data:image\/png;base64,([^"]+)"/.exec(src)[1], "base64");
   const w = buf.readUInt32BE(16), h = buf.readUInt32BE(20), stride = w * 4;
@@ -168,15 +170,55 @@ function wordmarkHero() {
     const a = x >= 4 ? px[at - 4] : 0, b = y ? px[at - stride] : 0, c = y && x >= 4 ? px[at - stride - 4] : 0;
     px[at] = raw[y * (stride + 1) + 1 + x] + [0, a, b, (a + b) >> 1, paeth(a, b, c)][filter];
   }
-  // a purple pixel (red well under white) moves to the lighter purple by how purple it was
+  // a purple pixel (red well under white) moves to the tint by how purple it was
   for (let at = 0; at < px.length; at += 4) {
     const t = Math.max(0, Math.min(1, (255 - px[at]) / (255 - 0x6b)));
-    if (t > 0) [0xa8, 0x94, 0xff].forEach((v, k) => { px[at + k] = Math.round(255 + t * (v - 255)); });
+    if (t > 0) tint.forEach((v, k) => { px[at + k] = Math.round(255 + t * (v - 255)); });
   }
   const lines = Buffer.alloc((stride + 1) * h);
   for (let y = 0; y < h; y++) px.copy(lines, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
   const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
   return dataUrl(Buffer.concat([buf.subarray(0, 8), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(lines, { level: 9 })), chunk("IEND", Buffer.alloc(0))]));
+}
+
+// ---- the welcome's cinema ticket ----
+
+const erfc = (x) => { const t = 1 / (1 + 0.5 * Math.abs(x)); const r = t * Math.exp(-x * x - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806 + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277))))))))); return x >= 0 ? r : 2 - r; };
+/** The distance from (x, y) to a box of w x h at (0, 0) with round corners of r (negative inside). */
+const boxDist = (x, y, w, h, r) => {
+  const qx = Math.abs(x - w / 2) - (w / 2 - r), qy = Math.abs(y - h / 2) - (h / 2 - r);
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+};
+
+/**
+ * The ticket on a canvas of W x H dp, its box at [x0, y0, w, h]: a purple ramp, round corners, a round notch of [notch] dp on each
+ * side at the dashed line (`cut` dp down the box), a barcode [bx, by, bw, bh] and the purple glow under it. 2 pixels a dp.
+ * The ramp is straight down (the drawing leans it 20 degrees): equal lines deflate to almost nothing.
+ */
+function ticket(W, H, [x0, y0, w, h], cut, notch, [bx, by, bw, bh]) {
+  const K = 2, TOP = [0x7c, 0x5c, 0xff], BOTTOM = [0x45, 0x27, 0xc4], GLOW = [0x6b, 0x47, 0xf5], STEPS = 24;
+  const palette = [], at = new Map();
+  const index = (c) => { const k = c.join(); if (!at.has(k)) { at.set(k, palette.length); palette.push(c); } return at.get(k); };
+  const png8 = new Uint8Array(W * K * H * K);
+  for (let py = 0; py < H * K; py++) for (let px = 0; px < W * K; px++) {
+    const x = (px + 0.5) / K - x0, y = (py + 0.5) / K - y0;
+    const hole = Math.min(Math.hypot(x, y - cut), Math.hypot(x - w, y - cut)) - notch;
+    const f = Math.round(Math.max(0, Math.min(1, 0.5 - boxDist(x, y, w, h, 24) * K)) * 4) / 4;
+    const glow = 0.4 * 0.5 * erfc(boxDist(x, y - 24, w, h, 24) / (30 * Math.SQRT2));
+    let color = [0, 0, 0, 0];
+    if (hole <= 0) color = [0x0d, 0x0b, 0x14, 255]; // the notch: a dark dot half outside the ticket, as drawn
+    else if (f) {
+      const t = Math.round(Math.max(0, Math.min(1, y / h)) * STEPS) / STEPS;
+      let box = TOP.map((v, k) => Math.round(v + (BOTTOM[k] - v) * t));
+      const white = x >= bx && x < bx + bw && y >= by && y < by + bh && ((x - bx) % 10 < 3 || ((x - bx) % 10 >= 5 && (x - bx) % 10 < 6)) ? 0.85
+        : x >= 26 && x < w - 26 && Math.abs(y - cut) < 1.5 && (x - 26) % 12 < 8 ? 0.4 : 0;
+      box = box.map((v) => Math.round(v + (255 - v) * white));
+      color = [...box, f === 1 ? 255 : Math.round((f + (1 - f) * glow) * 16) * 15];
+    } else if (glow > 1 / 64) color = [...GLOW, Math.round(glow * 32) * 8];
+    png8[py * W * K + px] = index(color);
+  }
+  if (palette.length > 256) throw new Error("palette " + palette.length);
+  return dataUrl(png(W * K, H * K, palette, (x, y) => png8[y * W * K + x]));
 }
 
 // ---- La cartelera on the TV (960 x 540 dp) ----
@@ -230,7 +272,13 @@ export function art() {
     "];",
     `export const CLEAR = ${JSON.stringify(dataUrl(png(1, 1, [[0, 0, 0, 0]], () => 0)))};`,
     `export const HERO_SHADE = ${JSON.stringify(dataUrl(ramp(199, 305, [[0, 0], [0.45, 0], [0.97, 1], [1, 1]], false)))};`,
-    `export const WORDMARK_HERO = ${JSON.stringify(wordmarkHero())};`,
+    `export const WORDMARK_HERO = ${JSON.stringify(wordmarkIn([0xa8, 0x94, 0xff]))};`,
+    // the welcome: the drawing's boxes (phone 352 x 404 at 26,0 of 404 x 464; TV 360 x 400 at 70,70 of 500 x 540)
+    `export const TICKET_PHONE = ${JSON.stringify(ticket(404, 464, [26, 0, 352, 404], 262, 14, [182, 344, 120, 40]))};`,
+    `export const TICKET_TV = ${JSON.stringify(ticket(500, 540, [70, 70, 360, 400], 249, 15, [28, 344, 300, 34]))};`,
+    `export const WORDMARK_TICKET = ${JSON.stringify(wordmarkIn([0xd9, 0xcf, 0xff]))};`,
+    `export const POSTER_SHADE = ${JSON.stringify(dataUrl(ramp(101, 124, [[0, 0.53], [1, 1]], false)))};`,
+    `export const POSTER_SHADE_TV = ${JSON.stringify(dataUrl(ramp(240, 135, [[0, 0.4], [0.54, 1], [1, 1]], true)))};`,
     `export const TV_SHADE = ${JSON.stringify(tvShade())};`,
     `export const TV_GLOW = ${JSON.stringify(tvGlow())};`,
     // the fixed backdrop's ramp (960 x 540): solid where the hero ends (384 dp), so the two meet with no line
