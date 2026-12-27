@@ -46,6 +46,13 @@ test("cartelera: hero con 2 películas y 1 serie, orden por popularidad, etiquet
   assert.equal(hero[0].card.poster, "https://image.tmdb.org/t/p/w780/p101.jpg");
   assert.equal(hero[0].card.backdrop, "https://image.tmdb.org/t/p/w1280/b101.jpg");
 
+  // a site's own thumbnail (130 x 190) gives way to TMDB's poster; with none on TMDB it stays
+  const thumb = "https://sitio.example/130x190/uno.jpg", small = { ...BY, m: new Map([...BY.m].map(([k, c]) => [k, { ...c, poster: thumb }])) };
+  const posters = async (path) => (await buildTop10({ ...ctx(async (w, q) => { const d = await tmdb(w, q); return { ...d, results: d.results.map((x) => ({ ...x, poster_path: path })) }; }), by: small }))
+    .filter((c) => c.ref.startsWith("m:")).map((c) => c.poster);
+  assert.deepEqual([...new Set(await posters("/grande.jpg"))], ["https://image.tmdb.org/t/p/w342/grande.jpg"]);
+  assert.deepEqual([...new Set(await posters(null))], [thumb]);
+
   const season = fake({ show: () => ({ last_episode_to_air: ep(2, 5, TODAY), seasons: [{ season_number: 2, air_date: "2026-12-20" }] }) });
   const fresh = await buildHero({ ...ctx(season), recent: await airedSeries(ctx(season), "2026-12-15", TODAY) });
   assert.equal(fresh.find((h) => h.card.kind === "series").tag, "TEMPORADA NUEVA");

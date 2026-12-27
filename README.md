@@ -224,7 +224,7 @@ it is added to `capabilities` and the widget starts to be fed.
 ## Welcome (`src/paywall.js`)
 
 Support is voluntary (owner's decision, 2026-12-02). The first time, the screen shows an invitation to support the server
-on Ko-fi or Cafecito, and "Ingresar" lets the person in with no payment and no check (it stores `supporter` in
+on Ko-fi or Cafecito, and "Ingresar ahora" lets the person in with no payment and no check (it stores `supporter` in
 `kino.storage`). Until then `home`, `search` and `resolve` stay closed, so everyone sees the invitation once.
 `https://flow.xkplugins.site` still receives the Ko-fi notices at `/kofi`; the plugin no longer calls it.
 **MegaVideo stays signed with the xuper-plugin author key** (`E04E-EA25-1A34-290E`), or Kino refuses its updates.

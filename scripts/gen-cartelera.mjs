@@ -37,6 +37,9 @@ const image = (p, size) => {
   return p.startsWith(IMG) ? IMG + size + p.slice(p.indexOf("/", IMG.length)) : p;
 };
 
+/** Half of the catalog's posters are the sites' own thumbnails (130 x 190, a blur as the hero): TMDB's, when it has one. */
+const sharp = (card, x) => (card.poster.startsWith(IMG) || !x.poster_path ? card : { ...card, poster: image(x.poster_path, "w342") });
+
 /** The catalog's t: records (id -> record) -> tmdb -> Card per kind ("m", "s"), and a series' episode keys "S.E" by ref. Only with a poster. */
 export function cardMap(records) {
   const by = { m: new Map(), s: new Map(), episodes: new Map() };
@@ -151,7 +154,7 @@ async function collect({ by, tmdb, log }, what, query, max, pages = MAX_PAGES) {
       for (const x of d.results || []) {
         const k = kind || x.media_type;
         const c = k === "tv" ? by.s.get(x.id) : k === "movie" ? by.m.get(x.id) : undefined;
-        if (c && wanted(x) && out.size < max && !out.has(c.ref)) out.set(c.ref, { card: c, x });
+        if (c && wanted(x) && out.size < max && !out.has(c.ref)) out.set(c.ref, { card: sharp(c, x), x });
       }
       if (page >= (d.total_pages || 1)) break;
     }
