@@ -135,7 +135,7 @@ test("the file is asked for from the TV; without it the TV's Inicio is the same 
   store.clear(); clearCartelera(); clearTreeCache(); file = null;
   const t = draw({});
   assert.ok(find(t, "tvHome") && !find(t, "tvRows") && t.every.event === "homeTick", "the design, and the timer");
-  assert.equal(draw().every.event, "homeRetry", "asked and failed: again in a few minutes");
+  assert.equal(draw().every.event, "homeFileRetry", "asked and failed: again in a few minutes");
   file = full();
   assert.equal((await screenEvent({ name: "homeTick", state: {}, device: "tv" })).state.carTried, true);
   assert.ok(find(draw(), "tvDate-row"));

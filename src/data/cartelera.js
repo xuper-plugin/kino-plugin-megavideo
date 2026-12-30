@@ -19,6 +19,9 @@ const card = (c) => {
 };
 const cards = (v, max) => list(v).map(card).filter(Boolean).slice(0, max);
 
+// "2026-99-99" or "2026-02-30" fit the pattern: the view would throw on the first and name the wrong weekday on the second
+const realDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
+
 /** The file's content with the thresholds applied; null when it is not this file (or its hero is short). */
 export function cleanCartelera(d) {
   if (!d || d.v !== 1) return null;
@@ -28,7 +31,7 @@ export function cleanCartelera(d) {
   }).filter(Boolean).slice(0, MAX_HERO);
   if (hero.length < MIN_HERO) return null;
   const top = cards(d.top10, TOP);
-  const dates = list(d.dates).map((x) => (x && /^\d{4}-\d{2}-\d{2}$/.test(x.day) ? { day: x.day, items: cards(x.items, MAX_DAY) } : null))
+  const dates = list(d.dates).map((x) => (x && realDay(x.day) ? { day: x.day, items: cards(x.items, MAX_DAY) } : null))
     .filter((x) => x && x.items.length >= MIN_DAY).slice(0, MAX_DAYS);
   const rows = list(d.rows).map((r) => (r && /^[A-Za-z0-9_-]{1,40}$/.test(r.id) && str(r.title)
     ? { id: r.id, title: r.title, titleEn: str(r.titleEn) || r.title, wide: r.wide === true, items: cards(r.items, MAX_ROW) } : null))

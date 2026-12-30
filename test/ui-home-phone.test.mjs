@@ -225,7 +225,8 @@ test("phone home through the plugin: open asks for the data, the timer loads it,
   assert.deepEqual(all.filter((n) => /^carWatch-/.test(n.key || "")).map((n) => n.key), ["carWatch-m1", "carWatch-m2", "carWatch-m3", "carWatch-m4", "carWatch-m5"]);
   const order = all.find((n) => n.key === "home-scroll").items.map((n) => n.key);
   assert.deepEqual(order.filter((k) => /^car(TopRow|-.*-row)$/.test(k)), ["carTopRow", "car-home_4-row", "car-home_5-row", "car-recent-row", "car-recentTv-row"]);
-  assert.ok(all.filter((n) => /^car-home_4-.*-bt$/.test(n.key || "")).every((n) => /^T\d+ · E\d+$/.test(n.text)), "the latest episode as the badge");
+  const badges = all.filter((n) => /^car-home_4-.*-bt$/.test(n.key || ""));
+  assert.ok(badges.length && badges.every((n) => /^T\d+ · E\d+$/.test(n.text)), "the latest episode as the badge");
   state = { ...state, ...(await plugin.screenEvent(ev("nav.home", state))).state };
   assert.ok(!state.homeLoad, "the data in memory is not read again");
 });

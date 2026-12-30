@@ -1643,6 +1643,7 @@ var card2 = (c) => {
   };
 };
 var cards2 = (v, max) => list(v).map(card2).filter(Boolean).slice(0, max);
+var realDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
 function cleanCartelera(d) {
   if (!d || d.v !== 1) return null;
   const hero4 = list(d.hero).map((h) => {
@@ -1651,7 +1652,7 @@ function cleanCartelera(d) {
   }).filter(Boolean).slice(0, MAX_HERO2);
   if (hero4.length < MIN_HERO) return null;
   const top = cards2(d.top10, TOP);
-  const dates = list(d.dates).map((x) => x && /^\d{4}-\d{2}-\d{2}$/.test(x.day) ? { day: x.day, items: cards2(x.items, MAX_DAY) } : null).filter((x) => x && x.items.length >= MIN_DAY).slice(0, MAX_DAYS);
+  const dates = list(d.dates).map((x) => x && realDay(x.day) ? { day: x.day, items: cards2(x.items, MAX_DAY) } : null).filter((x) => x && x.items.length >= MIN_DAY).slice(0, MAX_DAYS);
   const rows = list(d.rows).map((r) => r && /^[A-Za-z0-9_-]{1,40}$/.test(r.id) && str(r.title) ? { id: r.id, title: r.title, titleEn: str(r.titleEn) || r.title, wide: r.wide === true, items: cards2(r.items, MAX_ROW) } : null).filter((r) => r && r.items.length >= MIN_ROW).slice(0, MAX_ROWS);
   return { at: Number(d.at) || 0, hero: hero4, top10: top.length === TOP ? top : [], dates, rows };
 }
@@ -2208,6 +2209,7 @@ var pinRow = () => ({ type: "Row", key: "home-pin", background: "surface", radiu
 ] });
 var HOME_TICK = "homeTick";
 var HOME_RETRY = "homeRetry";
+var FILE_RETRY = "homeFileRetry";
 var LOAD_MS = 1e3;
 var gen = (state) => {
   const n = Math.trunc(Number(state && state.homeGen));
@@ -2264,12 +2266,12 @@ var importingRows = (state, { compact = false, slim: slim2 = false } = {}) => {
 var AGAIN_MS = 3 * 60 * 1e3;
 function inicioRoot(state, waiting) {
   const load = loadRoot(state, waiting);
-  return load.every || !(state.homeFailed || state.carTried && carteleraStale()) ? load : { every: { ms: AGAIN_MS, event: HOME_RETRY } };
+  return load.every || !(state.homeFailed || state.carTried && carteleraStale()) ? load : { every: { ms: AGAIN_MS, event: state.homeFailed ? HOME_RETRY : FILE_RETRY } };
 }
-function inicioView(ctx, data) {
+function inicioView(ctx, data, useFile) {
   const state = ctx && ctx.state || {};
   const ask = !state.carTried && !state.homeFailed && carteleraStale();
-  const car = readCartelera() || (data ? carteleraFromRows(data) : null);
+  const car = useFile && readCartelera() || (data ? carteleraFromRows(data) : null);
   const failed = !data && state.homeFailed === true;
   const root = inicioRoot(state, !data && !failed || ask);
   if (ctx && ctx.device === "tv") return carteleraTvView(ctx, car, data, { root });
@@ -2284,8 +2286,8 @@ function inicioView(ctx, data) {
   }] : [railSkeleton(1)];
   return shell(ctx, { section: "home", body: carteleraBody(ctx, car, data, { notes, tail, failed }), root, inset: false, bare: true });
 }
-function homeView(ctx, data, { section: section2 = "home", kind } = {}) {
-  if (section2 === "home") return inicioView(ctx, data);
+function homeView(ctx, data, { section: section2 = "home", kind, file = true } = {}) {
+  if (section2 === "home") return inicioView(ctx, data, file);
   const c = caps(ctx);
   const state = ctx && ctx.state || {};
   const side = { top: 0, bottom: 0, start: sp(16 + c.insets.left), end: sp(16 + c.insets.right) };
@@ -3960,7 +3962,7 @@ function menuView(ctx) {
   const body = { type: "SingleChildScrollView", key: "menu", flex: 1, padding: { top: 0, bottom: 0, start: sp(8 + c.insets.left), end: sp(8 + c.insets.right) }, children: [
     { type: "Text", key: "menuTitle", style: "h4", bold: true, padding: { x: 16, y: 8 }, ...twin8("Men\xFA", "Menu") },
     ...SECTIONS.map((s) => tile("menu-" + s.id, ICONS[s.id] || "list", s.label, s.labelEn, "nav." + s.id, s.id === from)),
-    ...ctx && ctx.device === "tv" ? [] : [tile("menu-refresh", "refresh", "Recargar", "Reload", "refreshCatalog", false)],
+    tile("menu-refresh", "refresh", "Recargar", "Reload", "refreshCatalog", false),
     tile("menu-settings", "settings", "Ajustes", "Settings", "openSettings", false)
   ] };
   return shell(ctx, { section: "menu", body, root: { onBack: "nav." + from } });
@@ -4766,7 +4768,12 @@ async function catalogView(c, settings) {
       kino.log("Inicio failed: " + (e && (e.code || e.message) || e));
     } catch {
     }
-    return homeView({ ...c, state: { ...st, homeFailed: true } }, null);
+    const failed = { ...c, state: { ...st, homeFailed: true } };
+    try {
+      return homeView(failed, null);
+    } catch {
+      return homeView(failed, null, { file: false });
+    }
   }
 }
 async function navigate(ev, section2) {
@@ -5053,6 +5060,8 @@ async function screenEvent(ev) {
           return { state: { ...w, homeLoad: false, homeFailed: true } };
         }
       }
+      case FILE_RETRY:
+        return { state: { carTried: false, homeGen: nextHomeGen(ev && ev.state) } };
       case HOME_RETRY:
         return { state: { homeLoad: true, homeFailed: false, carTried: false, homeGen: nextHomeGen(ev && ev.state) } };
       default:

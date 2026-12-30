@@ -27,6 +27,7 @@ const pinRow = () => ({ type: "Row", key: "home-pin", background: "surface", rad
 
 export const HOME_TICK = "homeTick"; // the timer event that loads the data (a state flag `homeLoad` keeps it running)
 export const HOME_RETRY = "homeRetry";
+export const FILE_RETRY = "homeFileRetry"; // only the file failed: the rows are not read again
 const LOAD_MS = 1000; // Kino's shortest timer
 
 const gen = (state) => { const n = Math.trunc(Number(state && state.homeGen)); return Number.isFinite(n) && n > 0 ? n : 0; };
@@ -96,15 +97,15 @@ const AGAIN_MS = 3 * 60 * 1000; // after a failed try, with Inicio left open
 /** Inicio's timers: the load one while something is loading or to be asked for; else, after a failed try, one that asks again later. */
 export function inicioRoot(state, waiting) {
   const load = loadRoot(state, waiting);
-  return load.every || !(state.homeFailed || (state.carTried && carteleraStale())) ? load : { every: { ms: AGAIN_MS, event: HOME_RETRY } };
+  return load.every || !(state.homeFailed || (state.carTried && carteleraStale())) ? load : { every: { ms: AGAIN_MS, event: state.homeFailed ? HOME_RETRY : FILE_RETRY } };
 }
 
 /** Inicio: the file's design, else the same design built from the rows; with neither, its loading page or its failure page. */
-function inicioView(ctx, data) {
+function inicioView(ctx, data, useFile) {
   const state = (ctx && ctx.state) || {};
   // cartelera.json.gz is asked for by the load timer too, once per screen, when the copy is old or missing
   const ask = !state.carTried && !state.homeFailed && carteleraStale();
-  const car = readCartelera() || (data ? carteleraFromRows(data) : null);
+  const car = (useFile && readCartelera()) || (data ? carteleraFromRows(data) : null);
   const failed = !data && state.homeFailed === true;
   const root = inicioRoot(state, (!data && !failed) || ask);
   if (ctx && ctx.device === "tv") return carteleraTvView(ctx, car, data, { root });
@@ -114,9 +115,9 @@ function inicioView(ctx, data) {
   return shell(ctx, { section: "home", body: carteleraBody(ctx, car, data, { notes, tail, failed }), root, inset: false, bare: true });
 }
 
-/** Inicio (the default), or the section `section` / `kind` for [ctx] from [data] (null while it is not in). */
-export function homeView(ctx, data, { section = "home", kind } = {}) {
-  if (section === "home") return inicioView(ctx, data);
+/** Inicio (the default; `file: false` draws it without the kept file), or the section `section` / `kind` for [ctx] from [data] (null while it is not in). */
+export function homeView(ctx, data, { section = "home", kind, file = true } = {}) {
+  if (section === "home") return inicioView(ctx, data, file);
   const c = caps(ctx);
   const state = (ctx && ctx.state) || {};
   // A padding is on Kino's spacing scale (at most 48 dp): the rows clear a side inset of up to 48 dp, with the 16 dp margin only up

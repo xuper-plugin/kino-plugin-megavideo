@@ -117,7 +117,7 @@ test("the screen's order, within the limits with everything full", async () => {
   valid(homeView(ctx({ carTried: true }), null), "loading");
   valid(homeView(ctx({ carTried: true, homeFailed: true }), null), "failed");
   assert.ok(find(menuView(ctx()), "menu-refresh"));
-  assert.ok(!find(menuView({ device: "tv" }), "menu-refresh"));
+  assert.equal(find(menuView({ device: "tv" }), "menu-refresh").onTap, "refreshCatalog", "the TV's Inicio has no Reload of its own");
 });
 
 test("hero: a page a title with its own dots, the button plays and the poster opens", async () => {
@@ -171,7 +171,7 @@ test("without the file Inicio is the same design from the rows; the tick asks fo
   const t = homeView(ctx(), home());
   assert.ok(find(t, "carHero") && !find(t, "menuPill"));
   assert.equal(t.every.event, "homeTick");
-  assert.equal(homeView(ctx({ carTried: true }), home()).every.event, "homeRetry", "asked and failed: again in a few minutes");
+  assert.equal(homeView(ctx({ carTried: true }), home()).every.event, "homeFileRetry", "asked and failed: again in a few minutes");
   assert.equal(sectionTree(ctx(), home(), "home").every.event, "homeTick", "asks");
   clearTreeCache();
   assert.equal(sectionTree({ ...ctx(), device: "tv" }, home(), "home").every.event, "homeTick", "the TV asks too");

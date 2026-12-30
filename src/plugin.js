@@ -26,7 +26,7 @@ import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
 import { caps } from "./ui/caps.js";
 import { navSection, isSection } from "./ui/shell.js";
-import { HOME_TICK, HOME_RETRY, PIN_YES, PIN_NO, isHomeTick, nextHomeGen, homeView } from "./ui/home.js";
+import { HOME_TICK, HOME_RETRY, FILE_RETRY, PIN_YES, PIN_NO, isHomeTick, nextHomeGen, homeView } from "./ui/home.js";
 import { sectionTree, clearTreeCache } from "./ui/section.js";
 import { menuView, fromOf } from "./ui/menu.js";
 import { ensureCartelera, carteleraStale } from "./data/cartelera.js";
@@ -658,7 +658,9 @@ async function catalogView(c, settings) {
   } catch (e) {
     if (section !== "home") throw e;
     try { kino.log("Inicio failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
-    return homeView({ ...c, state: { ...st, homeFailed: true } }, null); // the design's failure page, never a blank screen
+    // the design's failure page, never a blank screen: without the kept file when that is what breaks it
+    const failed = { ...c, state: { ...st, homeFailed: true } };
+    try { return homeView(failed, null); } catch { return homeView(failed, null, { file: false }); }
   }
 }
 
@@ -923,6 +925,8 @@ export async function screenEvent(ev) {
           return { state: { ...w, homeLoad: false, homeFailed: true } };
         }
       }
+      case FILE_RETRY: // a new timer name, as for Retry; carTried off makes the next tick ask for the file
+        return { state: { carTried: false, homeGen: nextHomeGen(ev && ev.state) } };
       case HOME_RETRY:
         return { state: { homeLoad: true, homeFailed: false, carTried: false, homeGen: nextHomeGen(ev && ev.state) } };
       default:

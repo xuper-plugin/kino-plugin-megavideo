@@ -14,7 +14,7 @@ globalThis.kino = {
   log() {}, storage: { get: (k) => store.get(k) ?? null, set: (k, v) => store.set(k, v) }, config: { get: () => null },
 };
 const { screen, screenEvent } = await import("../src/plugin.js");
-const { clearCartelera, carteleraStale, ensureCartelera } = await import("../src/data/cartelera.js");
+const { clearCartelera, carteleraStale, ensureCartelera, readCartelera, cleanCartelera } = await import("../src/data/cartelera.js");
 const { resetHome } = await import("../src/data/home.js");
 const { clearTreeCache } = await import("../src/ui/section.js");
 
@@ -118,7 +118,13 @@ for (const device of ["phone", "tv"]) {
   test(`${device}: a file that failed is asked for again after a few minutes and when Inicio is opened again`, async () => {
     reset();
     keepData();
-    assert.deepEqual(timers(await screen(ctx(device, { carTried: true }))).map((e) => [e.ms, e.event]), [[180000, "homeRetry"]]);
+    assert.deepEqual(timers(await screen(ctx(device, { carTried: true }))).map((e) => [e.ms, e.event]), [[180000, "homeFileRetry"]]);
+    // the rows are fine: it asks for the file alone, the catalog is not read again
+    const only = (await screenEvent({ name: "homeFileRetry", state: { carTried: true } })).state;
+    assert.deepEqual([only.carTried, only.homeLoad, only.homeGen], [false, undefined, 1]);
+    hits = [];
+    assert.deepEqual((await screenEvent({ name: "homeTick.1", state: only })).state, { carTried: true });
+    assert.ok(hits.length && hits.every((u) => /cartelera/.test(u)), "only the file");
     assert.equal((await screenEvent({ name: "nav.home", state: { section: "kind.m", carTried: true } })).state.carTried, false);
     assert.equal((await screenEvent({ name: "open", state: { carTried: true }, route: { name: "main", params: {} } })).state.carTried, false);
     await keepFile();
@@ -150,6 +156,26 @@ for (const device of ["phone", "tv"]) {
     console.log(`${device}, full file: ${design(await screen(ctx(device, state)), device, "file")} nodes`);
     file = null; store.delete("cartelera"); store.delete("carteleraAt"); clearCartelera(); clearTreeCache();
     console.log(`${device}, full rows: ${design(await screen(ctx(device, state)), device, "rows")} nodes`);
+  });
+}
+
+test("a day that is not a real date is left out", () => {
+  const d = full();
+  d.dates[0].day = "2026-99-99";
+  d.dates[1].day = "2026-02-30";
+  assert.deepEqual(cleanCartelera(d).dates.map((x) => x.day), full().dates.slice(2).map((x) => x.day));
+});
+
+for (const device of ["phone", "tv"]) {
+  test(`${device}: a kept file that breaks the view leaves the failure page, drawn without it`, async () => {
+    reset();
+    keepData();
+    await keepFile();
+    readCartelera().hero = null;
+    const t = await screen(ctx(device, { carTried: true }));
+    design(t, device, "broken file");
+    assert.equal(find(t, "homeFailedRetry").onPressed, "homeRetry");
+    assert.equal((await screenEvent({ name: "homeRetry", state: { carTried: true } })).state.homeLoad, true, "a thrown Home read is loaded again");
   });
 }
 
