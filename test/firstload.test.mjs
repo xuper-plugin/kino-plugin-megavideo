@@ -121,21 +121,21 @@ test("the gate ends once part 1 is in; the rest imports behind the rows with a d
   // the label is on the default home section (the Cine home), the phone's and the TV's
   const tv = nodes(await screen({ state, device: "tv", installed, route: main }));
   assert.equal(tv.find((n) => n.key === "importingText").text, `Descargando catálogo… ${state.importPct} %`, "on the TV's home too");
-  // the banner (owner's ask, 2026-12-12, as Kawaii's): a card with the percentage, a bar and how many titles are in
-  assert.equal(all.find((n) => n.key === "importing").type, "Card", "the banner");
+  // Inicio says it in one thin line; a section keeps the banner (owner's ask, 2026-12-12, as Kawaii's): a card with the
+  // percentage, a bar and how many titles are in
   const label = all.find((n) => n.key === "importingText");
-  assert.ok(label, "the label");
   assert.equal(label.text, `Descargando catálogo… ${state.importPct} %`);
   assert.equal(label.textEn, `Downloading catalog… ${state.importPct} %`);
   assert.equal(all.find((n) => n.key === "importingBar").value, state.importPct / 100);
-  assert.match(all.find((n) => n.key === "importingCount").text, /^\d[\d.]* de \d[\d.]* títulos$/);
+  assert.equal(rowsTree.find((n) => n.key === "importing").type, "Card", "the banner");
+  assert.match(rowsTree.find((n) => n.key === "importingCount").text, /^\d[\d.]* de \d[\d.]* títulos$/);
   assert.ok(JSON.stringify(tree).includes('"event":"catchUp"'));
   assert.deepEqual(await search("Peli 301"), [], "search answers nothing until the catalog is whole");
   const pct = state.importPct;
   for (const device of ["phone", "tv"]) {
     const t = nodes(await screen({ state, device, installed, route: main }));
-    const btn = t.find((n) => n.key === "searchButton" || n.key === "nav-search");
-    assert.equal(btn.onPressed, "searchWait", device + ": the search button waits");
+    const btn = t.find((n) => n.key === "searchButton" || n.key === "tvNav-search");
+    assert.equal(btn.onPressed || btn.onTap, "searchWait", device + ": the search button waits");
   }
   const w = await screenEvent(ev("searchWait", state));
   assert.match(w.toast.text, /^Espera a que termine de importarse el catálogo \(\d+ %\)\. La búsqueda se activa al terminar\.$/);

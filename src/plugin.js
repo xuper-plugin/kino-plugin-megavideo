@@ -26,7 +26,7 @@ import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
 import { caps } from "./ui/caps.js";
 import { navSection, isSection } from "./ui/shell.js";
-import { HOME_TICK, HOME_RETRY, PIN_YES, PIN_NO, isHomeTick, nextHomeGen } from "./ui/home.js";
+import { HOME_TICK, HOME_RETRY, PIN_YES, PIN_NO, isHomeTick, nextHomeGen, homeView } from "./ui/home.js";
 import { sectionTree, clearTreeCache } from "./ui/section.js";
 import { menuView, fromOf } from "./ui/menu.js";
 import { ensureCartelera, carteleraStale } from "./data/cartelera.js";
@@ -648,12 +648,18 @@ async function catalogView(c, settings) {
   // a section name that is none (a stale state) is the first section, never a loading screen with no end
   const section = isSection((c.state || {}).section) ? c.state.section : "home";
   if (section === "menu") return menuView(c);
-  const data = readHome();
-  // what the data was read from changed meanwhile (a play wrote the history, a title was hidden): the screen asks for it again, once
-  // (not after a failed read: its Retry banner is there)
   const st = c.state || {};
-  const stale = data && !st.homeLoad && !st.homeFailed && !st.importing && homeStale(); // while importing the catalog moves every tick: the end of the import reloads it
-  return sectionTree(stale ? { ...c, state: { ...st, homeLoad: true } } : c, data, section);
+  try {
+    const data = readHome();
+    // what the data was read from changed meanwhile (a play wrote the history, a title was hidden): the screen asks for it again, once
+    // (not after a failed read: its Retry banner is there)
+    const stale = data && !st.homeLoad && !st.homeFailed && !st.importing && homeStale(); // while importing the catalog moves every tick: the end of the import reloads it
+    return sectionTree(stale ? { ...c, state: { ...st, homeLoad: true } } : c, data, section);
+  } catch (e) {
+    if (section !== "home") throw e;
+    try { kino.log("Inicio failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ }
+    return homeView({ ...c, state: { ...st, homeFailed: true } }, null); // the design's failure page, never a blank screen
+  }
 }
 
 /**
@@ -668,7 +674,8 @@ async function navigate(ev, section) {
   if (section === "explore") return route === "explore" ? { state: {} } : { route: { push: "explore" }, state: { ex: exState(state), section: under } };
   // the menu remembers where it was opened (Back returns there); from Explorar that is the section under it
   const from = under;
-  const out = { state: { section, homeLoad: homeStale(), homeLogo: logosWanted(), homeFailed: false, ...(section === "menu" ? { from } : {}) } };
+  // opening Inicio again asks again for a file that failed
+  const out = { state: { section, homeLoad: homeStale(), homeLogo: logosWanted(), homeFailed: false, ...(section === "home" ? { carTried: false } : {}), ...(section === "menu" ? { from } : {}) } };
   return route ? { ...out, route: { pop: true } } : out;
 }
 
@@ -779,7 +786,7 @@ const progressNow = () => { const s = status(); return s.total ? Math.min(1, s.c
 
 /** The catalog is ready: the flags of the step, and the home data to be read when it is not in (or is stale). */
 function ready(ev, extra = {}) {
-  return { state: { ...extra, ready: true, ...(homeStale() ? { homeLoad: true } : {}), homeLogo: logosWanted() } };
+  return { state: { ...extra, ready: true, ...(homeStale() ? { homeLoad: true } : {}), homeLogo: logosWanted(), homeFailed: false, carTried: false } };
 }
 
 export async function screenEvent(ev) {
@@ -917,7 +924,7 @@ export async function screenEvent(ev) {
         }
       }
       case HOME_RETRY:
-        return { state: { homeLoad: true, homeFailed: false, homeGen: nextHomeGen(ev && ev.state) } };
+        return { state: { homeLoad: true, homeFailed: false, carTried: false, homeGen: nextHomeGen(ev && ev.state) } };
       default:
         if (name === "nav" && typeof ev.value === "string") return screenEvent({ ...ev, name: "nav." + ev.value }); // the TV's tabs
         if (navSection(name)) return navigate(ev, navSection(name));

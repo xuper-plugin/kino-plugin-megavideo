@@ -44,9 +44,9 @@ export function readCartelera() {
   try { const b = kino.storage.get("cartelera"); if (b) mem = parse(b); } catch { /* no copy, or a broken one */ }
   return mem;
 }
-/** Whether the file should be asked for: never downloaded, or more than 6 h ago. */
+/** Whether the file should be asked for: no copy that reads (none, damaged, refused), or one kept more than 6 h ago. */
 export function carteleraStale(now = Date.now()) {
-  try { const at = Number(kino.storage.get("carteleraAt")) || 0; return now - at > STALE_MS || at > now; } catch { return false; }
+  try { if (!readCartelera()) return true; const at = Number(kino.storage.get("carteleraAt")) || 0; return now - at > STALE_MS || at > now; } catch { return false; }
 }
 /** Downloads the file and keeps it; on any failure what was kept stays. Never throws. */
 export async function ensureCartelera() {

@@ -4,10 +4,10 @@
 // puts the focus back on that key.
 import { caps } from "./caps.js";
 import { searchGo } from "./shell.js";
-import { sectionRoot, importingRows } from "./home.js";
+import { importingRows } from "./home.js";
 import { lineOf, watchAction } from "./hero.js";
 import { moodTiles } from "./rows.js";
-import { dayLabel, shown, SAME } from "./cartelera.js";
+import { dayLabel, shown, grey, SAME } from "./cartelera.js";
 import { scrimDown } from "./brand.js";
 import { CLEAR, BIG_NUMBERS, DOTS, WORDMARK_HERO, TV_SHADE, TV_GLOW, TV_BACK_SHADE } from "./art.js";
 import { nameOf } from "../genres.js";
@@ -122,16 +122,27 @@ function page(data, slides, i) {
   ] };
 }
 
-function hero(c, data, slides, notice) {
+function hero(c, data, slides, notice, waiting = false) {
   const n = slides.length;
   // the pager's place is one page high: Kino's own dots fall past it. No autoPlayMs: with a remote nothing moves on its own.
   const pages = n > 1 ? [{ type: "PageView", key: "tvPages" + n, positioned: FILL, children: slides.map((_, i) => page(data, slides, i)) }]
     : n ? [{ ...page(data, slides, 0), positioned: FILL }] : [];
-  return { type: "Stack", key: "tvHero", children: [img("tvBox", CLEAR, "", `${W}:${n ? HERO_H : 80}`), ...pages, ...notice, ...bar(c)] };
+  return { type: "Stack", key: "tvHero", children: [img("tvBox", CLEAR, "", `${W}:${n || waiting ? HERO_H : 192}`), ...pages, ...(waiting ? waitingHero() : []), ...notice, ...bar(c)] };
 }
 
+/** The hero's own shape while it loads: the poster on the right, the title, its line and the two buttons on the left. */
+const waitingHero = () => [grey("tvWaitPoster", at(W, 600, 206, 72, 309), 320), grey("tvWaitTitle", at(W, SIDE, 400, 200, 40), 40), grey("tvWaitLine", at(W, SIDE, 280, 248, 16), 16),
+  grey("tvWaitWatch", at(W, SIDE, 136, 284, 40), 40), grey("tvWaitInfo", at(W, 200, 167, 284, 40), 40)];
+/** A sign over its row of grey posters. */
+const waitingRow = (key, es, en) => [heading(key + "-t", es, en), { type: "Row", key, gap: 8, padding: { start: SIDE }, children: [0, 1, 2, 3, 4, 5].map((i) => (
+  { type: "Stack", key: `${key}-${i}`, children: [img(`${key}-${i}-b`, CLEAR, "", "2:3", { h: POSTER_H }), grey(`${key}-${i}-g`, FILL, POSTER_H)] })) }];
+/** Once it failed with nothing to draw: one sentence and Retry. */
+const nothing = () => ({ type: "Column", key: "homeFailed", gap: 16, padding: 48, crossAxisAlignment: "center", children: [
+  { type: "Text", key: "homeFailedText", style: "p", textAlign: "center", ...twin("No pudimos cargar la cartelera.", "We could not load what's on.") },
+  { type: "ElevatedButton", key: "homeFailedRetry", icon: "refresh", autofocus: true, ...twin("Reintentar", "Retry", "labelText"), onPressed: "homeRetry" }] });
+
 /** The Top 10: the giant outlined number (the phone's picture, smaller) behind each poster; the poster alone takes the focus. */
-function top10(data, items) {
+function top10(data, items, title = ["Top 10 de hoy", "Today's Top 10"]) {
   const K = 6 / 7, STEP = 158;
   const cells = items.map((c, i) => {
     const [url, width] = BIG_NUMBERS[i];
@@ -143,7 +154,7 @@ function top10(data, items) {
       card(data, "tvTop-" + c.id, c, { positioned: at(total, total - 100, 100, 10, 150) }),
     ] };
   });
-  return [heading("tvTopT", "Top 10 de hoy", "Today's Top 10"), strip("tvTop", 0, cells, { start: 32, bottom: 8 })];
+  return [heading("tvTopT", ...title), strip("tvTop", 0, cells, { start: 32, bottom: 8 })];
 }
 
 /** The premieres: one group a day, side by side in one row, each under its own header. */
@@ -186,10 +197,20 @@ function today(data, r, wide, max) {
   return [head, cards(data, key, items, wide)];
 }
 
-/** The TV's Inicio from [car] (the file) and [data] (today's home, null while it loads); [ask]: the file is still to be asked for. */
-export function carteleraTvView(ctx, car, data, { ask = false } = {}) {
+/** The TV's Inicio from [car] (the file, else the rows; null: nothing yet) and [data] (today's home, null while it loads). */
+export function carteleraTvView(ctx, car, data, { root = {} } = {}) {
   const c = caps(ctx);
   const state = (ctx && ctx.state) || {};
+  const frame = (body) => ({ type: "Scaffold", ...(c.immersive ? { immersive: true } : {}), ...root, body: { type: "Stack", key: "cine", children: body } });
+  const shade = img("tvBackShade", TV_BACK_SHADE, "", "16:9", { positioned: FILL });
+  const notice = importingRows(state, { slim: true }).map((n) => ({ ...n, positioned: at(W, 200, 240, 334, 20) }));
+  if (!car) {
+    const failed = state.homeFailed === true;
+    return frame([shade, { type: "SingleChildScrollView", key: "tvHome", gap: 0, positioned: FILL, children: [
+      hero(c, data, [], notice, !failed),
+      ...(failed ? [nothing()] : [...waitingRow("tvWaitTop", "Top 10 de hoy", "Today's Top 10"), ...waitingRow("tvWaitNew", "Estrenos", "New releases")]),
+    ] }]);
+  }
   const ok = shown();
   const rows = data ? data.rows : [];
   const slides = car.hero.filter((h) => ok(h.card));
@@ -201,11 +222,12 @@ export function carteleraTvView(ctx, car, data, { ask = false } = {}) {
   const failed = !data && state.homeFailed === true;
   const view = { type: "SingleChildScrollView", key: "tvHome", gap: 0, positioned: FILL, children: [
     // beside the dots: it scrolls away with the hero, over no title
-    hero(c, data, slides, importingRows(state, { slim: true }).map((n) => ({ ...n, positioned: at(W, 200, 240, 334, 20) }))),
+    hero(c, data, slides, notice),
     ...(seen ? today(data, seen, true, SEEN_MAX) : []),
-    ...(best.length ? top10(data, best) : []),
+    ...(best.length ? top10(data, best, car.topTitle) : []),
     ...(dates.length ? byDate(data, dates) : []),
-    ...files.flatMap((r) => [heading("tvRowT-" + r.id, r.title, r.titleEn), cards(data, "tv-" + r.id, r.items, r.wide)]),
+    // a plain row (it has a ref) ends in "Ver más", as the categories
+    ...files.flatMap((r) => (r.ref ? today(data, r, false, ROW_MAX) : [heading("tvRowT-" + r.id, r.title, r.titleEn), cards(data, "tv-" + r.id, r.items, r.wide)])),
     ...(data ? moods() : []),
     ...cats.flatMap((r) => today(data, r, false, CAT_MAX)),
     ...(failed ? [{ type: "MaterialBanner", key: "loadFailed", role: "error", text: "No pudimos cargar el catálogo.", textEn: "We could not load the catalog.",
@@ -213,9 +235,5 @@ export function carteleraTvView(ctx, car, data, { ask = false } = {}) {
     { type: "Spacer", key: "tvEnd", h: 24 },
   ] };
   const first = slides[0] && slides[0].card;
-  return { type: "Scaffold", ...(c.immersive ? { immersive: true } : {}), ...sectionRoot(state, "home", (!data && !failed) || ask), body: { type: "Stack", key: "cine", children: [
-    ...(first ? [img("tvBackdrop", first.backdrop || first.poster, "", "16:9", { opacity: 0.22, focusSlot: "backdrop", positioned: FILL })] : []),
-    img("tvBackShade", TV_BACK_SHADE, "", "16:9", { positioned: FILL }),
-    view,
-  ] } };
+  return frame([...(first ? [img("tvBackdrop", first.backdrop || first.poster, "", "16:9", { opacity: 0.22, focusSlot: "backdrop", positioned: FILL })] : []), shade, view]);
 }

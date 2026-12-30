@@ -131,14 +131,14 @@ test("the download's line is thin and takes no focus; without home data the file
   assert.ok(find(t, "tvHero") && t.every, "drawn while today's home loads");
 });
 
-test("the file is asked for from the TV; without it the TV's home is today's", async () => {
+test("the file is asked for from the TV; without it the TV's Inicio is the same design from the rows", async () => {
   store.clear(); clearCartelera(); clearTreeCache(); file = null;
   const t = draw({});
-  assert.ok(find(t, "tvRows") && !find(t, "tvHome") && t.every, "today's screen, and the timer");
-  assert.ok(!draw().every);
+  assert.ok(find(t, "tvHome") && !find(t, "tvRows") && t.every.event === "homeTick", "the design, and the timer");
+  assert.equal(draw().every.event, "homeRetry", "asked and failed: again in a few minutes");
   file = full();
   assert.equal((await screenEvent({ name: "homeTick", state: {}, device: "tv" })).state.carTried, true);
-  assert.ok(find(draw(), "tvHome"));
+  assert.ok(find(draw(), "tvDate-row"));
 });
 
 test("focus between rows: the stops of every row, and the bar's, sit in a real Row (Kino keeps the column only there)", () => {

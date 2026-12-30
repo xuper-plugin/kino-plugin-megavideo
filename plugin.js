@@ -1667,6 +1667,7 @@ function readCartelera() {
 }
 function carteleraStale(now = Date.now()) {
   try {
+    if (!readCartelera()) return true;
     const at2 = Number(kino.storage.get("carteleraAt")) || 0;
     return now - at2 > STALE_MS || at2 > now;
   } catch {
@@ -1732,6 +1733,24 @@ var shown2 = () => {
   }
   return (c) => !h.has(c.id.slice(1));
 };
+var badged = (c) => c.badge || !(c.badges && c.badges[0]) ? c : { ...c, badge: c.badges[0] };
+function carteleraFromRows(data) {
+  const rows = data.rows.filter((r) => r.id !== "seen");
+  const pool = new Map([...data.fresh, ...trendingOf(data)].map((c) => [c.id, c]));
+  const hero4 = heroSlides({ ...data, rows }).map((s) => {
+    const c = pool.get(s.id);
+    return { card: { ...c, poster: c.poster || c.backdrop }, tag: s.tag, tagEn: s.tagEn, line: s.sub, lineEn: s.subEn };
+  });
+  const order = (r) => r.id === "home.4" ? 0 : r.id === "home.5" ? 1 : 2;
+  const own = rows.filter((r) => r.items.length && (order(r) < 2 || !/^(home|sec|cat)[.]/.test(r.id))).sort((a, b) => order(a) - order(b));
+  return {
+    hero: hero4,
+    top10: top10(data).map(badged),
+    topTitle: ["Top 10 de la semana", "This week's Top 10"],
+    dates: [],
+    rows: own.map((r) => ({ id: r.id.replace(".", "_"), title: r.title, titleEn: r.titleEn || r.title, ref: r.ref, items: r.items.map(badged) }))
+  };
+}
 function bar(c) {
   const { top, left, right } = c.insets;
   const button = (key, icon, es, en, onPressed) => ({ type: "IconButton", key, icon, ...twin4(es, en, "labelText"), ...twin4(es, en, "tooltip"), onPressed });
@@ -1769,9 +1788,9 @@ function hero(c, slides) {
     ...c.immersive ? bar(c) : []
   ] };
 }
-function strip(c, key, items, wide = false) {
+function strip(c, key, items, wide = false, more = null) {
   const w = wide ? WIDE_W : POSTER_W, h = wide ? WIDE_H : POSTER_H;
-  const start = 16 + c.insets.left, total = start + items.length * (w + GAP) - GAP + 16 + c.insets.right;
+  const start = 16 + c.insets.left, total = start + (items.length + (more ? 1 : 0)) * (w + GAP) - GAP + 16 + c.insets.right;
   const nodes = items.flatMap((it, i) => {
     const x = start + i * (w + GAP), id = `${key}-${it.id}`;
     const at2 = (top, height) => ({ top, height, left: pct(x / total), width: pct(w / total) });
@@ -1796,6 +1815,17 @@ function strip(c, key, items, wide = false) {
       ...wide ? [{ type: "Text", key: id + "-t", style: "h5", maxLines: 1, positioned: { top: h + 6, left: pct(x / total), width: pct(w / total) }, ...twin4(it.title, it.title) }] : []
     ];
   });
+  if (more) nodes.push({
+    type: "Stack",
+    key: key + "-more",
+    radius: "large",
+    background: "surface",
+    onTap: { go: { browse: more } },
+    positioned: { top: 0, height: h, left: pct((start + items.length * (w + GAP)) / total), width: pct(w / total) },
+    children: [
+      { type: "Text", key: key + "-more-t", style: "h5", textAlign: "center", positioned: { left: 8, right: 8, top: h / 2 - 12 }, ...twin4("Ver m\xE1s", "See more") }
+    ]
+  });
   const parts = Math.ceil(total / 800);
   return { type: "SingleChildScrollView", key: key + "-row", direction: "horizontal", children: [{ type: "Stack", key: key + "-strip", children: [
     { type: "Row", key: key + "-size", gap: 0, padding: { bottom: 4 }, children: Array.from({ length: parts }, (_, i) => img(`${key}-box${i}`, CLEAR, "", `${total}:${160 * parts}`, { h: 160 })) },
@@ -1803,7 +1833,7 @@ function strip(c, key, items, wide = false) {
   ] }] };
 }
 var heading2 = (c, key, es, en) => ({ type: "Text", key, style: "h3", bold: true, padding: { top: 16, bottom: 8, start: sp(16 + c.insets.left), end: sp(16 + c.insets.right) }, ...twin4(es, en) });
-function top102(c, items) {
+function topTen(c, items, title = ["Top 10 de hoy", "Today's Top 10"]) {
   const cell = (it, i) => {
     const [url, width] = BIG_NUMBERS[i];
     const left = i === 0 ? 60 : width - TOP_POSTER_W;
@@ -1813,7 +1843,7 @@ function top102(c, items) {
     ] };
   };
   return [
-    heading2(c, "carTopT", "Top 10 de hoy", "Today's Top 10"),
+    heading2(c, "carTopT", ...title),
     { type: "SingleChildScrollView", key: "carTopRow", direction: "horizontal", gap: 0, padding: { start: sp(16 + c.insets.left), end: sp(16 + c.insets.right) }, children: items.map(cell) }
   ];
 }
@@ -1833,8 +1863,37 @@ function byDate(c, dates, picked) {
   ];
 }
 var SAME = { "cat.1": "anime", "cat.2": "kdramas" };
-function carteleraBody(ctx, car, data, { notes = [], tail = [] } = {}) {
+var grey = (key, positioned, h) => ({ type: "Skeleton", key, shape: "block", h, positioned });
+function waitingRow(c, key, es, en) {
+  const box = (i) => ({ type: "Stack", key: `${key}-${i}`, children: [img(`${key}-${i}-b`, CLEAR, "", "2:3", { h: 160 }), grey(`${key}-${i}-g`, FILL2, 160)] });
+  return [heading2(c, key + "-t", es, en), { type: "Row", key, gap: 8, padding: { start: sp(16 + c.insets.left) }, children: [0, 1, 2].map(box) }];
+}
+function emptyBody(c, ctx, notes, failed) {
+  const head = hero(c, []);
+  if (!failed) {
+    head.children = [
+      img("carBox", CLEAR, "", `${HERO_W}:${HERO_H2}`),
+      grey("carWaitPoster", { left: 0, right: 0, top: 0, bottom: 128 }, 480),
+      grey("carWaitTitle", { left: 64, right: 64, bottom: 80, height: 24 }, 24),
+      grey("carWaitButton", { left: 128, right: 128, bottom: 24, height: 40 }, 40),
+      ...c.immersive ? bar(c) : []
+    ];
+  }
+  const wide = c.immersive && ctx.size && ctx.size.widthClass !== "compact";
+  const { alignSelf, ...top } = head;
+  return { type: "ListView", key: "home-scroll", ...c.immersive ? { positioned: FILL2 } : { flex: 1 }, items: [
+    wide ? { type: "Column", key: "carHeroRow", fill: true, children: [{ alignSelf, ...top }] } : top,
+    ...notes.length ? [{ type: "Column", key: "carNotes", padding: { top: 16, start: sp(16 + c.insets.left), end: sp(16 + c.insets.right) }, children: notes }] : [],
+    ...failed ? [{ type: "Column", key: "homeFailed", gap: 16, padding: 32, crossAxisAlignment: "center", children: [
+      { type: "Text", key: "homeFailedText", style: "p", textAlign: "center", ...twin4("No pudimos cargar la cartelera.", "We could not load what's on.") },
+      { type: "ElevatedButton", key: "homeFailedRetry", icon: "refresh", ...twin4("Reintentar", "Retry", "labelText"), onPressed: "homeRetry" }
+    ] }] : [...waitingRow(c, "carWaitTop", "Top 10 de hoy", "Today's Top 10"), ...waitingRow(c, "carWaitNew", "Estrenos", "New releases")],
+    { type: "Spacer", key: "homeEnd", h: snap(c.insets.bottom + 16) }
+  ] };
+}
+function carteleraBody(ctx, car, data, { notes = [], tail = [], failed = false } = {}) {
   const c = caps(ctx);
+  if (!car) return emptyBody(c, ctx, notes, failed);
   const ok = shown2();
   const state = ctx && ctx.state || {};
   const rows = data ? data.rows : [];
@@ -1858,12 +1917,273 @@ function carteleraBody(ctx, car, data, { notes = [], tail = [] } = {}) {
     wide ? { type: "Column", key: "carHeroRow", fill: true, children: [{ alignSelf, ...top }] } : top,
     ...notes.length ? [padded("carNotes", notes)] : [],
     ...seen ? [padded("carSeen", [railNode(seen, { wide: true })])] : [],
-    ...best.length ? top102(c, best) : [],
+    ...best.length ? topTen(c, best, car.topTitle) : [],
     ...dates.length ? byDate(c, dates, state.carDay) : [],
-    ...files.flatMap((r) => [heading2(c, "carRowT-" + r.id, r.title, r.titleEn), strip(c, "car-" + r.id, r.items, r.wide)]),
+    ...files.flatMap((r) => [
+      heading2(c, "carRowT-" + r.id, r.title, r.titleEn),
+      strip(c, "car-" + r.id, r.items, r.wide, r.ref ? { ref: r.ref, title: r.title, titleEn: r.titleEn } : null)
+    ]),
     ...under.length ? [padded("homeRows", under)] : [],
     { type: "Spacer", key: "homeEnd", h: snap(c.insets.bottom + 16) }
   ] };
+}
+
+// src/ui/carteleraTv.js
+var W = 960;
+var HERO_H3 = 384;
+var SIDE = 48;
+var POSTER_H2 = 160;
+var WIDE_W2 = 214;
+var WIDE_H2 = 120;
+var ROW_MAX2 = 8;
+var WIDE_MAX2 = 5;
+var SEEN_MAX2 = 5;
+var CAT_MAX = 5;
+var DAY_MAX = 5;
+var DAYS_MAX = 5;
+var MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+var MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+var FILL3 = { top: 0, left: 0, right: 0, bottom: 0 };
+var twin5 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
+var pct2 = (v) => `${Math.min(100, Math.round(v * 1e6) / 1e4)}%`;
+var cut = (s) => s.length > 80 ? s.slice(0, 79) + "\u2026" : s;
+var slug2 = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, "_");
+var img2 = (key, url, alt, aspect, extra) => ({ type: "Image", key, url, fit: "cover", aspect, alt, altEn: alt, ...extra });
+var label = (key, es, en, extra) => ({ type: "Text", key, style: "caption", bold: true, maxLines: 1, ...twin5(es, en), ...extra });
+var open = (key, go) => ({ ui: [{ focus: key }], go });
+var titleGo4 = (c) => ({ title: { ref: c.ref, kind: c.kind, id: c.id, title: c.title } });
+function about(data, c) {
+  const l = lineOf(data, c);
+  const extra = c.badge || c.badges && c.badges[0];
+  const sub = [l.sub, extra].filter(Boolean).join(" \xB7 "), subEn = [l.subEn, extra && extra.replace(/^T(?=\d)/, "S")].filter(Boolean).join(" \xB7 ");
+  return {
+    focusData: { ...c.backdrop ? { backdrop: c.backdrop } : {}, title: c.title, titleEn: c.title, subtitle: sub, subtitleEn: subEn },
+    tooltip: cut(`${c.title} \xB7 ${sub}`),
+    tooltipEn: cut(`${c.title} \xB7 ${subEn}`)
+  };
+}
+function card3(data, key, c, { wide = false, positioned } = {}) {
+  const art = (wide ? c.backdrop || c.poster : c.poster || c.backdrop) || CLEAR;
+  const radius = wide ? "large" : "medium";
+  const { tooltip, tooltipEn, focusData } = about(data, c);
+  return {
+    type: "Stack",
+    key,
+    radius,
+    onTap: open(key, titleGo4(c)),
+    focusData,
+    ...positioned ? { positioned } : {},
+    ...wide ? {} : { tooltip, tooltipEn },
+    children: [
+      // a wide card shows its name: the hint would only hide the row's title
+      img2(key + "-i", art, c.title, wide ? `${WIDE_W2}:${WIDE_H2}` : "2:3", { radius, ...positioned ? { positioned: FILL3 } : { h: wide ? WIDE_H2 : POSTER_H2 } }),
+      ...wide ? [
+        img2(key + "-s", scrimDown(), "", `${WIDE_W2}:72`, { radius, positioned: { left: 0, right: 0, bottom: 0, height: 72 } }),
+        label(key + "-t", c.title, c.title, { positioned: { left: 13, right: 13, bottom: 9 } })
+      ] : []
+    ]
+  };
+}
+var strip2 = (key, gap, cells, padding = {}) => ({ type: "SingleChildScrollView", key: key + "-row", direction: "horizontal", children: [
+  { type: "Row", key: key + "-strip", gap, padding: { start: SIDE, end: SIDE, ...padding }, children: cells }
+] });
+var at = (total, x, width, top, height) => ({ top, height, left: pct2(x / total), width: pct2(width / total) });
+var cards3 = (data, prefix, items, wide = false) => strip2(prefix, wide ? 12 : 8, items.map((c) => card3(data, `${prefix}-${c.id}`, c, { wide })));
+var heading3 = (key, es, en) => ({ type: "Text", key, style: "h4", bold: true, padding: { top: 8, bottom: 4, start: SIDE, end: SIDE }, ...twin5(es, en) });
+function bar2(c) {
+  const search2 = searchGo(c);
+  const items = [
+    ["search", "Buscar", "Search", typeof search2 === "string" ? search2 : open("tvNav-search", search2.go)],
+    ["home", "Inicio", "Home", "nav.home"],
+    ["movies", "Pel\xEDculas", "Movies", "nav.kind.m"],
+    ["series", "Series", "Series", "nav.kind.s"],
+    ["anime", "Anime", "Anime", "nav.cat.1"],
+    ["menu", "Men\xFA", "Menu", "nav.menu"]
+  ];
+  return [
+    img2("tvMark", WORDMARK_HERO, "MegaVideo", "239:64", { fit: "contain", positioned: at(W, 46, 140, 19, 36) }),
+    // a Row, for the same reason as the strips: Up from the row under the hero goes to its buttons, not to the bar's last word
+    { type: "Row", key: "tvNav", gap: 4, positioned: { top: 18, right: SIDE - 8 }, children: items.map(([id, es, en, onTap]) => ({ type: "Stack", key: "tvNav-" + id, radius: "medium", onTap, children: [
+      { type: "Row", key: `tvNav-${id}-b`, padding: { x: 8, y: 8 }, children: [label(`tvNav-${id}-t`, es, en, id === "home" ? {} : { opacity: 0.7 })] },
+      ...id === "home" ? [{ type: "Row", key: "tvNavLine", background: "primary", positioned: { left: 8, right: 8, bottom: 2, height: 3 } }] : []
+    ] })) }
+  ];
+}
+function page2(data, slides, i) {
+  const h = slides[i], c = h.card, k = c.id, n = slides.length;
+  const langs = lineOf(data, c);
+  const focusData = about(data, c).focusData;
+  const button = (key, x, width, background, es, en, go, extra) => ({
+    type: "Row",
+    key,
+    radius: "full",
+    background,
+    gap: 4,
+    justify: "center",
+    crossAxisAlignment: "center",
+    positioned: at(W, x, width, 284, 40),
+    onTap: open(key, go),
+    focusData,
+    ...extra,
+    children: [label(key + "-t", es, en)]
+  });
+  const peek = [[2, 834, 112, 150, 225, 0.4], [1, 752, 96, 172, 258, 0.7]].filter(([d]) => d < n).flatMap(([d, x, top, width, height, opacity]) => [
+    // a ground under the near one: the far one's edge showed through it
+    ...d === 1 ? [{ type: "Row", key: "tvGround-" + k, radius: "medium", background: "surface", positioned: at(W, x, width, top, height) }] : [],
+    img2(`tvPeek${d}-${k}`, slides[(i + d) % n].card.poster, "", "2:3", { radius: "medium", opacity, positioned: at(W, x, width, top, height) })
+  ]);
+  return { type: "Stack", key: "tvSlide-" + k, children: [
+    img2("tvPage-" + k, CLEAR, "", `${W}:${HERO_H3}`),
+    img2("tvBack-" + k, c.backdrop || c.poster, "", `${W}:${HERO_H3}`, { opacity: 0.55, positioned: FILL3 }),
+    img2("tvShade-" + k, TV_SHADE, "", `${W}:${HERO_H3}`, { positioned: FILL3 }),
+    // anchored by its foot: a title of one line sits on the line about it, not apart from it
+    { type: "Column", key: "tvText-" + k, gap: 4, positioned: { left: pct2(SIDE / W), width: pct2(470 / W), bottom: 116 }, children: [
+      label("tvTag-" + k, h.tag, h.tagEn, { color: "secondary" }),
+      { type: "Text", key: "tvName-" + k, style: "h1", bold: true, maxLines: 2, ...twin5(c.title, c.title) },
+      { type: "Text", key: "tvLine-" + k, style: "caption", maxLines: 1, ...twin5([h.line, langs.langs].filter(Boolean).join(" \xB7 "), [h.lineEn, langs.langsEn].filter(Boolean).join(" \xB7 ")) }
+    ] },
+    button("tvWatch-" + k, SIDE, 136, "primary", "\u25B6\uFE0E Ver ahora", "\u25B6\uFE0E Watch now", watchAction(c).go, i === 0 ? { autofocus: true } : {}),
+    button("tvInfo-" + k, 200, 167, "surfaceVariant", "M\xE1s informaci\xF3n", "More info", titleGo4(c)),
+    // the dots' picture is centred in 120 dp: moved left so the first dot starts at 48
+    ...n > 1 ? [img2("tvDots-" + k, DOTS[n - 2][i], "", "120:24", { positioned: at(W, SIDE - (120 - 22 - 12 * (n - 1)) / 2, 120, 330, 24) })] : [],
+    ...peek,
+    img2("tvGlow-" + k, TV_GLOW, "", "286:352", { positioned: at(W, 560, 286, 32, 352) }),
+    img2("tvPoster-" + k, c.poster, c.title, "2:3", { radius: "large", positioned: at(W, 600, 206, 72, 309) })
+  ] };
+}
+function hero2(c, data, slides, notice, waiting = false) {
+  const n = slides.length;
+  const pages = n > 1 ? [{ type: "PageView", key: "tvPages" + n, positioned: FILL3, children: slides.map((_, i) => page2(data, slides, i)) }] : n ? [{ ...page2(data, slides, 0), positioned: FILL3 }] : [];
+  return { type: "Stack", key: "tvHero", children: [img2("tvBox", CLEAR, "", `${W}:${n || waiting ? HERO_H3 : 192}`), ...pages, ...waiting ? waitingHero() : [], ...notice, ...bar2(c)] };
+}
+var waitingHero = () => [
+  grey("tvWaitPoster", at(W, 600, 206, 72, 309), 320),
+  grey("tvWaitTitle", at(W, SIDE, 400, 200, 40), 40),
+  grey("tvWaitLine", at(W, SIDE, 280, 248, 16), 16),
+  grey("tvWaitWatch", at(W, SIDE, 136, 284, 40), 40),
+  grey("tvWaitInfo", at(W, 200, 167, 284, 40), 40)
+];
+var waitingRow2 = (key, es, en) => [heading3(key + "-t", es, en), { type: "Row", key, gap: 8, padding: { start: SIDE }, children: [0, 1, 2, 3, 4, 5].map((i) => ({ type: "Stack", key: `${key}-${i}`, children: [img2(`${key}-${i}-b`, CLEAR, "", "2:3", { h: POSTER_H2 }), grey(`${key}-${i}-g`, FILL3, POSTER_H2)] })) }];
+var nothing = () => ({ type: "Column", key: "homeFailed", gap: 16, padding: 48, crossAxisAlignment: "center", children: [
+  { type: "Text", key: "homeFailedText", style: "p", textAlign: "center", ...twin5("No pudimos cargar la cartelera.", "We could not load what's on.") },
+  { type: "ElevatedButton", key: "homeFailedRetry", icon: "refresh", autofocus: true, ...twin5("Reintentar", "Retry", "labelText"), onPressed: "homeRetry" }
+] });
+function top102(data, items, title = ["Top 10 de hoy", "Today's Top 10"]) {
+  const K2 = 6 / 7, STEP = 158;
+  const cells = items.map((c, i) => {
+    const [url, width] = BIG_NUMBERS[i];
+    const lead = Math.max(0, (i === 0 ? 60 : width - 112) * K2);
+    const total = i === 0 ? lead + 100 : Math.max(STEP, lead + 100);
+    return { type: "Stack", key: "tvTopC-" + c.id, children: [
+      img2("tvTopB-" + c.id, CLEAR, "", `${Math.round(total)}:160`, { h: 160 }),
+      img2("tvTopN-" + c.id, url, String(i + 1), `${width}:200`, { positioned: at(total, total - 100 - lead, width * K2, 0, 166) }),
+      card3(data, "tvTop-" + c.id, c, { positioned: at(total, total - 100, 100, 10, 150) })
+    ] };
+  });
+  return [heading3("tvTopT", ...title), strip2("tvTop", 0, cells, { start: 32, bottom: 8 })];
+}
+function byDate2(data, dates) {
+  const groups = dates.map((d) => {
+    const [es, en] = dayLabel(d.day);
+    const [, m, day] = d.day.split("-").map(Number);
+    return { type: "Stack", key: "tvDate-" + d.day, children: [
+      { type: "Row", key: "tvDate-" + d.day + "-row", gap: 8, padding: { top: 32 }, children: d.items.map((c) => card3(data, "tvDate-" + c.id, c)) },
+      {
+        type: "Row",
+        key: "tvDay-" + d.day,
+        radius: "medium",
+        background: es === "Hoy" ? "primary" : "surfaceVariant",
+        justify: "center",
+        crossAxisAlignment: "center",
+        positioned: { top: 0, left: 0, right: 0, height: 26 },
+        children: [label("tvDayT-" + d.day, `${es} \xB7 ${day} ${MONTHS[m - 1]}`, `${en} \xB7 ${MONTHS_EN[m - 1]} ${day}`)]
+      }
+    ] };
+  });
+  return [heading3("tvDatesT", "Estrenos por fecha", "Releases by date"), strip2("tvDate", 12, groups)];
+}
+var moods = () => [
+  heading3("tvMoodsT", "\xBFQu\xE9 te provoca?", "What are you in the mood for?"),
+  { type: "SingleChildScrollView", key: "tvMoods", direction: "horizontal", gap: 8, padding: { start: SIDE, end: SIDE }, children: moodTiles().map((m) => {
+    const key = "tvMood-" + m.code;
+    return {
+      type: "Row",
+      key,
+      w: 160,
+      h: 80,
+      radius: "medium",
+      background: "surfaceVariant",
+      justify: "center",
+      crossAxisAlignment: "center",
+      onTap: open(key, { browse: { ref: "browse:g:a:" + m.code, title: nameOf(m.code, true), titleEn: nameOf(m.code, false) } }),
+      children: [label(key + "-t", m.label, m.labelEn)]
+    };
+  }) }
+];
+function today(data, r, wide, max) {
+  const key = "tv-" + slug2(r.id);
+  const items = r.items.slice(0, max);
+  const title = [r.title, r.titleEn || r.title];
+  const head = heading3(key + "-title", ...title);
+  if (r.ref && !wide) {
+    return [head, strip2(key, 8, [
+      ...items.map((c) => card3(data, `${key}-${c.id}`, c)),
+      {
+        type: "Stack",
+        key: key + "-more",
+        radius: "medium",
+        background: "surfaceVariant",
+        onTap: open(key + "-more", { browse: { ref: r.ref, title: title[0], titleEn: title[1] } }),
+        children: [img2(key + "-more-b", CLEAR, "", "2:3", { h: POSTER_H2 }), label(key + "-more-t", "Ver m\xE1s", "See more", { textAlign: "center", positioned: { left: 8, right: 8, top: 68 } })]
+      }
+    ])];
+  }
+  return [head, cards3(data, key, items, wide)];
+}
+function carteleraTvView(ctx, car, data, { root = {} } = {}) {
+  const c = caps(ctx);
+  const state = ctx && ctx.state || {};
+  const frame = (body) => ({ type: "Scaffold", ...c.immersive ? { immersive: true } : {}, ...root, body: { type: "Stack", key: "cine", children: body } });
+  const shade = img2("tvBackShade", TV_BACK_SHADE, "", "16:9", { positioned: FILL3 });
+  const notice = importingRows(state, { slim: true }).map((n) => ({ ...n, positioned: at(W, 200, 240, 334, 20) }));
+  if (!car) {
+    const failed2 = state.homeFailed === true;
+    return frame([shade, { type: "SingleChildScrollView", key: "tvHome", gap: 0, positioned: FILL3, children: [
+      hero2(c, data, [], notice, !failed2),
+      ...failed2 ? [nothing()] : [...waitingRow2("tvWaitTop", "Top 10 de hoy", "Today's Top 10"), ...waitingRow2("tvWaitNew", "Estrenos", "New releases")]
+    ] }]);
+  }
+  const ok = shown2();
+  const rows = data ? data.rows : [];
+  const slides = car.hero.filter((h) => ok(h.card));
+  const seen = rows.find((r) => r.id === "seen" && r.items.length);
+  const best = car.top10.filter(ok);
+  const dates = car.dates.map((d) => ({ day: d.day, items: d.items.filter(ok).slice(0, DAY_MAX) })).filter((d) => d.items.length).slice(0, DAYS_MAX);
+  const files = car.rows.map((r) => ({ ...r, items: r.items.filter(ok).slice(0, r.wide ? WIDE_MAX2 : ROW_MAX2) })).filter((r) => r.items.length);
+  const cats = rows.filter((r) => /^cat\./.test(r.id) && r.items.length && !files.some((f) => f.id === SAME[r.id]));
+  const failed = !data && state.homeFailed === true;
+  const view = { type: "SingleChildScrollView", key: "tvHome", gap: 0, positioned: FILL3, children: [
+    // beside the dots: it scrolls away with the hero, over no title
+    hero2(c, data, slides, notice),
+    ...seen ? today(data, seen, true, SEEN_MAX2) : [],
+    ...best.length ? top102(data, best, car.topTitle) : [],
+    ...dates.length ? byDate2(data, dates) : [],
+    // a plain row (it has a ref) ends in "Ver más", as the categories
+    ...files.flatMap((r) => r.ref ? today(data, r, false, ROW_MAX2) : [heading3("tvRowT-" + r.id, r.title, r.titleEn), cards3(data, "tv-" + r.id, r.items, r.wide)]),
+    ...data ? moods() : [],
+    ...cats.flatMap((r) => today(data, r, false, CAT_MAX)),
+    ...failed ? [{
+      type: "MaterialBanner",
+      key: "loadFailed",
+      role: "error",
+      text: "No pudimos cargar el cat\xE1logo.",
+      textEn: "We could not load the catalog.",
+      action: { label: "Reintentar", labelEn: "Retry", onTap: "homeRetry" }
+    }] : [],
+    { type: "Spacer", key: "tvEnd", h: 24 }
+  ] };
+  const first = slides[0] && slides[0].card;
+  return frame([...first ? [img2("tvBackdrop", first.backdrop || first.poster, "", "16:9", { opacity: 0.22, focusSlot: "backdrop", positioned: FILL3 })] : [], shade, view]);
 }
 
 // src/ui/home.js
@@ -1880,17 +2200,6 @@ var homeBusy = (ctx) => {
   const s = ctx && ctx.state || {};
   return !!(s.homeLoad || s.homeLogo);
 };
-var pinInvite = () => ({ type: "Column", key: "home-pin", background: "surfaceVariant", radius: "large", padding: 16, gap: 12, children: [
-  { type: "Row", key: "home-pin-r", crossAxisAlignment: "center", gap: 12, children: [
-    { type: "Icon", key: "home-pin-av", name: "home", color: "primary" },
-    { type: "Text", key: "home-pin-h", style: "p", bold: true, flex: 1, text: "Agrega MegaVideo a tu pantalla de inicio", textEn: "Add MegaVideo to your home screen" }
-  ] },
-  { type: "Text", key: "home-pin-s", style: "caption", color: "muted", text: "\xC1brelo de un toque, sin buscarlo en Kino.", textEn: "Open it with one tap, without looking for it in Kino." },
-  { type: "Row", key: "home-pin-b", fill: true, justify: "end", gap: 8, children: [
-    { type: "TextButton", key: "home-pin-no", labelText: "Ahora no", labelTextEn: "Not now", onPressed: { event: PIN_NO } },
-    { type: "Button", variant: "primary", key: "home-pin-yes", icon: "add", labelText: "Agregar", labelTextEn: "Add", onPressed: { event: PIN_YES } }
-  ] }
-] });
 var pinRow = () => ({ type: "Row", key: "home-pin", background: "surface", radius: "large", padding: { top: 8, bottom: 8, start: 12, end: 4 }, gap: 8, crossAxisAlignment: "center", children: [
   { type: "Image", key: "home-pin-av", url: LOGO, aspect: LOGO_ASPECT, fit: "contain", h: 32, radius: "medium", alt: "", altEn: "" },
   { type: "Text", key: "home-pin-h", style: "p", bold: true, flex: 1, maxLines: 2, text: "Ponla en tu pantalla de inicio", textEn: "Put it on your home screen" },
@@ -1952,17 +2261,38 @@ var importingRows = (state, { compact = false, slim: slim2 = false } = {}) => {
     }]
   ] }] }];
 };
+var AGAIN_MS = 3 * 60 * 1e3;
+function inicioRoot(state, waiting) {
+  const load = loadRoot(state, waiting);
+  return load.every || !(state.homeFailed || state.carTried && carteleraStale()) ? load : { every: { ms: AGAIN_MS, event: HOME_RETRY } };
+}
+function inicioView(ctx, data) {
+  const state = ctx && ctx.state || {};
+  const ask = !state.carTried && !state.homeFailed && carteleraStale();
+  const car = readCartelera() || (data ? carteleraFromRows(data) : null);
+  const failed = !data && state.homeFailed === true;
+  const root = inicioRoot(state, !data && !failed || ask);
+  if (ctx && ctx.device === "tv") return carteleraTvView(ctx, car, data, { root });
+  const notes = [...importingRows(state, { slim: true }), ...data && askPin(ctx) && !ask ? [pinRow()] : []];
+  const tail = data ? [] : failed ? [{
+    type: "MaterialBanner",
+    key: "loadFailed",
+    role: "error",
+    text: "No pudimos cargar el cat\xE1logo.",
+    textEn: "We could not load the catalog.",
+    action: { label: "Reintentar", labelEn: "Retry", onTap: HOME_RETRY }
+  }] : [railSkeleton(1)];
+  return shell(ctx, { section: "home", body: carteleraBody(ctx, car, data, { notes, tail, failed }), root, inset: false, bare: true });
+}
 function homeView(ctx, data, { section: section2 = "home", kind } = {}) {
+  if (section2 === "home") return inicioView(ctx, data);
   const c = caps(ctx);
   const state = ctx && ctx.state || {};
   const side = { top: 0, bottom: 0, start: sp(16 + c.insets.left), end: sp(16 + c.insets.right) };
-  const inicio = section2 === "home" && !(ctx && ctx.device === "tv");
-  const car = inicio ? readCartelera() : null;
-  const ask = inicio && !state.carTried && !state.homeFailed && carteleraStale();
-  const slides = data && !car ? heroSlides(data, kind) : [];
+  const slides = data ? heroSlides(data, kind) : [];
   const failed = !data && state.homeFailed === true;
   const head = slides.length ? heroView(ctx, slides) : data || failed ? { type: "Spacer", key: "heroGap", h: snap(c.insets.top + 56) } : heroSkeleton();
-  const rows = [...section2 === "home" && data && askPin(ctx) ? [pinInvite()] : [], ...importingRows(state), ...data ? homeRows(data, kind) : failed ? [{
+  const rows = [...importingRows(state), ...data ? homeRows(data, kind) : failed ? [{
     type: "MaterialBanner",
     key: "loadFailed",
     role: "error",
@@ -1975,11 +2305,7 @@ function homeView(ctx, data, { section: section2 = "home", kind } = {}) {
     { type: "Column", key: "homeRows", gap: 24, padding: side, crossAxisAlignment: "stretch", children: rows },
     { type: "Spacer", key: "homeEnd", h: snap(c.insets.bottom + 16) }
   ] };
-  const root = sectionRoot(state, section2, !data && !failed || ask);
-  if (!car) return shell(ctx, { section: section2, body, root, inset: false });
-  const notes = [...importingRows(state, { slim: true }), ...data && askPin(ctx) && !ask ? [pinRow()] : []];
-  const tail = data ? [] : failed ? rows.slice(-1) : [railSkeleton(1)];
-  return shell(ctx, { section: section2, body: carteleraBody(ctx, car, data, { notes, tail }), root, inset: false, bare: true });
+  return shell(ctx, { section: section2, body, root: sectionRoot(state, section2, !data && !failed), inset: false });
 }
 
 // src/explore.js
@@ -2303,10 +2629,10 @@ var T2 = {
     enterHint: "You can come in now, whether you support or not."
   }
 };
-var FILL3 = { top: 0, left: 0, right: 0, bottom: 0 };
+var FILL4 = { top: 0, left: 0, right: 0, bottom: 0 };
 var PHONE2 = { fill: true, alignSelf: "center", maxWidth: { medium: 480, expanded: 480 } };
-var pct2 = (v, of) => `${Math.round(v / of * 1e6) / 1e4}%`;
-var img2 = (key, url, aspect, extra) => ({ type: "Image", key, url, fit: "cover", ...aspect ? { aspect } : {}, alt: "", altEn: "", ...extra });
+var pct3 = (v, of) => `${Math.round(v / of * 1e6) / 1e4}%`;
+var img3 = (key, url, aspect, extra) => ({ type: "Image", key, url, fit: "cover", ...aspect ? { aspect } : {}, alt: "", altEn: "", ...extra });
 var text = (key, id, style, extra) => ({ type: "Text", key, style, ...extra, text: T2.es[id], textEn: T2.en[id] });
 var column = (key, positioned, children, extra) => ({ type: "Column", key, positioned, crossAxisAlignment: "stretch", ...extra, children });
 var mark2 = () => ({ type: "Image", key: "pwMark", url: WORDMARK_TICKET, aspect: "239:64", fit: "contain", h: 24, alignSelf: "start", alt: "MegaVideo", altEn: "MegaVideo" });
@@ -2340,10 +2666,10 @@ function posters() {
   const urls = [...new Set([d.hero.map((h) => h.card), d.top10, ...d.rows.map((r) => r.items), ...d.dates.map((x) => x.items)].flat().map((c) => c.poster))];
   return urls.length < 8 ? [] : urls.slice(0, Math.min(12, urls.length - urls.length % 4));
 }
-var mosaic = (urls, W2, H, width, stepX, stepY, rise, opacity) => urls.map((url, i) => img2("pwPoster" + i, url, "2:3", {
+var mosaic = (urls, W2, H, width, stepX, stepY, rise, opacity) => urls.map((url, i) => img3("pwPoster" + i, url, "2:3", {
   radius: "medium",
   opacity,
-  positioned: { left: pct2(i % 4 * stepX, W2), top: pct2(Math.floor(i / 4) * stepY + (3 - i % 4) * rise, H), width: pct2(width, W2) }
+  positioned: { left: pct3(i % 4 * stepX, W2), top: pct3(Math.floor(i / 4) * stepY + (3 - i % 4) * rise, H), width: pct3(width, W2) }
 }));
 function phone(ctx, c) {
   const low = !!(ctx && ctx.size && ctx.size.heightClass === "compact");
@@ -2358,10 +2684,10 @@ function phone(ctx, c) {
     padding: { start: sp(24 + c.insets.left), end: sp(24 + c.insets.right), top, bottom },
     children
   });
-  const at2 = (y) => ({ left: pct2(50, 404), width: pct2(304, 404), top: pct2(y, 464) });
+  const at2 = (y) => ({ left: pct3(50, 404), width: pct3(304, 404), top: pct3(y, 464) });
   const ticket = { type: "Stack", key: "pwTicket", ...PHONE2, children: [
-    img2("pwTicketBox", CLEAR, "404:464"),
-    img2("pwTicketArt", TICKET_PHONE, "404:464", { positioned: FILL3 }),
+    img3("pwTicketBox", CLEAR, "404:464"),
+    img3("pwTicketArt", TICKET_PHONE, "404:464", { positioned: FILL4 }),
     column("pwTop", at2(22), [
       mark2(),
       text("pwAdmit", "admit", "label", { bold: true, padding: { top: 8 } }),
@@ -2372,11 +2698,11 @@ function phone(ctx, c) {
   ] };
   return [
     ...urls.length ? [{ type: "Stack", key: "pwMosaic", positioned: { top: 0, left: 0, right: 0 }, children: [
-      img2("pwMosaicBox", CLEAR, "404:496"),
+      img3("pwMosaicBox", CLEAR, "404:496"),
       ...mosaic(urls, 404, 496, 96, 103, 152, 13, 0.33),
-      img2("pwShade", POSTER_SHADE, "404:496", { positioned: FILL3 })
+      img3("pwShade", POSTER_SHADE, "404:496", { positioned: FILL4 })
     ] }] : [],
-    { type: "Column", key: "pwPage", positioned: FILL3, crossAxisAlignment: "stretch", children: [
+    { type: "Column", key: "pwPage", positioned: FILL4, crossAxisAlignment: "stretch", children: [
       { type: "SingleChildScrollView", key: "paywall", flex: 1, gap: 0, children: [{ type: "Column", key: "pwCol", fill: true, crossAxisAlignment: "center", children: [
         // fill: without it the column is as wide as its child and centres nothing
         { type: "Spacer", key: "pwGap", h: snap(c.insets.top + (low ? 16 : 48)) },
@@ -2396,26 +2722,26 @@ function phone(ctx, c) {
   ];
 }
 var qr = (key, value, name, x) => [
-  { type: "QrImage", key, value, labelText: name, positioned: { left: pct2(x, 960), top: pct2(317, 540), width: 184, height: 184 } },
+  { type: "QrImage", key, value, labelText: name, positioned: { left: pct3(x, 960), top: pct3(317, 540), width: 184, height: 184 } },
   {
     type: "Column",
     key: key + "Name",
     crossAxisAlignment: "center",
-    positioned: { left: pct2(x, 960), top: pct2(505, 540), width: 184 },
+    positioned: { left: pct3(x, 960), top: pct3(505, 540), width: 184 },
     children: [{ type: "Text", key: key + "T", style: "label", bold: true, text: name }]
   }
 ];
 function tv() {
-  const at2 = (x, y, w, h) => ({ left: pct2(x, 960), top: pct2(y, 540), width: pct2(w, 960), height: pct2(h, 540) });
-  const right = (y) => ({ left: pct2(500, 960), width: pct2(412, 960), top: pct2(y, 540) });
-  const inTicket = (y) => ({ left: pct2(98, 960), width: pct2(304, 960), top: pct2(y, 540) });
+  const at2 = (x, y, w, h) => ({ left: pct3(x, 960), top: pct3(y, 540), width: pct3(w, 960), height: pct3(h, 540) });
+  const right = (y) => ({ left: pct3(500, 960), width: pct3(412, 960), top: pct3(y, 540) });
+  const inTicket = (y) => ({ left: pct3(98, 960), width: pct3(304, 960), top: pct3(y, 540) });
   const urls = posters();
   return [
-    { type: "SingleChildScrollView", key: "paywall", gap: 0, positioned: FILL3, children: [{ type: "Stack", key: "pwTv", children: [
-      img2("pwTvBox", CLEAR, "960:540"),
+    { type: "SingleChildScrollView", key: "paywall", gap: 0, positioned: FILL4, children: [{ type: "Stack", key: "pwTv", children: [
+      img3("pwTvBox", CLEAR, "960:540"),
       ...mosaic(urls, 960, 540, 142, 150, 224, 16, 0.3),
-      ...urls.length ? [img2("pwShade", POSTER_SHADE_TV, "16:9", { positioned: FILL3 })] : [],
-      img2("pwTicketArt", TICKET_TV, "500:540", { positioned: at2(0, 0, 500, 540) }),
+      ...urls.length ? [img3("pwShade", POSTER_SHADE_TV, "16:9", { positioned: FILL4 })] : [],
+      img3("pwTicketArt", TICKET_TV, "500:540", { positioned: at2(0, 0, 500, 540) }),
       column("pwTop", inTicket(94), [
         mark2(),
         text("pwAdmit", "admit", "label", { bold: true, padding: { top: 12 } }),
@@ -2423,7 +2749,7 @@ function tv() {
       ], { gap: 8 }),
       column("pwShowBox", inTicket(352), [text("pwShow", "show", "h4", { bold: true })]),
       // anchored by its foot: more lines grow upwards, never over the button
-      column("pwWords", { left: pct2(500, 960), width: pct2(412, 960), bottom: pct2(540 - 188, 540) }, [
+      column("pwWords", { left: pct3(500, 960), width: pct3(412, 960), bottom: pct3(540 - 188, 540) }, [
         text("pwTitle", "tvHelp", "h2", { bold: true }),
         text("pwBody", "tvBody", "p")
       ], { gap: 4 }),
@@ -2569,7 +2895,7 @@ var WORDS = {
   gateInstall: ["Instalar Kino Resolver", "Install Kino Resolver"]
 };
 var fill = (s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => vars && vars[k] != null ? String(vars[k]) : m);
-function twin5(key, field = "text", vars) {
+function twin6(key, field = "text", vars) {
   const [es, en] = WORDS[key];
   const pick2 = (i) => vars && Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, Array.isArray(v) ? v[i] : v]));
   return { [field]: fill(es, pick2(0)), [field + "En"]: fill(en, pick2(1)) };
@@ -2602,7 +2928,7 @@ var tabBar = (tabs, active) => ({
   onChanged: "tab",
   tabs: tabs.map((t2) => ({ value: t2.id, label: t2.label, labelEn: t2.labelEn || t2.label }))
 });
-var iconButton2 = (key, icon, word, onPressed) => ({ type: "IconButton", key, icon, ...twin5(word, "labelText"), ...twin5(word, "tooltip"), onPressed });
+var iconButton2 = (key, icon, word, onPressed) => ({ type: "IconButton", key, icon, ...twin6(word, "labelText"), ...twin6(word, "tooltip"), onPressed });
 var searchOpenOps = (tabsInBar) => [
   { hide: "close" },
   { hide: "brand" },
@@ -2625,10 +2951,10 @@ var searchClosedOps = (tabsInBar) => [
 ];
 var leaveButton = (cfg2) => cfg2.backArrow ? iconButton2("close", "arrow_back", "back", { go: { close: true } }) : iconButton2("close", "close", "close", { go: { close: true } });
 function supportNode(device) {
-  if (device === "tv") return { type: "QrImage", key: "donate", value: SUPPORT_URL, size: "large", ...twin5("supportTv", "labelText") };
-  return { type: "ElevatedButton", key: "donate", icon: "heart", ...twin5("support", "labelText"), onPressed: { go: { url: { href: SUPPORT_URL } } } };
+  if (device === "tv") return { type: "QrImage", key: "donate", value: SUPPORT_URL, size: "large", ...twin6("supportTv", "labelText") };
+  return { type: "ElevatedButton", key: "donate", icon: "heart", ...twin6("support", "labelText"), onPressed: { go: { url: { href: SUPPORT_URL } } } };
 }
-var bar2 = ({ leading, title, actions = [] }) => ({ type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false, leading, title, actions });
+var bar3 = ({ leading, title, actions = [] }) => ({ type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false, leading, title, actions });
 var railSkeleton2 = (n) => ({
   type: "Column",
   key: "skel" + n,
@@ -2652,11 +2978,11 @@ var slideNode = (s, headers) => ({
   image: s.image,
   ...withHeaders(headers),
   buttons: [
-    { type: "ElevatedButton", key: "watch-" + s.id, ...twin5("watch", "labelText"), icon: "play", onPressed: { go: { play: titleOf(s) } } },
-    { type: "TextButton", key: "info-" + s.id, ...twin5("info", "labelText"), onPressed: { go: { title: titleOf(s) } } }
+    { type: "ElevatedButton", key: "watch-" + s.id, ...twin6("watch", "labelText"), icon: "play", onPressed: { go: { play: titleOf(s) } } },
+    { type: "TextButton", key: "info-" + s.id, ...twin6("info", "labelText"), onPressed: { go: { title: titleOf(s) } } }
   ]
 });
-var hero2 = (slides, headers) => slides.length === 1 ? slideNode(slides[0], headers) : {
+var hero3 = (slides, headers) => slides.length === 1 ? slideNode(slides[0], headers) : {
   type: "PageView",
   key: "hero" + slides.length,
   autoPlayMs: 6e3,
@@ -2682,19 +3008,19 @@ function browseView(cfg2, { tab, data, recent, pending: pending2, failed, search
     body.push(...own);
   } else if (data) {
     const h = cfg2.imageHeaders;
-    if (data.slides.length > 0) body.push(hero2(data.slides, h));
-    if (recent.length > 0) body.push(rail({ items: recent }, "recent", twin5("recent", "title"), h));
+    if (data.slides.length > 0) body.push(hero3(data.slides, h));
+    if (recent.length > 0) body.push(rail({ items: recent }, "recent", twin6("recent", "title"), h));
     for (const r of data.rails) body.push(rail(r, "rail-" + String(r.id).replace(/[^A-Za-z0-9_-]/g, "_"), null, h));
-    if (data.rails.length === 0) body.push({ type: "Text", key: "empty", ...twin5("empty"), color: "muted" });
+    if (data.rails.length === 0) body.push({ type: "Text", key: "empty", ...twin6("empty"), color: "muted" });
   } else if (failed) {
-    body.push({ type: "MaterialBanner", key: "loadFailed", role: "error", ...twin5("failed"), action: { ...twin5("retry", "label"), onTap: "retry" } });
+    body.push({ type: "MaterialBanner", key: "loadFailed", role: "error", ...twin6("failed"), action: { ...twin6("retry", "label"), onTap: "retry" } });
   } else {
     body.push(heroSkeleton2(), railSkeleton2(1), railSkeleton2(2), railSkeleton2(3));
   }
   const isBanner = (n) => !!n && (n.type === "heroCard" || n.key === "heroSkeleton" || n.type === "PageView" && String(n.key).startsWith("hero"));
   const banner = body.length > 0 && isBanner(body[0]) ? body.shift() : null;
   const tabsInBar = tv2 && withTabs;
-  const appBar = bar2({
+  const appBar = bar3({
     leading: leaveButton(cfg2),
     title: { type: "Row", key: "titleRow", gap: tabsInBar ? 24 : 8, crossAxisAlignment: "center", children: [
       { ...iconButton2("closeSearch", "arrow_back", "back", { ui: searchClosedOps(tabsInBar), event: "searchClosed" }), hidden: true },
@@ -2707,10 +3033,10 @@ function browseView(cfg2, { tab, data, recent, pending: pending2, failed, search
         flex: 1,
         kind: "search",
         maxLength: 200,
-        ...twin5("searchHint", "hintText", { name: [cfg2.name, cfg2.nameEn || cfg2.name] }),
+        ...twin6("searchHint", "hintText", { name: [cfg2.name, cfg2.nameEn || cfg2.name] }),
         onSubmitted: "search",
         trailingIcon: "search",
-        ...twin5("search", "trailingLabel"),
+        ...twin6("search", "trailingLabel"),
         onTrailingTap: "search"
       }
     ] },
@@ -2741,25 +3067,25 @@ function resultsView(cfg2, { q, order, names, pending: pending2, found, device =
   order.forEach((repo, i) => {
     const name = [names[repo] || repo, names[repo] || repo];
     if (pending2.includes(repo)) {
-      body.push({ type: "Column", key: "wait-" + i, gap: 8, children: [{ type: "Text", key: "waitText-" + i, color: "muted", ...twin5("resultsSearching", "text", { name }) }, railSkeleton2(i)] });
+      body.push({ type: "Column", key: "wait-" + i, gap: 8, children: [{ type: "Text", key: "waitText-" + i, color: "muted", ...twin6("resultsSearching", "text", { name }) }, railSkeleton2(i)] });
       return;
     }
     const r = found.get(repo);
     if (!r || !r.ok) {
-      body.push({ type: "Text", key: "failed-" + i, color: "muted", ...twin5("resultsFailed", "text", { name }) });
+      body.push({ type: "Text", key: "failed-" + i, color: "muted", ...twin6("resultsFailed", "text", { name }) });
       return;
     }
     if (!r.items.length) return;
     shown3++;
-    body.push(rail({ items: r.items }, "found-" + i, twin5("resultsIn", "title", { name }), cfg2.imageHeaders));
+    body.push(rail({ items: r.items }, "found-" + i, twin6("resultsIn", "title", { name }), cfg2.imageHeaders));
   });
   if (!pending2.length && shown3 === 0 && order.some((r) => {
     const x = found.get(r);
     return x && x.ok;
-  })) body.unshift({ type: "Text", key: "noResults", ...twin5("noResults") });
+  })) body.unshift({ type: "Text", key: "noResults", ...twin6("noResults") });
   return {
     type: "Scaffold",
-    appBar: bar2({ leading: iconButton2("back", "arrow_back", "back", "back"), title: { type: "Text", key: "resultsTitle", style: "h4", ...twin5("resultsTitle", "text", { q }) } }),
+    appBar: bar3({ leading: iconButton2("back", "arrow_back", "back", "back"), title: { type: "Text", key: "resultsTitle", style: "h4", ...twin6("resultsTitle", "text", { q }) } }),
     body: { type: "SingleChildScrollView", key: "results-page", children: [{ type: "Column", padding: { compact: 12, expanded: 24 }, gap: 16, children: body }] },
     ...pending2.length ? { every: { ms: 1500, event: "tick" } } : {}
   };
@@ -2767,7 +3093,7 @@ function resultsView(cfg2, { q, order, names, pending: pending2, found, device =
 function settingsView(cfg2, device = "phone") {
   return {
     type: "Scaffold",
-    appBar: bar2({ leading: iconButton2("back", "arrow_back", "back", "back"), title: brand(cfg2) }),
+    appBar: bar3({ leading: iconButton2("back", "arrow_back", "back", "back"), title: brand(cfg2) }),
     body: { type: "SingleChildScrollView", key: "settings-page", children: [{ type: "Column", padding: { compact: 12, expanded: 24 }, gap: 16, children: [
       ...cfg2.hasSettings ? [{ type: "settings", key: "form" }, { type: "Divider", key: "supportDivider" }] : [],
       supportNode(device)
@@ -2778,11 +3104,11 @@ function gateView(cfg2, device = "phone") {
   const name = [cfg2.name, cfg2.nameEn || cfg2.name];
   return {
     type: "Scaffold",
-    appBar: bar2({ leading: leaveButton(cfg2), title: brand(cfg2) }),
+    appBar: bar3({ leading: leaveButton(cfg2), title: brand(cfg2) }),
     body: { type: "Column", key: "gate", mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 24, gap: 16, children: [
-      { type: "Text", key: "gateTitle", style: "h3", ...twin5("gateTitle") },
-      { type: "Text", key: "gateText", style: "p", ...twin5("gateText", "text", { name }) },
-      { type: "ElevatedButton", key: "installResolver", ...twin5("gateInstall", "labelText"), onPressed: { go: { installPlugin: { repo: RESOLVER_REPO } } } },
+      { type: "Text", key: "gateTitle", style: "h3", ...twin6("gateTitle") },
+      { type: "Text", key: "gateText", style: "p", ...twin6("gateText", "text", { name }) },
+      { type: "ElevatedButton", key: "installResolver", ...twin6("gateInstall", "labelText"), onPressed: { go: { installPlugin: { repo: RESOLVER_REPO } } } },
       supportNode(device)
     ] }
   };
@@ -3463,245 +3789,6 @@ function tgDecorate(tree, ctx) {
   return tree.floatingActionButton ? tree : { ...tree, floatingActionButton: tgFab(ctx) };
 }
 
-// src/ui/carteleraTv.js
-var W = 960;
-var HERO_H3 = 384;
-var SIDE = 48;
-var POSTER_H2 = 160;
-var WIDE_W2 = 214;
-var WIDE_H2 = 120;
-var ROW_MAX2 = 8;
-var WIDE_MAX2 = 5;
-var SEEN_MAX2 = 5;
-var CAT_MAX = 5;
-var DAY_MAX = 5;
-var DAYS_MAX = 5;
-var MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-var MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-var FILL4 = { top: 0, left: 0, right: 0, bottom: 0 };
-var twin6 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
-var pct3 = (v) => `${Math.min(100, Math.round(v * 1e6) / 1e4)}%`;
-var cut = (s) => s.length > 80 ? s.slice(0, 79) + "\u2026" : s;
-var slug2 = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, "_");
-var img3 = (key, url, alt, aspect, extra) => ({ type: "Image", key, url, fit: "cover", aspect, alt, altEn: alt, ...extra });
-var label = (key, es, en, extra) => ({ type: "Text", key, style: "caption", bold: true, maxLines: 1, ...twin6(es, en), ...extra });
-var open = (key, go) => ({ ui: [{ focus: key }], go });
-var titleGo4 = (c) => ({ title: { ref: c.ref, kind: c.kind, id: c.id, title: c.title } });
-function about(data, c) {
-  const l = lineOf(data, c);
-  const extra = c.badge || c.badges && c.badges[0];
-  const sub = [l.sub, extra].filter(Boolean).join(" \xB7 "), subEn = [l.subEn, extra && extra.replace(/^T(?=\d)/, "S")].filter(Boolean).join(" \xB7 ");
-  return {
-    focusData: { ...c.backdrop ? { backdrop: c.backdrop } : {}, title: c.title, titleEn: c.title, subtitle: sub, subtitleEn: subEn },
-    tooltip: cut(`${c.title} \xB7 ${sub}`),
-    tooltipEn: cut(`${c.title} \xB7 ${subEn}`)
-  };
-}
-function card3(data, key, c, { wide = false, positioned } = {}) {
-  const art = (wide ? c.backdrop || c.poster : c.poster || c.backdrop) || CLEAR;
-  const radius = wide ? "large" : "medium";
-  const { tooltip, tooltipEn, focusData } = about(data, c);
-  return {
-    type: "Stack",
-    key,
-    radius,
-    onTap: open(key, titleGo4(c)),
-    focusData,
-    ...positioned ? { positioned } : {},
-    ...wide ? {} : { tooltip, tooltipEn },
-    children: [
-      // a wide card shows its name: the hint would only hide the row's title
-      img3(key + "-i", art, c.title, wide ? `${WIDE_W2}:${WIDE_H2}` : "2:3", { radius, ...positioned ? { positioned: FILL4 } : { h: wide ? WIDE_H2 : POSTER_H2 } }),
-      ...wide ? [
-        img3(key + "-s", scrimDown(), "", `${WIDE_W2}:72`, { radius, positioned: { left: 0, right: 0, bottom: 0, height: 72 } }),
-        label(key + "-t", c.title, c.title, { positioned: { left: 13, right: 13, bottom: 9 } })
-      ] : []
-    ]
-  };
-}
-var strip2 = (key, gap, cells, padding = {}) => ({ type: "SingleChildScrollView", key: key + "-row", direction: "horizontal", children: [
-  { type: "Row", key: key + "-strip", gap, padding: { start: SIDE, end: SIDE, ...padding }, children: cells }
-] });
-var at = (total, x, width, top, height) => ({ top, height, left: pct3(x / total), width: pct3(width / total) });
-var cards3 = (data, prefix, items, wide = false) => strip2(prefix, wide ? 12 : 8, items.map((c) => card3(data, `${prefix}-${c.id}`, c, { wide })));
-var heading3 = (key, es, en) => ({ type: "Text", key, style: "h4", bold: true, padding: { top: 8, bottom: 4, start: SIDE, end: SIDE }, ...twin6(es, en) });
-function bar3(c) {
-  const search2 = searchGo(c);
-  const items = [
-    ["search", "Buscar", "Search", typeof search2 === "string" ? search2 : open("tvNav-search", search2.go)],
-    ["home", "Inicio", "Home", "nav.home"],
-    ["movies", "Pel\xEDculas", "Movies", "nav.kind.m"],
-    ["series", "Series", "Series", "nav.kind.s"],
-    ["anime", "Anime", "Anime", "nav.cat.1"],
-    ["menu", "Men\xFA", "Menu", "nav.menu"]
-  ];
-  return [
-    img3("tvMark", WORDMARK_HERO, "MegaVideo", "239:64", { fit: "contain", positioned: at(W, 46, 140, 19, 36) }),
-    // a Row, for the same reason as the strips: Up from the row under the hero goes to its buttons, not to the bar's last word
-    { type: "Row", key: "tvNav", gap: 4, positioned: { top: 18, right: SIDE - 8 }, children: items.map(([id, es, en, onTap]) => ({ type: "Stack", key: "tvNav-" + id, radius: "medium", onTap, children: [
-      { type: "Row", key: `tvNav-${id}-b`, padding: { x: 8, y: 8 }, children: [label(`tvNav-${id}-t`, es, en, id === "home" ? {} : { opacity: 0.7 })] },
-      ...id === "home" ? [{ type: "Row", key: "tvNavLine", background: "primary", positioned: { left: 8, right: 8, bottom: 2, height: 3 } }] : []
-    ] })) }
-  ];
-}
-function page2(data, slides, i) {
-  const h = slides[i], c = h.card, k = c.id, n = slides.length;
-  const langs = lineOf(data, c);
-  const focusData = about(data, c).focusData;
-  const button = (key, x, width, background, es, en, go, extra) => ({
-    type: "Row",
-    key,
-    radius: "full",
-    background,
-    gap: 4,
-    justify: "center",
-    crossAxisAlignment: "center",
-    positioned: at(W, x, width, 284, 40),
-    onTap: open(key, go),
-    focusData,
-    ...extra,
-    children: [label(key + "-t", es, en)]
-  });
-  const peek = [[2, 834, 112, 150, 225, 0.4], [1, 752, 96, 172, 258, 0.7]].filter(([d]) => d < n).flatMap(([d, x, top, width, height, opacity]) => [
-    // a ground under the near one: the far one's edge showed through it
-    ...d === 1 ? [{ type: "Row", key: "tvGround-" + k, radius: "medium", background: "surface", positioned: at(W, x, width, top, height) }] : [],
-    img3(`tvPeek${d}-${k}`, slides[(i + d) % n].card.poster, "", "2:3", { radius: "medium", opacity, positioned: at(W, x, width, top, height) })
-  ]);
-  return { type: "Stack", key: "tvSlide-" + k, children: [
-    img3("tvPage-" + k, CLEAR, "", `${W}:${HERO_H3}`),
-    img3("tvBack-" + k, c.backdrop || c.poster, "", `${W}:${HERO_H3}`, { opacity: 0.55, positioned: FILL4 }),
-    img3("tvShade-" + k, TV_SHADE, "", `${W}:${HERO_H3}`, { positioned: FILL4 }),
-    // anchored by its foot: a title of one line sits on the line about it, not apart from it
-    { type: "Column", key: "tvText-" + k, gap: 4, positioned: { left: pct3(SIDE / W), width: pct3(470 / W), bottom: 116 }, children: [
-      label("tvTag-" + k, h.tag, h.tagEn, { color: "secondary" }),
-      { type: "Text", key: "tvName-" + k, style: "h1", bold: true, maxLines: 2, ...twin6(c.title, c.title) },
-      { type: "Text", key: "tvLine-" + k, style: "caption", maxLines: 1, ...twin6([h.line, langs.langs].filter(Boolean).join(" \xB7 "), [h.lineEn, langs.langsEn].filter(Boolean).join(" \xB7 ")) }
-    ] },
-    button("tvWatch-" + k, SIDE, 136, "primary", "\u25B6\uFE0E Ver ahora", "\u25B6\uFE0E Watch now", watchAction(c).go, i === 0 ? { autofocus: true } : {}),
-    button("tvInfo-" + k, 200, 167, "surfaceVariant", "M\xE1s informaci\xF3n", "More info", titleGo4(c)),
-    // the dots' picture is centred in 120 dp: moved left so the first dot starts at 48
-    ...n > 1 ? [img3("tvDots-" + k, DOTS[n - 2][i], "", "120:24", { positioned: at(W, SIDE - (120 - 22 - 12 * (n - 1)) / 2, 120, 330, 24) })] : [],
-    ...peek,
-    img3("tvGlow-" + k, TV_GLOW, "", "286:352", { positioned: at(W, 560, 286, 32, 352) }),
-    img3("tvPoster-" + k, c.poster, c.title, "2:3", { radius: "large", positioned: at(W, 600, 206, 72, 309) })
-  ] };
-}
-function hero3(c, data, slides, notice) {
-  const n = slides.length;
-  const pages = n > 1 ? [{ type: "PageView", key: "tvPages" + n, positioned: FILL4, children: slides.map((_, i) => page2(data, slides, i)) }] : n ? [{ ...page2(data, slides, 0), positioned: FILL4 }] : [];
-  return { type: "Stack", key: "tvHero", children: [img3("tvBox", CLEAR, "", `${W}:${n ? HERO_H3 : 80}`), ...pages, ...notice, ...bar3(c)] };
-}
-function top103(data, items) {
-  const K2 = 6 / 7, STEP = 158;
-  const cells = items.map((c, i) => {
-    const [url, width] = BIG_NUMBERS[i];
-    const lead = Math.max(0, (i === 0 ? 60 : width - 112) * K2);
-    const total = i === 0 ? lead + 100 : Math.max(STEP, lead + 100);
-    return { type: "Stack", key: "tvTopC-" + c.id, children: [
-      img3("tvTopB-" + c.id, CLEAR, "", `${Math.round(total)}:160`, { h: 160 }),
-      img3("tvTopN-" + c.id, url, String(i + 1), `${width}:200`, { positioned: at(total, total - 100 - lead, width * K2, 0, 166) }),
-      card3(data, "tvTop-" + c.id, c, { positioned: at(total, total - 100, 100, 10, 150) })
-    ] };
-  });
-  return [heading3("tvTopT", "Top 10 de hoy", "Today's Top 10"), strip2("tvTop", 0, cells, { start: 32, bottom: 8 })];
-}
-function byDate2(data, dates) {
-  const groups = dates.map((d) => {
-    const [es, en] = dayLabel(d.day);
-    const [, m, day] = d.day.split("-").map(Number);
-    return { type: "Stack", key: "tvDate-" + d.day, children: [
-      { type: "Row", key: "tvDate-" + d.day + "-row", gap: 8, padding: { top: 32 }, children: d.items.map((c) => card3(data, "tvDate-" + c.id, c)) },
-      {
-        type: "Row",
-        key: "tvDay-" + d.day,
-        radius: "medium",
-        background: es === "Hoy" ? "primary" : "surfaceVariant",
-        justify: "center",
-        crossAxisAlignment: "center",
-        positioned: { top: 0, left: 0, right: 0, height: 26 },
-        children: [label("tvDayT-" + d.day, `${es} \xB7 ${day} ${MONTHS[m - 1]}`, `${en} \xB7 ${MONTHS_EN[m - 1]} ${day}`)]
-      }
-    ] };
-  });
-  return [heading3("tvDatesT", "Estrenos por fecha", "Releases by date"), strip2("tvDate", 12, groups)];
-}
-var moods = () => [
-  heading3("tvMoodsT", "\xBFQu\xE9 te provoca?", "What are you in the mood for?"),
-  { type: "SingleChildScrollView", key: "tvMoods", direction: "horizontal", gap: 8, padding: { start: SIDE, end: SIDE }, children: moodTiles().map((m) => {
-    const key = "tvMood-" + m.code;
-    return {
-      type: "Row",
-      key,
-      w: 160,
-      h: 80,
-      radius: "medium",
-      background: "surfaceVariant",
-      justify: "center",
-      crossAxisAlignment: "center",
-      onTap: open(key, { browse: { ref: "browse:g:a:" + m.code, title: nameOf(m.code, true), titleEn: nameOf(m.code, false) } }),
-      children: [label(key + "-t", m.label, m.labelEn)]
-    };
-  }) }
-];
-function today(data, r, wide, max) {
-  const key = "tv-" + slug2(r.id);
-  const items = r.items.slice(0, max);
-  const title = [r.title, r.titleEn || r.title];
-  const head = heading3(key + "-title", ...title);
-  if (r.ref && !wide) {
-    return [head, strip2(key, 8, [
-      ...items.map((c) => card3(data, `${key}-${c.id}`, c)),
-      {
-        type: "Stack",
-        key: key + "-more",
-        radius: "medium",
-        background: "surfaceVariant",
-        onTap: open(key + "-more", { browse: { ref: r.ref, title: title[0], titleEn: title[1] } }),
-        children: [img3(key + "-more-b", CLEAR, "", "2:3", { h: POSTER_H2 }), label(key + "-more-t", "Ver m\xE1s", "See more", { textAlign: "center", positioned: { left: 8, right: 8, top: 68 } })]
-      }
-    ])];
-  }
-  return [head, cards3(data, key, items, wide)];
-}
-function carteleraTvView(ctx, car, data, { ask = false } = {}) {
-  const c = caps(ctx);
-  const state = ctx && ctx.state || {};
-  const ok = shown2();
-  const rows = data ? data.rows : [];
-  const slides = car.hero.filter((h) => ok(h.card));
-  const seen = rows.find((r) => r.id === "seen" && r.items.length);
-  const best = car.top10.filter(ok);
-  const dates = car.dates.map((d) => ({ day: d.day, items: d.items.filter(ok).slice(0, DAY_MAX) })).filter((d) => d.items.length).slice(0, DAYS_MAX);
-  const files = car.rows.map((r) => ({ ...r, items: r.items.filter(ok).slice(0, r.wide ? WIDE_MAX2 : ROW_MAX2) })).filter((r) => r.items.length);
-  const cats = rows.filter((r) => /^cat\./.test(r.id) && r.items.length && !files.some((f) => f.id === SAME[r.id]));
-  const failed = !data && state.homeFailed === true;
-  const view = { type: "SingleChildScrollView", key: "tvHome", gap: 0, positioned: FILL4, children: [
-    // beside the dots: it scrolls away with the hero, over no title
-    hero3(c, data, slides, importingRows(state, { slim: true }).map((n) => ({ ...n, positioned: at(W, 200, 240, 334, 20) }))),
-    ...seen ? today(data, seen, true, SEEN_MAX2) : [],
-    ...best.length ? top103(data, best) : [],
-    ...dates.length ? byDate2(data, dates) : [],
-    ...files.flatMap((r) => [heading3("tvRowT-" + r.id, r.title, r.titleEn), cards3(data, "tv-" + r.id, r.items, r.wide)]),
-    ...data ? moods() : [],
-    ...cats.flatMap((r) => today(data, r, false, CAT_MAX)),
-    ...failed ? [{
-      type: "MaterialBanner",
-      key: "loadFailed",
-      role: "error",
-      text: "No pudimos cargar el cat\xE1logo.",
-      textEn: "We could not load the catalog.",
-      action: { label: "Reintentar", labelEn: "Retry", onTap: "homeRetry" }
-    }] : [],
-    { type: "Spacer", key: "tvEnd", h: 24 }
-  ] };
-  const first = slides[0] && slides[0].card;
-  return { type: "Scaffold", ...c.immersive ? { immersive: true } : {}, ...sectionRoot(state, "home", !data && !failed || ask), body: { type: "Stack", key: "cine", children: [
-    ...first ? [img3("tvBackdrop", first.backdrop || first.poster, "", "16:9", { opacity: 0.22, focusSlot: "backdrop", positioned: FILL4 })] : [],
-    img3("tvBackShade", TV_BACK_SHADE, "", "16:9", { positioned: FILL4 }),
-    view
-  ] } };
-}
-
 // src/ui/tv.js
 var INFO_H = 240;
 var NAV_CLEAR = 64;
@@ -3723,11 +3810,7 @@ function focusDataOf(data, card4, withLogo = false) {
   };
 }
 function tvHomeView(ctx, data, { section: section2 = "home", kind } = {}) {
-  const state = ctx && ctx.state || {};
-  const car = section2 === "home" ? readCartelera() : null;
-  const ask = section2 === "home" && !state.carTried && !state.homeFailed && carteleraStale();
-  if (car) return carteleraTvView(ctx, car, data, { ask });
-  if (!data) return homeView(ctx, data, { section: section2, kind });
+  if (section2 === "home" || !data) return homeView(ctx, data, { section: section2, kind });
   const c = caps(ctx);
   const fd = c.focusDetails;
   const side = sp(48 + c.insets.left);
@@ -3772,7 +3855,7 @@ function tvHomeView(ctx, data, { section: section2 = "home", kind } = {}) {
     children: rows
   };
   const banner = importingRows(ctx && ctx.state, { compact: true }).map((b) => ({ ...b, positioned: { top: NAV_CLEAR, right: 48 + c.insets.right, width: "30%" } }));
-  return shell(ctx, { section: section2, body: [info2, list2, ...banner], back, root: sectionRoot(ctx && ctx.state, section2, ask), inset: false });
+  return shell(ctx, { section: section2, body: [info2, list2, ...banner], back, root: sectionRoot(ctx && ctx.state, section2), inset: false });
 }
 
 // src/ui/section.js
@@ -3838,8 +3921,7 @@ function sectionTree(ctx, data, section2) {
   if (section2 !== "home" && section2 !== "seen" && !KIND[section2] && !CAT_RE.test(section2)) section2 = "home";
   const build = () => section2 === "home" ? (ctx && ctx.device) === "tv" ? tvHomeView(ctx, data) : homeView(ctx, data) : section2 === "seen" ? seenView(ctx, data) : sectionView(ctx, data, section2);
   const state = ctx && ctx.state || {};
-  const inicio = section2 === "home";
-  if (!data || state.homeLoad || state.importing || state.updating || state.homeFailed || inicio && (readCartelera() || !state.carTried && carteleraStale())) return build();
+  if (section2 === "home" || !data || state.homeLoad || state.importing || state.updating || state.homeFailed) return build();
   const key = cacheKey(ctx, section2, data);
   const hit = cache.get(key);
   if (hit) return hit;
@@ -4673,10 +4755,19 @@ async function catalogView(c, settings) {
   if (settings || !(c.installed && c.installed[RESOLVER_REPO])) return standard().screen(c);
   const section2 = isSection((c.state || {}).section) ? c.state.section : "home";
   if (section2 === "menu") return menuView(c);
-  const data = readHome2();
   const st = c.state || {};
-  const stale = data && !st.homeLoad && !st.homeFailed && !st.importing && homeStale();
-  return sectionTree(stale ? { ...c, state: { ...st, homeLoad: true } } : c, data, section2);
+  try {
+    const data = readHome2();
+    const stale = data && !st.homeLoad && !st.homeFailed && !st.importing && homeStale();
+    return sectionTree(stale ? { ...c, state: { ...st, homeLoad: true } } : c, data, section2);
+  } catch (e) {
+    if (section2 !== "home") throw e;
+    try {
+      kino.log("Inicio failed: " + (e && (e.code || e.message) || e));
+    } catch {
+    }
+    return homeView({ ...c, state: { ...st, homeFailed: true } }, null);
+  }
 }
 async function navigate(ev, section2) {
   const state = ev && ev.state || {};
@@ -4684,7 +4775,7 @@ async function navigate(ev, section2) {
   const under = state.section === "menu" ? fromOf(state) : fromOf({ from: state.section });
   if (section2 === "explore") return route === "explore" ? { state: {} } : { route: { push: "explore" }, state: { ex: exState(state), section: under } };
   const from = under;
-  const out = { state: { section: section2, homeLoad: homeStale(), homeLogo: logosWanted(), homeFailed: false, ...section2 === "menu" ? { from } : {} } };
+  const out = { state: { section: section2, homeLoad: homeStale(), homeLogo: logosWanted(), homeFailed: false, ...section2 === "home" ? { carTried: false } : {}, ...section2 === "menu" ? { from } : {} } };
   return route ? { ...out, route: { pop: true } } : out;
 }
 async function screen(arg) {
@@ -4797,7 +4888,7 @@ var progressNow = () => {
   return s.total ? Math.min(1, s.cursor / s.total) : 0;
 };
 function ready(ev, extra = {}) {
-  return { state: { ...extra, ready: true, ...homeStale() ? { homeLoad: true } : {}, homeLogo: logosWanted() } };
+  return { state: { ...extra, ready: true, ...homeStale() ? { homeLoad: true } : {}, homeLogo: logosWanted(), homeFailed: false, carTried: false } };
 }
 async function screenEvent(ev) {
   const raw = ev && (ev.name != null ? ev.name : ev.event);
@@ -4963,7 +5054,7 @@ async function screenEvent(ev) {
         }
       }
       case HOME_RETRY:
-        return { state: { homeLoad: true, homeFailed: false, homeGen: nextHomeGen(ev && ev.state) } };
+        return { state: { homeLoad: true, homeFailed: false, carTried: false, homeGen: nextHomeGen(ev && ev.state) } };
       default:
         if (name === "nav" && typeof ev.value === "string") return screenEvent({ ...ev, name: "nav." + ev.value });
         if (navSection(name)) return navigate(ev, navSection(name));

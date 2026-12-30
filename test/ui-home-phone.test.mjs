@@ -5,7 +5,10 @@ import assert from "node:assert/strict";
 import { checkScreenTree, countNodes } from "../sdk/screen.mjs";
 import { heroSlides } from "../src/ui/hero.js";
 import { top10, moodTiles, moodsNode } from "../src/ui/rows.js";
-import { homeView, isHomeTick, homeTickEvent } from "../src/ui/home.js";
+import { homeView as view, isHomeTick, homeTickEvent } from "../src/ui/home.js";
+
+// The hero-and-rows layout is the sections' (Inicio is La cartelera: always-new-home.test.mjs), so it is drawn as one.
+const homeView = (c, d, o) => view(c, d, { section: "kind.m", ...o });
 
 const INSETS = { top: 37, bottom: 24, left: 8, right: 12 };
 const ctx = (on, state = {}) => ({ device: "phone", state, ...(on ? { caps: ["immersive", "focusDetails"], insets: INSETS } : {}) });
@@ -210,7 +213,7 @@ test("phone home through the plugin: open asks for the data, the timer loads it,
   assert.equal(state.homeLoad, true, "no data yet: the load is asked for");
   const wait = await draw(plugin, state);
   assert.ok([].concat(wait.every).some((e) => e.event === "homeTick" && e.ms === 1000), "the load timer (beside the catch-up's)");
-  assert.ok(nodes(wait).some((n) => n.key === "heroSkeleton"));
+  assert.ok(nodes(wait).some((n) => n.key === "carWaitPoster"), "the design's loading page");
   state = { ...state, ...(await plugin.screenEvent(ev("homeTick", state))).state };
   assert.equal(state.homeLoad, false);
   const tree = await draw(plugin, state);
@@ -219,10 +222,10 @@ test("phone home through the plugin: open asks for the data, the timer loads it,
   assert.deepEqual(r.dropped, []);
   console.log(`home phone (plugin): ${countNodes(r.tree)} nodes`);
   const all = nodes(tree);
-  assert.deepEqual(all.filter((n) => n.key && n.key.startsWith("watch-")).map((n) => n.key), ["watch-m1", "watch-m2", "watch-m3", "watch-m4", "watch-m5"]);
-  const col = all.find((n) => n.key === "homeRows");
-  assert.deepEqual(col.children.map((n) => n.key).filter((k) => k !== "home-pin").slice(0, 4), ["top10", "rail-home_4", "moods", "rail-home_5"]);
-  assert.ok(col.children.find((n) => n.key === "rail-home_4").items.every((i) => /^T\d+ · E\d+$/.test(i.badges[0])), "the latest episode as the badge");
+  assert.deepEqual(all.filter((n) => /^carWatch-/.test(n.key || "")).map((n) => n.key), ["carWatch-m1", "carWatch-m2", "carWatch-m3", "carWatch-m4", "carWatch-m5"]);
+  const order = all.find((n) => n.key === "home-scroll").items.map((n) => n.key);
+  assert.deepEqual(order.filter((k) => /^car(TopRow|-.*-row)$/.test(k)), ["carTopRow", "car-home_4-row", "car-home_5-row", "car-recent-row", "car-recentTv-row"]);
+  assert.ok(all.filter((n) => /^car-home_4-.*-bt$/.test(n.key || "")).every((n) => /^T\d+ · E\d+$/.test(n.text)), "the latest episode as the badge");
   state = { ...state, ...(await plugin.screenEvent(ev("nav.home", state))).state };
   assert.ok(!state.homeLoad, "the data in memory is not read again");
 });
@@ -234,9 +237,9 @@ test("phone home: with no curated rows the hero is the newest with a backdrop an
   const tree = await draw(plugin, state);
   assert.deepEqual(check(tree).dropped, []);
   const all = nodes(tree);
-  assert.equal(all.filter((n) => n.key && n.key.startsWith("watch-")).length, 5);
-  assert.ok(all.every((n) => n.key !== "top10"));
-  assert.ok(all.filter((n) => n.key && n.key.startsWith("slideTag-")).every((n) => n.text === "NUEVO"));
+  assert.equal(all.filter((n) => /^carWatch-/.test(n.key || "")).length, 5);
+  assert.ok(all.every((n) => n.key !== "carTopRow"));
+  assert.ok(all.filter((n) => /^carTag-/.test(n.key || "")).every((n) => n.text === "NUEVO"));
 });
 
 test("phone home: a failing load shows the retry; retry asks again; without caps it is the merged-bar layout", async () => {
@@ -257,13 +260,13 @@ test("home data: the languages of a title, its first genre and its languages rea
   const { plugin } = await setup(titles, [{ r: 1, ids: ["4", "1", "2", "3", "5", "6"] }]);
   let state = (await plugin.screenEvent(ev("open", {}))).state;
   state = { ...state, ...(await plugin.screenEvent(ev("homeTick", state))).state };
-  const all = nodes(await draw(plugin, state));
-  assert.equal(all.find((n) => n.key === "slideLangs-s4").text, "Latino · Castellano · Subtitulado");
-  assert.equal(all.find((n) => n.key === "slideLangs-s4").textEn, "Latin Spanish · Castilian · Subtitled");
-  assert.equal(all.find((n) => n.key === "slideLangs-m1").text, "Latino · Subtitulado", "in the fixed order, whatever the order of the record");
-  assert.ok(!all.some((n) => n.key === "slideLangs-m3"), "no languages known, no line");
-  assert.equal(all.find((n) => n.key === "slideSub-s4").text, "Serie · 2010 · Drama");
-  assert.deepEqual(all.find((n) => n.key === "watch-s4").onPressed.go.play.ref, "s:4", "a series: its own ref (Kino opens its page and offers the resume)");
+  // the TV's hero has the line; the phone's has the tag and the title only
+  const all = nodes(await plugin.screen({ ...ctx(true), device: "tv", state, installed, route: main }));
+  assert.equal(all.find((n) => n.key === "tvLine-s4").text, "Serie · 2010 · Drama · Latino · Castellano · Subtitulado");
+  assert.equal(all.find((n) => n.key === "tvLine-s4").textEn, "Series · 2010 · Drama · Latin Spanish · Castilian · Subtitled");
+  assert.equal(all.find((n) => n.key === "tvLine-m1").text, "Película · 2000 · Drama · Latino · Subtitulado", "in the fixed order, whatever the order of the record");
+  assert.equal(all.find((n) => n.key === "tvLine-m3").text, "Película · 2000 · Drama", "no languages known, none said");
+  assert.deepEqual(all.find((n) => n.key === "tvWatch-s4").onTap.go.play.ref, "s:4", "a series: its own ref (Kino opens its page and offers the resume)");
 });
 
 // ---- review follow-ups: depth, the timer, the data's freshness, the mosaic, the insets ----

@@ -166,19 +166,18 @@ test("hidden titles do not show", async () => {
   assert.equal(find(t, "carTopN-m101").alt, "1", "numbered again");
 });
 
-test("without the file Inicio is today's; the tick asks for it once, on the TV too (its screen: cartelera-tv.test.mjs)", async () => {
+test("without the file Inicio is the same design from the rows; the tick asks for it once, on the TV too", async () => {
   reset();
   const t = homeView(ctx(), home());
-  assert.ok(find(t, "menuPill") && !find(t, "carHero"));
+  assert.ok(find(t, "carHero") && !find(t, "menuPill"));
   assert.equal(t.every.event, "homeTick");
-  assert.ok(!homeView(ctx({ carTried: true }), home()).every);
-  assert.ok(sectionTree(ctx(), home(), "home").every, "asks");
-  assert.ok(!sectionTree(ctx({ carTried: true }), home(), "home").every, "asked: no timer");
-  const tvCtx = { ...ctx(), device: "tv" };
+  assert.equal(homeView(ctx({ carTried: true }), home()).every.event, "homeRetry", "asked and failed: again in a few minutes");
+  assert.equal(sectionTree(ctx(), home(), "home").every.event, "homeTick", "asks");
   clearTreeCache();
-  assert.ok(sectionTree(tvCtx, home(), "home").every, "the TV asks too");
+  assert.equal(sectionTree({ ...ctx(), device: "tv" }, home(), "home").every.event, "homeTick", "the TV asks too");
   file = full(); await ensureCartelera(); clearTreeCache();
-  assert.ok(find(sectionTree(ctx({ carTried: true }), home(), "home"), "carHero"));
+  const got = sectionTree(ctx({ carTried: true }), home(), "home");
+  assert.ok(find(got, "carDatesT") && !got.every);
   reset();
   const out = await screenEvent({ name: "homeTick", state: {} });
   assert.equal(out.state.carTried, true);

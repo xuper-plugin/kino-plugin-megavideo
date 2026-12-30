@@ -9,29 +9,29 @@ const mem = new Map();
 globalThis.kino = { storage: { get: (k) => (mem.has(k) ? mem.get(k) : null), set: (k, v) => mem.set(k, v) }, log() {} };
 const data = { at: 1, seenAt: 0, hidden: 0, genre: {}, fresh: [], rows: [] };
 const has = (t) => JSON.stringify(t).includes('"home-pin"');
-const firstRow = (t) => JSON.stringify(t).indexOf('"home-pin"') < JSON.stringify(t).indexOf('"importing"') || !JSON.stringify(t).includes('"importing"');
+const underImport = (t) => JSON.stringify(t).indexOf('"importing"') >= 0 && JSON.stringify(t).indexOf('"importing"') < JSON.stringify(t).indexOf('"home-pin"');
 
 test("pin card: phone shows it once at the top, TV never", () => {
   mem.clear();
-  const t = homeView({ device: "phone", state: {} }, data);
+  const t = homeView({ device: "phone", state: { carTried: true } }, data);
   assert.equal(JSON.stringify(t).split('"home-pin"').length - 1, 1);
-  assert.ok(firstRow(homeView({ device: "phone", state: { importing: true } }, data)));
-  assert.equal(has(homeView({ device: "tv", state: {} }, data)), false);
-  assert.equal(has(homeView({ device: "phone", state: {} }, data, { section: "kind.m" })), false);
+  assert.ok(underImport(homeView({ device: "phone", state: { carTried: true, importing: true } }, data)));
+  assert.equal(has(homeView({ device: "tv", state: { carTried: true } }, data)), false);
+  assert.equal(has(homeView({ device: "phone", state: { carTried: true } }, data, { section: "kind.m" })), false);
 });
 
 test("pin card: not while a homeTick is due or with no data yet (Kino would drop the shortcut of a tap queued behind it)", () => {
   mem.clear();
-  assert.equal(has(homeView({ device: "phone", state: { homeLoad: true } }, data)), false);
-  assert.equal(has(homeView({ device: "phone", state: { homeLogo: true } }, data)), false);
-  assert.equal(has(homeView({ device: "phone", state: {} }, null)), false);
-  assert.equal(has(homeView({ device: "phone", state: {} }, data)), true);
+  assert.equal(has(homeView({ device: "phone", state: { carTried: true, homeLoad: true } }, data)), false);
+  assert.equal(has(homeView({ device: "phone", state: { carTried: true, homeLogo: true } }, data)), false);
+  assert.equal(has(homeView({ device: "phone", state: { carTried: true } }, null)), false);
+  assert.equal(has(homeView({ device: "phone", state: { carTried: true } }, data)), true);
 });
 
 test("pinYes answers go.addShortcut and the card is gone next draw (cache cleared)", async () => {
   mem.clear();
   clearTreeCache();
-  const ctx = { device: "phone", state: {} };
+  const ctx = { device: "phone", state: { carTried: true } };
   assert.ok(has(sectionTree(ctx, data, "home")));
   const r = await screenEvent({ name: "pinYes", state: {} });
   assert.deepEqual(r, { state: { pinDone: 1 }, go: { addShortcut: true } });
@@ -42,7 +42,7 @@ test("pinYes answers go.addShortcut and the card is gone next draw (cache cleare
 test("pinNo answers a state patch without go and the card is gone", async () => {
   mem.clear();
   clearTreeCache();
-  const ctx = { device: "phone", state: {} };
+  const ctx = { device: "phone", state: { carTried: true } };
   assert.ok(has(sectionTree(ctx, data, "home")));
   const r = await screenEvent({ name: "pinNo", state: {} });
   assert.deepEqual(r, { state: { pinDone: 1 } });

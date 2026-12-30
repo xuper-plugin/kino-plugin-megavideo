@@ -194,7 +194,11 @@ data, with Kino's apiVersion 35 screen capabilities detected at run time.
   (Inicio · Películas · Series · Anime · Doramas · Explorar · Buscar · Más). Without the capabilities (an older Kino, or a build that
   lacks them) it degrades to one merged AppBar (arrow, wordmark, menu, Search, Ajustes), a static backdrop and no safe-area
   padding; nothing is unreachable. `searchScreen` opens Kino's search, which is not narrowed to MegaVideo.
-- **Home and sections** (`home.js`, `tv.js`, `section.js`, `rows.js`, `hero.js`): the hero carousel, Seguir viendo, Top 10 (giant
+- **Inicio is always "La cartelera"** (`cartelera.js`, `carteleraTv.js`): drawn from `cartelera.json.gz` (`scripts/gen-cartelera.mjs`,
+  release `catalog`), kept whatever its age until a good one replaces it. With no file, the same design is built from the home data's
+  rows (`carteleraFromRows`: the featured titles, the Top 10, the plain rows with their titles; no premieres by date). With neither:
+  its loading page, or one sentence and Retry. A failed file is asked for again on the next opening and every 3 minutes with it open.
+- **Sections** (`home.js`, `tv.js`, `section.js`, `rows.js`, `hero.js`): the hero carousel, Seguir viendo, Top 10 (giant
   numbers: small PNGs from `scripts/render-ui-art.mjs`), Nuevos capítulos, "¿Qué te provoca?", Estrenos and the rest. On the TV
   with `focusDetails` the backdrop, title, line and play button are slots Kino fills from the focused card's `focusData` (no call to
   the plugin). Menu (`menu.js`): every destination plus Ajustes, Back returns to where it was opened.
@@ -202,7 +206,7 @@ data, with Kino's apiVersion 35 screen capabilities detected at run time.
   (`ui1:home`, up to 900 000 characters; a copy that had to be cut is marked `partial` and read again after a restart). The data
   is read again when the catalog, the curated rows, the history, the hidden titles or the language change, or after 10 minutes.
 - **Limits and cache**: every tree has at most 600 nodes, 24 animated nodes and depth headroom of 2; `sectionTree` keeps the tree of
-  each (section, device, caps, data version) so a revisit is the same object.
+  each section but Inicio (device, caps, data version) so a revisit is the same object.
 - **Insets**: the rows clear side insets up to 48 dp (the top of Kino's spacing scale: a padding off it is dropped); the hero's text is
   positioned and clears any inset.
 - **Measured** (`test/ui-sections.test.mjs`, `test/ui-home-tv.test.mjs`, a 40 000-title catalog, Node): a `nav.*` event answers in under
