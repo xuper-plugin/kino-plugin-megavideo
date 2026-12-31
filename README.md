@@ -1,8 +1,8 @@
 # MegaVideo
 
 A [Kino](https://github.com/kinotvapp/kino-plugin-archive) plugin: movies and series from many sources in one catalog that
-updates itself, from this repository's [`catalog` release](../../releases/tag/catalog). Listed in Kino's plugin store. **Paid**: a one-time Ko-fi contribution unlocks it forever (see
-"Paywall"). It plays through
+updates itself, from this repository's [`catalog` release](../../releases/tag/catalog). Listed in Kino's plugin store. No payment is needed: support is
+voluntary (see "Welcome"). It plays through
 [Kino Resolver](https://github.com/xuper-plugin/kino-plugin-kino-resolver), which the plugin asks to install.
 
 ## The catalog (release `catalog`)
@@ -137,7 +137,7 @@ catalog keep using chunks. The last two bases and ~120 days of chunks stay publi
   7 days (`noCopy` in `kino.storage`, at most 500, cleared when it plays). That error carries
   `tried: [{ url, referer, state: "dead" | "failed" | "timeout" }]` (at most 12) for Kino to report.
 - **Only what TMDB knows**: a row (the curated ones too), home() and the hero show only titles with a TMDB or an IMDb id and a
-  poster, the rule of every Home famili makes; the next titles of the list take their place (a row reads 12 more than it shows).
+  poster, the rule of every prepared Home; the next titles of the list take their place (a row reads 12 more than it shows).
   Seguir viendo keeps whatever played.
 - **Lists** (`src/catalog/lists.js`): besides `recentM`, `recentS` and `genres`, sync keeps `buckets` (`{ key: [okIds,
   restIds] }`, each part newest first and cut to 150: a row never needs more, and "ver todo" of a genre inside a category
@@ -149,9 +149,9 @@ catalog keep using chunks. The last two bases and ~120 days of chunks stay publi
   count and a `titleGrid` of 60 per page that grows by scrolling. The lists are `facets` (kind, year and language buckets,
   600 ids per part) and `genres`, intersected; the titles are read to check every filter and sorted in memory (A-Z is a
   sort of what passed, not Kino's catalog order). It reaches the newest titles of each list, not the whole catalog.
-- **famili's Home** (`home-screen.json.gz` in the `catalog` release, plain gzip JSON, ~45 KB): the home data (`HomeData`, every
-  section's rows, the hero, the logos) of the whole catalog as a new install with no history reads it. famili makes it every 3 h
-  (`~/megavideo-home-publish.sh`, systemd user `megavideo-home.timer`): `scripts/gen-home.mjs` runs this plugin's own import and
+- **The prepared Home** (`home-screen.json.gz` in the `catalog` release, plain gzip JSON, ~45 KB): the home data (`HomeData`, every
+  section's rows, the hero, the logos) of the whole catalog as a new install with no history reads it. The author's server
+  makes it every 3 h: `scripts/gen-home.mjs` runs this plugin's own import and
   `loadHome` through the kit's kino, so it is always what the phone would draw. A phone with no home data (a new install, or a
   catalog that went away) downloads it first (`fetchPreHome`, 8 s) and keeps it marked `pre`: `setupStatus` is ready with it,
   the screen opens on its rows at once, and the catch-up timer imports the whole base behind them ("Importando catálogo… N %").
@@ -222,15 +222,13 @@ background (20 s, no screen), so it answers only from what is stored, with no ne
 (a series' subtitle is its episode, "T2 · E5" / "S2 · E5"); else the curated row 4 (Nuevos capítulos), else row 1 (Tendencias); at most 6
 titles, none hidden on this phone, each `{ title, subtitle?, image?, ref, kind, id }` (a series' ref is `s:<id>`). The picture is
 offered only on a host the manifest declares (`image.tmdb.org`, the posters' CDN); a poster on another host goes without picture.
-**It is not active yet**: the capability is not in `kino-plugin.json` until the SDK copy knows `homeWidget` (it ships with Kino 0.9.94); then
-it is added to `capabilities` and the widget starts to be fed.
+It needs Kino 0.9.94 or later.
 
 ## Welcome (`src/paywall.js`)
 
 Support is voluntary (owner's decision, 2026-12-02). The first time, the screen shows an invitation to support the server
 on Ko-fi or Cafecito, and "Ingresar ahora" lets the person in with no payment and no check (it stores `supporter` in
-`kino.storage`). Until then `home`, `search` and `resolve` stay closed, so everyone sees the invitation once.
-`https://flow.xkplugins.site` still receives the Ko-fi notices at `/kofi`; the plugin no longer calls it.
+`kino.storage`). Only the plugin's own screen waits behind it: Kino's Home, search and playback work from the start.
 **MegaVideo stays signed with the xuper-plugin author key** (`E04E-EA25-1A34-290E`), or Kino refuses its updates.
 
 ## Develop

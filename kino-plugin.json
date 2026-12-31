@@ -7,7 +7,7 @@
   "entry": "plugin.js",
   "icon": "icon.png",
   "screenshots": ["previews/1.jpg", "previews/2.jpg", "previews/3.jpg", "previews/4.jpg"],
-  "description": "Películas y series de muchas fuentes en un solo catálogo que se actualiza solo. En preparación.",
+  "description": "Películas y series de muchas fuentes en un solo catálogo que se actualiza solo.",
   "author": "xuper-plugin",
   "discoverable": true,
   "categories": [
