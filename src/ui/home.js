@@ -5,25 +5,9 @@ import { caps } from "./caps.js";
 import { shell, snap, sp } from "./shell.js";
 import { heroSlides, heroView, heroSkeleton } from "./hero.js";
 import { homeRows } from "./rows.js";
-import { LOGO, LOGO_ASPECT } from "../logo.js";
 import { readCartelera, carteleraStale } from "../data/cartelera.js";
 import { carteleraBody, carteleraFromRows } from "./cartelera.js";
 import { carteleraTvView } from "./carteleraTv.js";
-
-export const PIN_YES = "pinYes";
-export const PIN_NO = "pinNo";
-/** Once, on a phone: invite the person to pin MegaVideo to Android's home screen (Kino's go.addShortcut; the launcher confirms). */
-export const askPin = (ctx) => !(ctx && ctx.device === "tv") && !homeBusy(ctx) && (() => { try { return !kino.storage.get("pin1"); } catch { return false; } })();
-// Kino runs one call at a time and drops a go.addShortcut answered more than 5 s after the tap: the card waits until no homeTick is
-// due (the home's load or its TMDB logos), so an "Agregar" never queues behind one.
-const homeBusy = (ctx) => { const s = (ctx && ctx.state) || {}; return !!(s.homeLoad || s.homeLogo); };
-/** The invite, one row on Inicio: the icon, a line, Add and a cross (flat on purpose: Kino's node depth limit). */
-const pinRow = () => ({ type: "Row", key: "home-pin", background: "surface", radius: "large", padding: { top: 8, bottom: 8, start: 12, end: 4 }, gap: 8, crossAxisAlignment: "center", children: [
-  { type: "Image", key: "home-pin-av", url: LOGO, aspect: LOGO_ASPECT, fit: "contain", h: 32, radius: "medium", alt: "", altEn: "" },
-  { type: "Text", key: "home-pin-h", style: "p", bold: true, flex: 1, maxLines: 2, text: "Ponla en tu pantalla de inicio", textEn: "Put it on your home screen" },
-  { type: "TextButton", key: "home-pin-yes", labelText: "Agregar", labelTextEn: "Add", onPressed: { event: PIN_YES } },
-  { type: "IconButton", key: "home-pin-no", icon: "close", labelText: "Ahora no", labelTextEn: "Not now", onPressed: { event: PIN_NO } },
-] });
 
 export const HOME_TICK = "homeTick"; // the timer event that loads the data (a state flag `homeLoad` keeps it running)
 export const HOME_RETRY = "homeRetry";
@@ -109,7 +93,7 @@ function inicioView(ctx, data, useFile) {
   const failed = !data && state.homeFailed === true;
   const root = inicioRoot(state, (!data && !failed) || ask);
   if (ctx && ctx.device === "tv") return carteleraTvView(ctx, car, data, { root });
-  const notes = [...importingRows(state, { slim: true }), ...(data && askPin(ctx) && !ask ? [pinRow()] : [])];
+  const notes = importingRows(state, { slim: true });
   const tail = data ? [] : failed ? [{ type: "MaterialBanner", key: "loadFailed", role: "error", text: "No pudimos cargar el catálogo.", textEn: "We could not load the catalog.",
     action: { label: "Reintentar", labelEn: "Retry", onTap: HOME_RETRY } }] : [railSkeleton(1)];
   return shell(ctx, { section: "home", body: carteleraBody(ctx, car, data, { notes, tail, failed }), root, inset: false, bare: true });

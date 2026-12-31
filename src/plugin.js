@@ -11,7 +11,7 @@
 //        browse:genre:c:<Category>:<name>) still answer
 // Docs: https://kinotvapp.github.io/kino-plugins/
 
-import { ensureFresh, step, status, markRefreshDue, requestReinstall, hostScores } from "./catalog/sync.js";
+import { ensureFresh, step, status, importAhead, partsLeft, markRefreshDue, requestReinstall, hostScores } from "./catalog/sync.js";
 import { FILE_TIMEOUT_MS } from "./catalog/release.js";
 import { ensureTitle } from "./catalog/titlefile.js";
 import { CATS, kindKey, merge } from "./catalog/lists.js";
@@ -26,8 +26,9 @@ import { supportNode, RESOLVER_REPO } from "./std/view.js";
 import { LOGO, LOGO_ASPECT } from "./logo.js";
 import { caps } from "./ui/caps.js";
 import { navSection, isSection } from "./ui/shell.js";
-import { HOME_TICK, HOME_RETRY, FILE_RETRY, PIN_YES, PIN_NO, isHomeTick, nextHomeGen, homeView } from "./ui/home.js";
-import { sectionTree, clearTreeCache } from "./ui/section.js";
+import { HOME_TICK, HOME_RETRY, FILE_RETRY, isHomeTick, nextHomeGen, homeView } from "./ui/home.js";
+import { offerPin, withPin } from "./ui/pin.js";
+import { sectionTree } from "./ui/section.js";
 import { menuView, fromOf } from "./ui/menu.js";
 import { ensureCartelera, carteleraStale, readCartelera, carteleraRows } from "./data/cartelera.js";
 import { readHome, loadHome, homeStale, fetchPreHome, preItem, learnLogos, logosWanted } from "./data/home.js";
@@ -144,9 +145,10 @@ export async function homeStep(now = Date.now()) {
 }
 
 export async function home() {
-  // No welcome gate: Kino's Home has the titles from the install on. With no catalog yet they come from La cartelera's small file
-  // (the big first download waits for the person to open the plugin).
+  // No welcome gate: Kino's Home has the titles from the install on. With no catalog yet they come from La cartelera's small file,
+  // and the catalog starts coming in behind the answer.
   if (!status().ready) {
+    importAhead();
     const d = carteleraStale() ? await ensureCartelera() : readCartelera();
     const rows = carteleraRows(d, hiddenSet(), isEs());
     if (rows.length) return rows.slice(0, MAX_HOME_ROWS);
@@ -585,6 +587,7 @@ const EVENT_MS = 17000; // an event's work ends by this long after it starts (Ki
 const CHAIN_MS = 1500; // a gate step this quick (a download) is followed by another in the same event
 const RETRY_MAX = 30; // ticks a failing import waits at most before it tries again (backoff: 1, 2, 4... ticks)
 const IMPORT_POLL_MS = 100; // how often a catch-up step looks at Kino's import while it waits for it
+const WELCOME_BUDGET_MS = 500; // the welcome's: a tap on Ingresar waits behind it, and Kino goes on with the part by itself
 const CATCHUP_BUDGET_MS = 3000; // a catch-up step's own budget: the person's taps wait behind it on the screen's worker
 
 let std = null;
@@ -692,7 +695,8 @@ export async function screen(arg) {
   const device = c.device || "phone";
   const state = c.state || {};
   const settings = c.route && c.route.name === "settings";
-  if (!settings && !isSupporter()) return paywallView(c);
+  // the first import goes on while the person reads the welcome
+  if (!settings && !isSupporter()) return partsLeft() && !state.aheadDone ? { ...paywallView(c), every: { ms: 1000, event: "ahead", ...(caps(c).steadyTimers ? { steady: true } : {}) } } : paywallView(c);
   // Once the resolver is there, the catalog has to be prepared before anything can be listed.
   if (c.installed && c.installed[RESOLVER_REPO] && !settings) {
     if (state.syncing) return gateView(state, device, "syncing", caps(c).steadyTimers);
@@ -702,7 +706,7 @@ export async function screen(arg) {
   const drawn = inExplore ? await exView(c) : await catalogView(c, settings);
   // Telegram (owner's switch, src/telegram.js): the floating button and the welcome pop-up on the home section only
   const onHome = !inExplore && !settings && !!(c.installed && c.installed[RESOLVER_REPO]) && (isSection(state.section) ? state.section : "home") === "home";
-  const tree = onHome ? tgDecorate(drawn, c) : drawn;
+  const tree = onHome ? withPin(tgDecorate(drawn, c), state) : drawn;
   // A usable catalog with changes still to apply: the rows are on show and a timer applies them, one step at a time. It runs on
   // Explorar and Settings too: the import must not pause there.
   if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && tree && typeof tree === "object") {
@@ -804,17 +808,14 @@ export async function screenEvent(ev) {
       case "pwKofi":
       case "pwCafecito": // voluntary support: the site opens through Kino's link sheet
         return { go: { url: { href: name === "pwKofi" ? KOFI : CAFECITO, title: "MegaVideo" } } };
+      case "ahead": // the welcome's timer, Kino's parts only (a tap on Ingresar waits behind a tick): it ends with them, or with a failure
+        try { await step({ partsOnly: true, budgetMs: WELCOME_BUDGET_MS, pollMs: IMPORT_POLL_MS, deadline: Date.now() + EVENT_MS }); } catch { return { state: { aheadDone: 1 } }; }
+        return partsLeft() ? null : { state: { aheadDone: 1 } };
       case "pwEnter": // no payment required (owner's decision, 2026-12-02): the welcome is only an invitation
         if (!isSupporter()) enter();
         return screenEvent({ ...ev, name: "open", tgAfterPaywall: true }); // the Telegram welcome waits for a later opening
       case "tgJoin": // the Telegram welcome's picture or Join
         return tgHandle(ev);
-      case PIN_YES:
-      case PIN_NO: { // the "add MegaVideo to your home screen" card (home, phone): asked once; Add pins Kino's launcher shortcut
-        try { kino.storage.set("pin1", "1"); } catch { /* no storage: the card stays */ }
-        clearTreeCache();
-        return name === PIN_YES ? { state: { pinDone: 1 }, go: { addShortcut: true } } : { state: { pinDone: 1 } }; // a changed state redraws without the card
-      }
       case "searchWait": {
         const s = status();
         const pct = Math.min(99, s.total ? Math.floor((s.cursor / s.total) * 100) : 0);
@@ -829,7 +830,9 @@ export async function screenEvent(ev) {
           : ready(ev, { syncing: false, catchUp: true, ...importFlags() });
         // The owner's Telegram switch (the home's floating button). The welcome is drawn in place of the home (tgDecorate) and marked seen only
         // on a tap, so it may come on any plain opening once the paywall is passed, never in the one that just passed it.
-        return tgOpen(opened, ev, { id: "megavideo", allowWelcome: !ev.tgAfterPaywall && tgPlainHome(ev) });
+        const plain = !ev.tgAfterPaywall && tgPlainHome(ev);
+        const out = await tgOpen(opened, ev, { id: "megavideo", allowWelcome: plain });
+        return plain ? offerPin(out, ev) : out;
       }
       case "refreshCatalog": // the Reload button: the person picks what it does
         if (!status().usable) return { toast: { text: "El catálogo todavía se está preparando.", textEn: "The catalog is still being prepared.", role: "info" } };

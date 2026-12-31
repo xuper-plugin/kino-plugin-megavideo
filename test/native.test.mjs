@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { step, status } from "../src/catalog/sync.js";
 import { buildLists } from "../src/catalog/lists.js";
+import { home, screen, screenEvent } from "../src/plugin.js";
 import { ROUTER, RAW, REL, release } from "./helpers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -273,7 +274,7 @@ test("the label follows Kino's phase; an unknown state is never taken as done", 
   assert.equal((await step(OPTS)).label, "Importando parte 1 de 2");
   const b = setup({ script: { "v3-b0": ["queued"] } });
   await step(OPTS); await step(OPTS);
-  assert.deepEqual([b.kino.storage.get("importPart"), b.kino.storage.get("importFirst"), status().cursor], ["0", null, 0], "part 1 is not in");
+  assert.deepEqual([b.kino.storage.get("importPart"), b.kino.storage.get("importEarly"), status().cursor], ["0", null, 0], "part 1 is not in");
   assert.equal(await b.kino.catalog.count(), 0);
 });
 
@@ -308,7 +309,7 @@ test("a first install: part 1 is asked before the lists, its percentage shows be
   await until();
   assert.deepEqual(names(starts), ["v3-b0", "v3-b1", "v3-c1"], "each file is imported once");
   assert.equal(await kino.catalog.count(), 5);
-  assert.equal(kino.storage.get("importFirst"), null);
+  assert.equal(kino.storage.get("importEarly"), null);
 });
 
 test("a base that is cut again after part 1 starts over: the part that came in for the old one does not count", async () => {
@@ -321,4 +322,65 @@ test("a base that is cut again after part 1 starts over: the part that came in f
   assert.equal(names(starts).filter((x) => x === "v3-b0").length, 2);
   assert.equal(await kino.catalog.count(), 5);
   assert.equal(kino.storage.get("seq"), "15");
+});
+
+// ---- ahead of the person ----
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const cursorAt = async (n) => { for (let i = 0; i < 200 && status().cursor < n; i++) await wait(20); return status().cursor; };
+
+test("Kino's own call at the install answers at once; behind it a part comes in, the next one starts and the lists wait for the person", async () => {
+  const { kino, starts, rel } = setup();
+  kino.appVersion = "1.3.0";
+  await home();
+  assert.equal(status().cursor, 0, "the answer does not wait for the import");
+  assert.equal(await cursorAt(3), 3);
+  await wait(200);
+  assert.deepEqual([names(starts), status().cursor], [["v3-b0", "v3-b1"], 3], "one short step: whoever opens the plugin waits behind it");
+  await home(); // Kino starts again and the person has not opened it: the next part
+  assert.equal(await cursorAt(5), 5);
+  await home();
+  await wait(100);
+  assert.deepEqual(names(starts), ["v3-b0", "v3-b1"], "nothing left to do ahead");
+  assert.equal(rel.fetches[rel.v3.lists.name] || 0, 0, "opening the lists is heavy work for a slow TV");
+  assert.deepEqual([status().ready, status().usable], [false, false]);
+  await until();
+  assert.deepEqual(names(starts), ["v3-b0", "v3-b1", "v3-c1"], "each file is imported once");
+  assert.deepEqual([await kino.catalog.count(), status().ready, kino.storage.get("importEarly")], [5, true, null]);
+});
+
+test("a cut in the middle goes on from the last part in", async () => {
+  const { starts, kino } = setup();
+  await step({ ...OPTS, partsOnly: true, waitMs: 5 });
+  assert.equal(status().cursor, 3);
+  await until();
+  assert.deepEqual(names(starts), ["v3-b0", "v3-b1", "v3-c1"]);
+  assert.equal(await kino.catalog.count(), 5);
+});
+
+test("a Kino that would hold the answer until the import ends (before 1.1.2), or that imports nothing itself, is left alone", async () => {
+  for (const [appVersion, native] of [["1.1.1", true], ["1.3.0", false]]) {
+    const { kino, starts } = setup({ native });
+    kino.appVersion = appVersion;
+    await home();
+    await wait(200);
+    assert.deepEqual([starts.length, status().importing], [0, false]);
+  }
+});
+
+test("the parts go on coming in while the person reads the welcome; the timer ends with them, or with a failure", async () => {
+  globalThis.__realSupporter = true;
+  try {
+    const { rel } = setup();
+    assert.equal((await screen({ state: {} })).every.event, "ahead");
+    let r = null;
+    for (let i = 0; i < 20 && !r; i++) r = await screenEvent({ name: "ahead", state: {} });
+    assert.deepEqual(r, { state: { aheadDone: 1 } });
+    assert.deepEqual([status().cursor, rel.fetches[rel.v3.lists.name] || 0], [5, 0]);
+    assert.equal((await screen({ state: {} })).every, undefined);
+    setup();
+    globalThis.kino = { ...globalThis.kino, fetch: async () => { throw Object.assign(new Error("offline"), { code: "network" }); } };
+    assert.deepEqual(await screenEvent({ name: "ahead", state: {} }), { state: { aheadDone: 1 } });
+    assert.equal((await screen({ state: { aheadDone: 1 } })).every, undefined);
+  } finally { delete globalThis.__realSupporter; }
 });

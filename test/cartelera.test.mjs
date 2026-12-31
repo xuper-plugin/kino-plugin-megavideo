@@ -105,7 +105,7 @@ test("the screen's order, within the limits with everything full", async () => {
   const t = homeView(ctx(state), home());
   assert.deepEqual(order(t), ["carHero", "carNotes", "carSeen", "carTopT", "carTopRow", "carDatesT", "carPills", "carDate-row",
     ...ROWS.flatMap((id) => ["carRowT-" + id, `car-${id}-row`]), "homeRows", "homeEnd"]);
-  assert.deepEqual(find(t, "carNotes").children.map((n) => n.key), ["importing", "home-pin"]);
+  assert.deepEqual(find(t, "carNotes").children.map((n) => n.key), ["importing"]);
   assert.equal(find(t, "importingText").text, "Descargando catálogo… 23 %");
   // the categories that no row of the file already is: not Anime (1) nor Doramas (2)
   assert.deepEqual(find(t, "homeRows").children.map((n) => n.key), ["moods", "rail-cat_3", "rail-cat_4", "rail-cat_5"]);

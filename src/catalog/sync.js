@@ -19,7 +19,7 @@
 //   listsV                    the lists' format the catalog was made with (LISTS_V)
 //   importBase, importPart,   the base import in flight: its id and its files' hashes, how many of its files are in (the `lists`
 //   importTotal               first, then each part), and how many titles the whole base has (for the progress)
-//   importFirst               the hash of part 1 when Kino brought it in before the lists (firstPart), until the import ends
+//   importEarly               how many parts Kino brought in before the lists (earlyParts), until the import ends
 //   importCursor              the record of the file being applied (by the JS path) that the next step goes on from: "<sha>:<n>"
 //   importJob, importFail     the Kino import job in flight {job, sha}; the last failure {sha, n, until} (retry backoff, and the host to try next)
 //   wipe                      "Recargar todo" was asked: the next base starts from an empty catalog (cleared once its first file is in hand)
@@ -51,7 +51,8 @@
 // an empty catalog. Before the new lists are written, the titles the old lists name and the new ones do not lose their `t:` and key
 // pages (dropGone); their v:/e: blocks stay (nothing reads them without a `t:`).
 //
-// Who runs the steps: Kino's setup (setupRun) and the screen (the gate's ticks, then the catch-up timer behind the rows).
+// Who runs the steps: Kino's setup (setupRun) and the screen (the welcome's timer, the gate's ticks, then the catch-up timer behind the
+// rows); before the person opens the plugin, importAhead behind one of Kino's own calls.
 // This plugin declares no job (kino.catalog is writable from a job since Kino 0.9.95, but it has none): besides the screen and setup, Kino's Home call
 // (home(), homeStep in plugin.js) applies a short step at most once a minute; a chunk published while all of them are idle is applied the next time
 // the screen is open (its catch-up) or setup runs; resolve only marks the index read as due.
@@ -61,7 +62,7 @@ import { cleanHome, cleanLogos, applyRows } from "./lists.js";
 
 export const K = {
   schema: "schema", baseId: "baseId", seq: "seq", index: "index", nextRead: "nextRead",
-  importBase: "importBase", importPart: "importPart", importCursor: "importCursor", importTotal: "importTotal", first: "importFirst",
+  importBase: "importBase", importPart: "importPart", importCursor: "importCursor", importTotal: "importTotal", early: "importEarly",
   stash: "stash", recentM: "recentM", recentS: "recentS", genres: "genres", titles: "titles",
   refreshDue: "refreshDue", noSpace: "noSpace", buckets: "buckets", cats: "cats", facets: "facets", gnames: "gnames", listsV: "listsV", home: "home", homeTry: "homeTry",
   job: "importJob", jobFail: "importFail", wipe: "wipe", migrated: "migrated",
@@ -349,9 +350,9 @@ async function openKept(file, o) {
 const baseKey = (ix) => `3/${ix.base.id}:${[ix.lists, ...ix.base.parts].map((p) => String((p && p.sha256) || "").slice(0, 8)).join(".")}`;
 const ownKey = (k) => typeof k === "string" && k.startsWith("3/");
 
-/** How many parts of the base are in: part 1 may be before the lists. */
-const partsIn = (parts) => Math.max(firstIn(parts) ? 1 : 0, int(sGet(K.importPart)) - 1);
-const firstIn = (parts) => !!parts[0] && sGet(K.first) === parts[0].sha256;
+/** How many parts of the base are in: some may be before the lists. */
+const partsIn = () => Math.max(early(), int(sGet(K.importPart)) - 1);
+const early = () => int(sGet(K.early));
 const titlesIn = (parts, upto) => parts.slice(0, upto).reduce((n, p) => n + int(p && p.titles), 0);
 
 async function needsBase(ix) {
@@ -385,7 +386,7 @@ async function startBase(ix, empty) {
   if (!((held && held.sha === ix.lists.sha256) || (st && st.sha === ix.lists.sha256))) dropStash();
   sDel(K.importCursor);
   sDel(K.job);
-  sDel(K.first);
+  sDel(K.early);
   sSet(K.importPart, 0);
   sSet(K.importTotal, titlesIn(ix.base.parts, ix.base.parts.length));
   sSet(K.importBase, baseKey(ix));
@@ -396,7 +397,7 @@ function finishBase(ix) {
   sSet(K.baseId, ix.base.id);
   sSet(K.listsV, LISTS_V);
   sSet(K.schema, ix.schema);
-  for (const k of [K.importBase, K.importPart, K.importCursor, K.importTotal, K.first, K.wipe]) sDel(k);
+  for (const k of [K.importBase, K.importPart, K.importCursor, K.importTotal, K.early, K.wipe]) sDel(k);
   dropStash();
 }
 
@@ -578,11 +579,11 @@ async function listsRun(file, o) {
 function progress(ix, o) {
   if (sGet(K.importBase) == null) return chunksStatus(ix);
   const parts = ix.base.parts, n = int(sGet(K.importPart)), total = int(sGet(K.importTotal));
-  const p = Math.min(Math.max(1, n), parts.length);
+  const p = Math.min(Math.max(1, n, early() + 1), parts.length);
   // the part at the cursor counts by how much of it this plugin has written (Kino's own import tells no more than its phase)
-  const done = Math.min(total, titlesIn(parts, partsIn(parts)) + Math.floor((o.frac || 0) * int(parts[p - 1] && parts[p - 1].titles)));
+  const done = Math.min(total, titlesIn(parts, partsIn()) + Math.floor((o.frac || 0) * int(parts[p - 1] && parts[p - 1].titles)));
   const working = o.phase && o.phase !== "download"; // verify, decrypt, inflate, write: the file is in hand
-  const label = n === 0 && (!nativeOn() || firstIn(parts)) ? say("Preparando el catálogo", "Preparing the catalog")
+  const label = n === 0 && (!nativeOn() || (early() && !o.partsOnly)) ? say("Preparando el catálogo", "Preparing the catalog")
     : working && nativeOn() ? say(`Importando parte ${p} de ${parts.length}`, `Importing part ${p} of ${parts.length}`)
       : working ? say(`Importando el catálogo: ${done} de ${total} títulos`, `Importing the catalog: ${done} of ${total} titles`)
         : say(`Descargando parte ${p} de ${parts.length}`, `Downloading part ${p} of ${parts.length}`);
@@ -592,19 +593,22 @@ function progress(ix, o) {
 /**
  * With Kino's import, part 1 goes before the lists: the percentage moves about a second after the opening, and Kino brings part 2 in while
  * this plugin opens the lists (its own work: seconds on a slow TV, with the bar at 0 % all along). True when the lists' turn has come.
+ * `o.partsOnly`: nobody waits for the rows yet, so every part goes in and the lists are left for later.
  */
-async function firstPart(parts, o) {
-  if (!nativeOn() || !parts.length || firstIn(parts)) return true;
-  if ((await nativeRun(parts[0], o)) == null) return false;
-  sSet(K.first, parts[0].sha256);
-  if (parts[1]) try { await startImport(parts[1]); } catch { /* asked again in its turn, with the retries */ }
+async function earlyParts(parts, o) {
+  if (!nativeOn()) return true;
+  const n = early();
+  if (n >= (o.partsOnly ? parts.length : 1)) return !o.partsOnly;
+  if ((await nativeRun(parts[n], o)) == null) return false;
+  sSet(K.early, n + 1);
+  if (parts[n + 1]) try { await startImport(parts[n + 1]); } catch { /* asked again in its turn, with the retries */ }
   return false; // the step ends here, so the screen says so
 }
 
 /**
  * One step: the base file or chunk at the cursor, started or polled; a finished one is applied (a chunk's summary to the lists)
  * and the next one is started in the same step while there is time. A new install goes `lists`, then the parts, then the chunks
- * (with Kino's import, part 1 before the lists: firstPart).
+ * (with Kino's import, part 1 before the lists: earlyParts).
  */
 async function fileStep(ix, o) {
   const parts = ix.base.parts;
@@ -615,12 +619,12 @@ async function fileStep(ix, o) {
     const file = base ? (n === 0 ? ix.lists : parts[n - 1]) : pending(ix)[0];
     if (!file) { if (base) finishBase(ix); return chunksStatus(ix); }
     o.phase = undefined;
-    if (base && n === 0 && !(await firstPart(parts, o))) return progress(ix, o);
+    if (base && n === 0 && !(await earlyParts(parts, o))) return progress(ix, o);
     const summary = await (base && n === 0 ? listsRun : run)(file, o);
     if (summary == null) return progress(ix, o);
     o.phase = undefined; // the next file starts from its download
     if (base) {
-      const at = n === 0 && firstIn(parts) ? 1 : n; // the last file in, counting a part 1 that came before the lists
+      const at = n === 0 ? early() : n; // the last file in, counting the parts that came before the lists
       sSet(K.importPart, at + 1);
       if (at >= parts.length) finishBase(ix);
     }
@@ -661,7 +665,7 @@ function chunksStatus(ix) {
  * (404) or is not the one named (bad_hash) on every host also marks the index owed (refreshDue). A download that only
  * failed (offline, timeout, a server error) keeps the index: what is already kept is still applied offline.
  * A step refused for low free space throws `no_space` (status().noSpace until a step works again).
- * @param {{key?:string, batch?:number, batches?:number, budgetMs?:number, indexTried?:boolean, deadline?:number, waitMs?:number, pollMs?:number, backoffMs?:number}} [opts] pollMs: the screen's tick: waits up to POLL_HOLD_MS for Kino's import, looking every pollMs; waitMs: setup's loop (no timer behind it) polls Kino's import every waitMs inside the step; backoffMs: first retry wait of a failed import (5 s). key: hex AES key
+ * @param {{key?:string, batch?:number, batches?:number, budgetMs?:number, indexTried?:boolean, deadline?:number, waitMs?:number, pollMs?:number, backoffMs?:number, partsOnly?:boolean}} [opts] partsOnly: before the person asks for the rows (importAhead): Kino's parts and never the lists; pollMs: the screen's tick: waits up to POLL_HOLD_MS for Kino's import, looking every pollMs; waitMs: setup's loop (no timer behind it) polls Kino's import every waitMs inside the step; backoffMs: first retry wait of a failed import (5 s). key: hex AES key
  *   (tests); batch (≤ 500 records per upsert call) and batches (calls per step) bound the step, besides its time budget;
  *   budgetMs: a shorter budget than the usual 10 s (the screen's catch-up asks 3 s, so the person's taps never wait long);
  *   indexTried: the caller has just tried the index (ensureFresh), so this step never reads it again (one read per tick).
@@ -691,6 +695,7 @@ export async function step(opts = {}) {
     o.backoff = int(opts.backoffMs ?? BACKOFF_MS);
     o.waitMs = int(opts.waitMs);
     o.pollMs = int(opts.pollMs);
+    o.partsOnly = !!opts.partsOnly;
     let r = null;
     // a "Recargar todo" asked in the middle of an import over a catalog starts it again, now empty
     if (importing != null ? importing !== baseKey(ix) || (sGet(K.wipe) != null && sGet(K.seq) != null) : await needsBase(ix)) {
@@ -738,11 +743,36 @@ export function status() {
     total = int(sGet(K.importTotal));
     const ix = storedIndex();
     const parts = ix && baseKey(ix) === importBase ? ix.base.parts : [];
-    cursor = Math.min(total, titlesIn(parts, partsIn(parts)));
+    cursor = Math.min(total, titlesIn(parts, partsIn()));
   }
   // usable: the rows can be drawn. With a catalog on hand: its lists are of this plugin's format, or the new lists and part 1 are in;
   // without one: the lists and part 1 of this plugin's own import are in (the half lists of an older plugin's cut import never count).
   const stale = have && sGet(K.listsV) !== String(LISTS_V);
   const usable = have ? !stale || (importing && n >= 2) : importing && ownKey(importBase) && n >= 2;
   return { ready: have, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null, usable, inPlace: importing && have };
+}
+
+// ---- ahead of the person ----
+
+const AHEAD_MS = 1500; // short: whoever opens the plugin waits behind this (measured on a Redmi: 6 s of spinner when it ran for 10)
+const AHEAD_INDEX_MS = 3000;
+
+/** The parts of a first import are still coming in: what may go on before the person asks for the rows. */
+export function partsLeft() {
+  const s = status();
+  return !s.ready && nativeOn() && (!s.importing || s.cursor < s.total);
+}
+
+/**
+ * The first import, before the person opens the plugin: the call that asks (one of Kino's own, at the install and at each start)
+ * answers at once, and one short step goes on behind it: a part is in and Kino is already bringing the next one in by itself. Never the
+ * lists, which are this plugin's own work (seconds on a slow TV). Never throws.
+ */
+export function importAhead() {
+  // Kino answers as soon as the export does since 1.1.2; an older one would hold the answer until this ended
+  if (!partsLeft() || !(String(kino.appVersion) >= "1.1.2")) return;
+  (async () => {
+    if (!storedIndex() && !(await ensureFresh({ timeoutMs: AHEAD_INDEX_MS, home: false }))) return;
+    await step({ partsOnly: true, waitMs: 100, budgetMs: AHEAD_MS, indexTried: true });
+  })().catch((e) => { try { kino.log("import ahead failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ } });
 }

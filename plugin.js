@@ -321,7 +321,7 @@ var K = {
   importPart: "importPart",
   importCursor: "importCursor",
   importTotal: "importTotal",
-  first: "importFirst",
+  early: "importEarly",
   stash: "stash",
   recentM: "recentM",
   recentS: "recentS",
@@ -575,8 +575,8 @@ async function openKept(file, o) {
 }
 var baseKey = (ix) => `3/${ix.base.id}:${[ix.lists, ...ix.base.parts].map((p) => String(p && p.sha256 || "").slice(0, 8)).join(".")}`;
 var ownKey = (k) => typeof k === "string" && k.startsWith("3/");
-var partsIn = (parts) => Math.max(firstIn(parts) ? 1 : 0, int(sGet(K.importPart)) - 1);
-var firstIn = (parts) => !!parts[0] && sGet(K.first) === parts[0].sha256;
+var partsIn = () => Math.max(early(), int(sGet(K.importPart)) - 1);
+var early = () => int(sGet(K.early));
 var titlesIn = (parts, upto) => parts.slice(0, upto).reduce((n, p) => n + int(p && p.titles), 0);
 async function needsBase(ix) {
   const seq = sGet(K.seq);
@@ -599,7 +599,7 @@ async function startBase(ix, empty) {
   if (!(held && held.sha === ix.lists.sha256 || st && st.sha === ix.lists.sha256)) dropStash();
   sDel(K.importCursor);
   sDel(K.job);
-  sDel(K.first);
+  sDel(K.early);
   sSet(K.importPart, 0);
   sSet(K.importTotal, titlesIn(ix.base.parts, ix.base.parts.length));
   sSet(K.importBase, baseKey(ix));
@@ -609,7 +609,7 @@ function finishBase(ix) {
   sSet(K.baseId, ix.base.id);
   sSet(K.listsV, LISTS_V);
   sSet(K.schema, ix.schema);
-  for (const k of [K.importBase, K.importPart, K.importCursor, K.importTotal, K.first, K.wipe]) sDel(k);
+  for (const k of [K.importBase, K.importPart, K.importCursor, K.importTotal, K.early, K.wipe]) sDel(k);
   dropStash();
 }
 function dropOld() {
@@ -779,18 +779,20 @@ async function listsRun(file, o) {
 function progress(ix, o) {
   if (sGet(K.importBase) == null) return chunksStatus(ix);
   const parts = ix.base.parts, n = int(sGet(K.importPart)), total = int(sGet(K.importTotal));
-  const p = Math.min(Math.max(1, n), parts.length);
-  const done = Math.min(total, titlesIn(parts, partsIn(parts)) + Math.floor((o.frac || 0) * int(parts[p - 1] && parts[p - 1].titles)));
+  const p = Math.min(Math.max(1, n, early() + 1), parts.length);
+  const done = Math.min(total, titlesIn(parts, partsIn()) + Math.floor((o.frac || 0) * int(parts[p - 1] && parts[p - 1].titles)));
   const working = o.phase && o.phase !== "download";
-  const label3 = n === 0 && (!nativeOn() || firstIn(parts)) ? say("Preparando el cat\xE1logo", "Preparing the catalog") : working && nativeOn() ? say(`Importando parte ${p} de ${parts.length}`, `Importing part ${p} of ${parts.length}`) : working ? say(`Importando el cat\xE1logo: ${done} de ${total} t\xEDtulos`, `Importing the catalog: ${done} of ${total} titles`) : say(`Descargando parte ${p} de ${parts.length}`, `Downloading part ${p} of ${parts.length}`);
+  const label3 = n === 0 && (!nativeOn() || early() && !o.partsOnly) ? say("Preparando el cat\xE1logo", "Preparing the catalog") : working && nativeOn() ? say(`Importando parte ${p} de ${parts.length}`, `Importing part ${p} of ${parts.length}`) : working ? say(`Importando el cat\xE1logo: ${done} de ${total} t\xEDtulos`, `Importing the catalog: ${done} of ${total} titles`) : say(`Descargando parte ${p} de ${parts.length}`, `Downloading part ${p} of ${parts.length}`);
   return { done: false, progress: total ? done / total : 0, label: label3 };
 }
-async function firstPart(parts, o) {
-  if (!nativeOn() || !parts.length || firstIn(parts)) return true;
-  if (await nativeRun(parts[0], o) == null) return false;
-  sSet(K.first, parts[0].sha256);
-  if (parts[1]) try {
-    await startImport(parts[1]);
+async function earlyParts(parts, o) {
+  if (!nativeOn()) return true;
+  const n = early();
+  if (n >= (o.partsOnly ? parts.length : 1)) return !o.partsOnly;
+  if (await nativeRun(parts[n], o) == null) return false;
+  sSet(K.early, n + 1);
+  if (parts[n + 1]) try {
+    await startImport(parts[n + 1]);
   } catch {
   }
   return false;
@@ -807,12 +809,12 @@ async function fileStep(ix, o) {
       return chunksStatus(ix);
     }
     o.phase = void 0;
-    if (base && n === 0 && !await firstPart(parts, o)) return progress(ix, o);
+    if (base && n === 0 && !await earlyParts(parts, o)) return progress(ix, o);
     const summary = await (base && n === 0 ? listsRun : run2)(file, o);
     if (summary == null) return progress(ix, o);
     o.phase = void 0;
     if (base) {
-      const at2 = n === 0 && firstIn(parts) ? 1 : n;
+      const at2 = n === 0 ? early() : n;
       sSet(K.importPart, at2 + 1);
       if (at2 >= parts.length) finishBase(ix);
     } else {
@@ -857,6 +859,7 @@ async function step(opts = {}) {
     o.backoff = int(opts.backoffMs ?? BACKOFF_MS);
     o.waitMs = int(opts.waitMs);
     o.pollMs = int(opts.pollMs);
+    o.partsOnly = !!opts.partsOnly;
     let r = null;
     if (importing != null ? importing !== baseKey(ix) || sGet(K.wipe) != null && sGet(K.seq) != null : await needsBase(ix)) {
       let downloaded = false;
@@ -896,11 +899,29 @@ function status() {
     total = int(sGet(K.importTotal));
     const ix = storedIndex();
     const parts = ix && baseKey(ix) === importBase ? ix.base.parts : [];
-    cursor = Math.min(total, titlesIn(parts, partsIn(parts)));
+    cursor = Math.min(total, titlesIn(parts, partsIn()));
   }
   const stale = have && sGet(K.listsV) !== String(LISTS_V);
   const usable = have ? !stale || importing && n >= 2 : importing && ownKey(importBase) && n >= 2;
   return { ready: have, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null, usable, inPlace: importing && have };
+}
+var AHEAD_MS = 1500;
+var AHEAD_INDEX_MS = 3e3;
+function partsLeft() {
+  const s = status();
+  return !s.ready && nativeOn() && (!s.importing || s.cursor < s.total);
+}
+function importAhead() {
+  if (!partsLeft() || !(String(kino.appVersion) >= "1.1.2")) return;
+  (async () => {
+    if (!storedIndex() && !await ensureFresh({ timeoutMs: AHEAD_INDEX_MS, home: false })) return;
+    await step({ partsOnly: true, waitMs: 100, budgetMs: AHEAD_MS, indexTried: true });
+  })().catch((e) => {
+    try {
+      kino.log("import ahead failed: " + (e && (e.code || e.message) || e));
+    } catch {
+    }
+  });
 }
 
 // src/catalog/titlefile.js
@@ -1433,10 +1454,6 @@ function homeRows(data, kind, { focus, topH, moodsRow = false, keepSeen = false 
   for (const r of rows) if (!used.has(r.id) && !/^(home|sec)\./.test(r.id) && r.items.length) out.push(railNode(r, { focus }));
   return out;
 }
-
-// src/logo.js
-var LOGO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAMAAADVRocKAAABgFBMVEWgXpTUpFXWpY3o1J25kUq5jGNhJV+rh0l0bWCZZ2BwYy3bx8gwAziaN7C7oaWqqlX//3+seD2hfkOYZiMyCkONcDnewGa+kTuHNGpJGjnQplaUczj/f3+Ic0////97U2Gogz6/vz/WvsF9YzQcHFWgNMAqKirCfZRHPydGBXL+/fxYCYh5EqiVGceHFrdlDZRrEZcAAADTp1T85ZQ2AGnpxnCMRmjWtVrIl0lzCqv86qmrdzL02IyFVBsxAVPz6NKPXCW3hjf+867WqVaodzGYZSbktlXbtm3SpleTWG2LSFRqN1DRqWmSV09MFlNpJm9XFHCveFCxh5Hku2uteG98SGisdorr2K+XZG6laHHGmk5cEIeIOmznyIzHmGu5h0lzNmv8+M/Ckj5zRVSiay+naIdXJlCIC8LbxKz31Hm3l5P/qlXauo15JIqTdkaCDLrp2sn//wDz7OOKN422Y6eEJZajalHSuKvJqKiNKanOp4iyikbAjDyyhDlCCFKqVVXEVFprAAAAgHRSTlP/7f//pfL/Ywv/Ev////8DAhNV/f9i/////62dAhkB/5oE/1oG/wb/IP//////////APr+//7///3//v3+/f///v79sN7+//7Y////+/////////7////////U///+//3///7//v/////+/wP//y7//wH///////////+L/tT/A6uskmgAAAtxSURBVHjatZqJY5rYFsaJW7am022m05k3+7wF8MkiRBCC4jy1Cu5mNxpjmiZp9kz2Nv3X37ksV1DTmabtaYzIvff7nQ0wBYLDNvEIXk9uwhJ/p5mW3T2+Er558jvHvZnoqxJ46w3HHdxIvLijxu9rqroj8is3B5bYAOD4R+4gNKiedCxztyU9ZkOAETrgfjz2A/7BceO8aKmrYj5xT8u7Cvw4ZNsLeM9NhBo7aOybDSVdBJv9SGu1Wt8Wi+mnz79BDLURmgBRDHjPHaw00EBCL7XOYrH/3tNisbNWSc9bQaxMoLTYgAnuhxUxrsZFvXQWg1mufYwyXhM7S+uW2MoP3JQNOH40AfrxOJ9tRaP3kfczotFWNgFyEMObYwvwhgtZ+mlW9ujfGxCLyftpHhFCqFsJ7ituvIH0S1HZG8DHErwr5ahFyI+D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";
-var LOGO_ASPECT = "1:1";
 
 // src/data/rows.js
 var isEs = () => !/^en/i.test(String(kino.lang || ""));
@@ -2219,25 +2236,6 @@ function carteleraTvView(ctx, car, data, { root = {} } = {}) {
 }
 
 // src/ui/home.js
-var PIN_YES = "pinYes";
-var PIN_NO = "pinNo";
-var askPin = (ctx) => !(ctx && ctx.device === "tv") && !homeBusy(ctx) && (() => {
-  try {
-    return !kino.storage.get("pin1");
-  } catch {
-    return false;
-  }
-})();
-var homeBusy = (ctx) => {
-  const s = ctx && ctx.state || {};
-  return !!(s.homeLoad || s.homeLogo);
-};
-var pinRow = () => ({ type: "Row", key: "home-pin", background: "surface", radius: "large", padding: { top: 8, bottom: 8, start: 12, end: 4 }, gap: 8, crossAxisAlignment: "center", children: [
-  { type: "Image", key: "home-pin-av", url: LOGO, aspect: LOGO_ASPECT, fit: "contain", h: 32, radius: "medium", alt: "", altEn: "" },
-  { type: "Text", key: "home-pin-h", style: "p", bold: true, flex: 1, maxLines: 2, text: "Ponla en tu pantalla de inicio", textEn: "Put it on your home screen" },
-  { type: "TextButton", key: "home-pin-yes", labelText: "Agregar", labelTextEn: "Add", onPressed: { event: PIN_YES } },
-  { type: "IconButton", key: "home-pin-no", icon: "close", labelText: "Ahora no", labelTextEn: "Not now", onPressed: { event: PIN_NO } }
-] });
 var HOME_TICK = "homeTick";
 var HOME_RETRY = "homeRetry";
 var FILE_RETRY = "homeFileRetry";
@@ -2306,7 +2304,7 @@ function inicioView(ctx, data, useFile) {
   const failed = !data && state.homeFailed === true;
   const root = inicioRoot(state, !data && !failed || ask);
   if (ctx && ctx.device === "tv") return carteleraTvView(ctx, car, data, { root });
-  const notes = [...importingRows(state, { slim: true }), ...data && askPin(ctx) && !ask ? [pinRow()] : []];
+  const notes = importingRows(state, { slim: true });
   const tail = data ? [] : failed ? [{
     type: "MaterialBanner",
     key: "loadFailed",
@@ -3822,6 +3820,42 @@ function tgDecorate(tree, ctx) {
   return tree.floatingActionButton ? tree : { ...tree, floatingActionButton: tgFab(ctx) };
 }
 
+// src/logo.js
+var LOGO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAMAAADVRocKAAABgFBMVEWgXpTUpFXWpY3o1J25kUq5jGNhJV+rh0l0bWCZZ2BwYy3bx8gwAziaN7C7oaWqqlX//3+seD2hfkOYZiMyCkONcDnewGa+kTuHNGpJGjnQplaUczj/f3+Ic0////97U2Gogz6/vz/WvsF9YzQcHFWgNMAqKirCfZRHPydGBXL+/fxYCYh5EqiVGceHFrdlDZRrEZcAAADTp1T85ZQ2AGnpxnCMRmjWtVrIl0lzCqv86qmrdzL02IyFVBsxAVPz6NKPXCW3hjf+867WqVaodzGYZSbktlXbtm3SpleTWG2LSFRqN1DRqWmSV09MFlNpJm9XFHCveFCxh5Hku2uteG98SGisdorr2K+XZG6laHHGmk5cEIeIOmznyIzHmGu5h0lzNmv8+M/Ckj5zRVSiay+naIdXJlCIC8LbxKz31Hm3l5P/qlXauo15JIqTdkaCDLrp2sn//wDz7OOKN422Y6eEJZajalHSuKvJqKiNKanOp4iyikbAjDyyhDlCCFKqVVXEVFprAAAAgHRSTlP/7f//pfL/Ywv/Ev////8DAhNV/f9i/////62dAhkB/5oE/1oG/wb/IP//////////APr+//7///3//v3+/f///v79sN7+//7Y////+/////////7////////U///+//3///7//v/////+/wP//y7//wH///////////+L/tT/A6uskmgAAAtxSURBVHjatZqJY5rYFsaJW7am022m05k3+7wF8MkiRBCC4jy1Cu5mNxpjmiZp9kz2Nv3X37ksV1DTmabtaYzIvff7nQ0wBYLDNvEIXk9uwhJ/p5mW3T2+Er558jvHvZnoqxJ46w3HHdxIvLijxu9rqroj8is3B5bYAOD4R+4gNKiedCxztyU9ZkOAETrgfjz2A/7BceO8aKmrYj5xT8u7Cvw4ZNsLeM9NhBo7aOybDSVdBJv9SGu1Wt8Wi+mnz79BDLURmgBRDHjPHaw00EBCL7XOYrH/3tNisbNWSc9bQaxMoLTYgAnuhxUxrsZFvXQWg1mufYwyXhM7S+uW2MoP3JQNOH40AfrxOJ9tRaP3kfczotFWNgFyEMObYwvwhgtZ+mlW9ujfGxCLyftpHhFCqFsJ7ituvIH0S1HZG8DHErwr5ahFyI+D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";
+var LOGO_ASPECT = "1:1";
+
+// src/ui/pin.js
+var ASKED = "pin1";
+var PIN_TAP = { go: { addShortcut: true } };
+var OFF = { type: "AlertDialog", key: "pin-off", title: "MegaVideo" };
+var CLOSE2 = { ui: [{ open: OFF.key }, { close: OFF.key }] };
+var pinDialog = () => ({
+  title: "Agrega MegaVideo a tu pantalla de inicio",
+  titleEn: "Add MegaVideo to your home screen",
+  body: [
+    { type: "Row", key: "pin-what", gap: 12, crossAxisAlignment: "center", children: [
+      { type: "Image", key: "pin-logo", url: LOGO, aspect: LOGO_ASPECT, fit: "contain", w: 64, radius: "medium", alt: "", altEn: "" },
+      { type: "Text", key: "pin-text", style: "p", flex: 1, text: "\xC1brelo de un toque, sin buscarlo en Kino.", textEn: "Open it with one tap, without looking for it in Kino." }
+    ] },
+    { type: "Row", key: "pin-buttons", gap: 8, padding: { top: 8 }, crossAxisAlignment: "center", children: [
+      { type: "ElevatedButton", key: "pin-yes", flex: 1, labelText: "Agregar", labelTextEn: "Add", onPressed: { ...CLOSE2, ...PIN_TAP } },
+      { type: "TextButton", key: "pin-no", flex: 1, labelText: "Ahora no", labelTextEn: "Not now", onPressed: CLOSE2 }
+    ] }
+  ]
+});
+function offerPin(out, ev) {
+  const s = out && out.state || {};
+  if (!ev || ev.device !== "phone" || s.syncing || s.tg && s.tg.welcome) return out;
+  try {
+    if (kino.storage.get(ASKED)) return out;
+    kino.storage.set(ASKED, "1");
+  } catch {
+    return out;
+  }
+  return { ...out, state: { ...s, pin: 1 }, dialog: pinDialog() };
+}
+var withPin = (tree, state) => state.pin && tree && tree.body && Array.isArray(tree.body.children) ? { ...tree, body: { ...tree.body, children: [...tree.body.children, OFF] } } : tree;
+
 // src/ui/tv.js
 var INFO_H = 240;
 var NAV_CLEAR = 64;
@@ -3949,7 +3983,6 @@ var CACHE_MAX = 24;
 var cache = /* @__PURE__ */ new Map();
 var dataVersion = (data) => data ? JSON.stringify([data.at, data.cat, data.cur, data.seenAt, data.hidden, Object.keys(data.logo || {}).length]) : "none";
 var cacheKey = (ctx, section2, data) => JSON.stringify([section2, ctx && ctx.device || "phone", caps(ctx), dataVersion(data)]);
-var clearTreeCache = () => cache.clear();
 function sectionTree(ctx, data, section2) {
   if (section2 !== "home" && section2 !== "seen" && !KIND[section2] && !CAT_RE.test(section2)) section2 = "home";
   const build = () => section2 === "home" ? (ctx && ctx.device) === "tv" ? tvHomeView(ctx, data) : homeView(ctx, data) : section2 === "seen" ? seenView(ctx, data) : sectionView(ctx, data, section2);
@@ -3994,6 +4027,7 @@ function menuView(ctx) {
     { type: "Text", key: "menuTitle", style: "h4", bold: true, padding: { x: 16, y: 8 }, ...twin8("Men\xFA", "Menu") },
     ...SECTIONS.map((s) => tile("menu-" + s.id, ICONS[s.id] || "list", s.label, s.labelEn, "nav." + s.id, s.id === from)),
     tile("menu-refresh", "refresh", "Recargar", "Reload", "refreshCatalog", false),
+    ...ctx && ctx.device === "tv" ? [] : [tile("menu-pin", "add", "Agregar a la pantalla de inicio", "Add to home screen", PIN_TAP, false)],
     tile("menu-settings", "settings", "Ajustes", "Settings", "openSettings", false)
   ] };
   return shell(ctx, { section: "menu", body, root: { onBack: "nav." + from } });
@@ -4346,6 +4380,7 @@ async function homeStep(now = Date.now()) {
 }
 async function home() {
   if (!status().ready) {
+    importAhead();
     const d = carteleraStale() ? await ensureCartelera() : readCartelera();
     const rows2 = carteleraRows(d, hiddenSet(), isEs());
     if (rows2.length) return rows2.slice(0, MAX_HOME_ROWS);
@@ -4744,6 +4779,7 @@ var EVENT_MS = 17e3;
 var CHAIN_MS = 1500;
 var RETRY_MAX = 30;
 var IMPORT_POLL_MS = 100;
+var WELCOME_BUDGET_MS = 500;
 var CATCHUP_BUDGET_MS = 3e3;
 var std = null;
 function standard() {
@@ -4825,7 +4861,7 @@ async function screen(arg) {
   const device = c.device || "phone";
   const state = c.state || {};
   const settings = c.route && c.route.name === "settings";
-  if (!settings && !isSupporter()) return paywallView(c);
+  if (!settings && !isSupporter()) return partsLeft() && !state.aheadDone ? { ...paywallView(c), every: { ms: 1e3, event: "ahead", ...caps(c).steadyTimers ? { steady: true } : {} } } : paywallView(c);
   if (c.installed && c.installed[RESOLVER_REPO] && !settings) {
     if (state.syncing) return gateView2(state, device, "syncing", caps(c).steadyTimers);
     if (state.syncFailed) return gateView2(state, device, "failed");
@@ -4833,7 +4869,7 @@ async function screen(arg) {
   const inExplore = c.route && c.route.name === "explore" && (!c.installed || c.installed[RESOLVER_REPO]) && !state.syncing && !state.syncFailed;
   const drawn = inExplore ? await exView(c) : await catalogView(c, settings);
   const onHome = !inExplore && !settings && !!(c.installed && c.installed[RESOLVER_REPO]) && (isSection(state.section) ? state.section : "home") === "home";
-  const tree = onHome ? tgDecorate(drawn, c) : drawn;
+  const tree = onHome ? withPin(tgDecorate(drawn, c), state) : drawn;
   if (state.catchUp && c.installed && c.installed[RESOLVER_REPO] && tree && typeof tree === "object") {
     const own = { ms: state.importing ? 1e3 : CATCHUP_MS, event: "catchUp", ...caps(c).steadyTimers ? { steady: true } : {} };
     const std2 = tree.every ? Array.isArray(tree.every) ? tree.every : [tree.every] : [];
@@ -4940,20 +4976,18 @@ async function screenEvent(ev) {
       case "pwKofi":
       case "pwCafecito":
         return { go: { url: { href: name === "pwKofi" ? KOFI : CAFECITO, title: "MegaVideo" } } };
+      case "ahead":
+        try {
+          await step({ partsOnly: true, budgetMs: WELCOME_BUDGET_MS, pollMs: IMPORT_POLL_MS, deadline: Date.now() + EVENT_MS });
+        } catch {
+          return { state: { aheadDone: 1 } };
+        }
+        return partsLeft() ? null : { state: { aheadDone: 1 } };
       case "pwEnter":
         if (!isSupporter()) enter();
         return screenEvent({ ...ev, name: "open", tgAfterPaywall: true });
       case "tgJoin":
         return tgHandle(ev);
-      case PIN_YES:
-      case PIN_NO: {
-        try {
-          kino.storage.set("pin1", "1");
-        } catch {
-        }
-        clearTreeCache();
-        return name === PIN_YES ? { state: { pinDone: 1 }, go: { addShortcut: true } } : { state: { pinDone: 1 } };
-      }
       case "searchWait": {
         const s = status();
         const pct4 = Math.min(99, s.total ? Math.floor(s.cursor / s.total * 100) : 0);
@@ -4962,7 +4996,9 @@ async function screenEvent(ev) {
       case "open": {
         if (!isSupporter()) return { state: { ready: true }, focus: "pwEnter" };
         const opened = !status().usable && !await fetchPreHome() ? { state: { ready: true, syncing: true, syncFailed: false, progress: progressNow() } } : ready(ev, { syncing: false, catchUp: true, ...importFlags() });
-        return tgOpen(opened, ev, { id: "megavideo", allowWelcome: !ev.tgAfterPaywall && tgPlainHome(ev) });
+        const plain = !ev.tgAfterPaywall && tgPlainHome(ev);
+        const out = await tgOpen(opened, ev, { id: "megavideo", allowWelcome: plain });
+        return plain ? offerPin(out, ev) : out;
       }
       case "refreshCatalog":
         if (!status().usable) return { toast: { text: "El cat\xE1logo todav\xEDa se est\xE1 preparando.", textEn: "The catalog is still being prepared.", role: "info" } };
