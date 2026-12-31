@@ -955,13 +955,15 @@ export async function screenEvent(ev) {
 
 // ---- setup (apiVersion 30): Kino drives the same step the gate does ----
 
-/** Cheap, unattended (also at app start): ready = a catalog finished and no import in flight. */
+/** Cheap, unattended (also at app start): ready = there is something to draw, the catalog or a small Home file. */
 export async function setupStatus() {
   await null;
   const s = status();
   // Kino holds every call to the plugin until this says ready: the catalog is usable once part 1 is in (the rest comes in
   // behind the screen's rows)
-  if (s.usable || readHome()) return { ready: true }; // a Home to draw (famili's, on a new install): the import goes on behind it
+  // La cartelera (~30 KB, the file home() draws from) is brought here on a new install, so Kino's Home asks for rows without the
+  // person opening MegaVideo; offline, not ready, and asked again at the next app start.
+  if (s.usable || readHome() || readCartelera() || (await ensureCartelera())) return { ready: true }; // the import goes on behind it
   const T2 = isEs() ? T.es : T.en;
   const out = { ready: false, label: s.noSpace ? T2.noSpace : s.importing ? T2.preparing(Math.floor(progressNow() * 100)) : T2.setupMissing };
   if (s.importing && s.total) out.progress = progressNow();
