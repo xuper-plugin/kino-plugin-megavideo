@@ -49,6 +49,9 @@ test("a Seguir viendo title with no curated logo gets TMDB's after a tick; the c
   assert.equal(d.logo.m1, TMDB + "/cur1.png");
   assert.equal(d.logo.m3, undefined, "nothing asked while the first draw is built");
   assert.equal(logosWanted(), true);
+  globalThis.kino.storage.set("importBase", "3/another base");
+  assert.equal(logosWanted(), false, "the catalog coming in does not wait behind TMDB");
+  globalThis.kino.storage.remove("importBase");
   const r = await tick(plugin, { homeLogo: true });
   assert.equal(d.logo.m3, TMDB + "/Peli3.png");
   assert.equal(d.logo.m1, TMDB + "/cur1.png", "curated first");

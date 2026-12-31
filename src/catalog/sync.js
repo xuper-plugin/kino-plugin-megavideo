@@ -19,6 +19,7 @@
 //   listsV                    the lists' format the catalog was made with (LISTS_V)
 //   importBase, importPart,   the base import in flight: its id and its files' hashes, how many of its files are in (the `lists`
 //   importTotal               first, then each part), and how many titles the whole base has (for the progress)
+//   importFirst               the hash of part 1 when Kino brought it in before the lists (firstPart), until the import ends
 //   importCursor              the record of the file being applied (by the JS path) that the next step goes on from: "<sha>:<n>"
 //   importJob, importFail     the Kino import job in flight {job, sha}; the last failure {sha, n, until} (retry backoff, and the host to try next)
 //   wipe                      "Recargar todo" was asked: the next base starts from an empty catalog (cleared once its first file is in hand)
@@ -36,7 +37,7 @@
 //                             each part cut to CAP_F; gnames: the 40 most populated genres (not categories)
 //
 // The lists come ready-made in the `lists` file (written as they are, first of a new install). After that only a chunk touches
-// them: its `summary` has [i, k, g, ok, y, l] per title (or [i]: the title left the catalog), which addTo/dropFrom apply. A part
+// them: its `summary` has [i, k, g, ok, y, l] per title (or [i]: the title left the catalog), which applyRows applies. A part
 // has no summary.
 //
 // A step is bounded: either one download (kept, not opened), or one open and then up to `batches` upsert calls of `batch` (500)
@@ -56,11 +57,11 @@
 // the screen is open (its catch-up) or setup runs; resolve only marks the index read as due.
 
 import { HOSTS, fetchIndexV3, fetchFile, checkFile, openFile, FILE_TIMEOUT_MS } from "./release.js";
-import { cleanHome, cleanLogos, addTo, dropFrom, listValues } from "./lists.js";
+import { cleanHome, cleanLogos, applyRows } from "./lists.js";
 
 export const K = {
   schema: "schema", baseId: "baseId", seq: "seq", index: "index", nextRead: "nextRead",
-  importBase: "importBase", importPart: "importPart", importCursor: "importCursor", importTotal: "importTotal",
+  importBase: "importBase", importPart: "importPart", importCursor: "importCursor", importTotal: "importTotal", first: "importFirst",
   stash: "stash", recentM: "recentM", recentS: "recentS", genres: "genres", titles: "titles",
   refreshDue: "refreshDue", noSpace: "noSpace", buckets: "buckets", cats: "cats", facets: "facets", gnames: "gnames", listsV: "listsV", home: "home", homeTry: "homeTry",
   job: "importJob", jobFail: "importFail", wipe: "wipe", migrated: "migrated",
@@ -205,20 +206,6 @@ export function requestReinstall() {
 
 // ---- lists ----
 
-function loadLists() {
-  const g = parse(sGet(K.genres), {});
-  const set = (raw) => new Set(Array.isArray(raw) ? raw.map(String) : []);
-  const b = parse(sGet(K.buckets), {});
-  const f = parse(sGet(K.facets), {});
-  return {
-    M: set(parse(sGet(K.recentM), [])),
-    S: set(parse(sGet(K.recentS), [])),
-    G: new Map(Object.entries(g && typeof g === "object" ? g : {}).map(([name, ids]) => [name, set(ids)])),
-    B: new Map(Object.entries(b && typeof b === "object" ? b : {}).map(([key, v]) => [key, { o: set(v && v[0]), r: set(v && v[1]) }])),
-    F: new Map(Object.entries(f && typeof f === "object" ? f : {}).map(([key, v]) => [key, { o: set(v && v[0]), r: set(v && v[1]) }])),
-  };
-}
-
 /** Stores the plain values of the lists (`listValues`' shape). */
 function writeLists(v) {
   sSet(K.recentM, JSON.stringify(v.recentM));
@@ -231,19 +218,11 @@ function writeLists(v) {
   sSet(K.titles, v.titles);
 }
 
-const saveLists = (L) => writeLists(listValues(L));
-
-/** Applies a chunk's summary, `[i, k, g, ok, y, l]` per title (addTo's arguments), to the lists; a row `[i]`: the title left. */
+/** Applies a chunk's summary to the stored lists (applyRows). */
 function applySummary(summary) {
-  const L = loadLists();
-  for (const t of Array.isArray(summary) ? summary : []) {
-    if (!Array.isArray(t)) continue;
-    const id = String(t[0]);
-    dropFrom(L, id);
-    if (t.length === 1) continue;
-    addTo(L, id, t[1] === "s" ? "s" : "m", t[2], t[3], t[4], t[5]);
-  }
-  saveLists(L);
+  const v = {};
+  for (const k of ["recentM", "recentS", "genres", "buckets", "facets"]) v[k] = parse(sGet(K[k]), null);
+  writeLists(applyRows(v, Array.isArray(summary) ? summary : []));
 }
 
 /** The titles hidden here because every copy failed (`noCopy`, written by plugin.js), without [ids]: a new live copy may work. */
@@ -370,6 +349,9 @@ async function openKept(file, o) {
 const baseKey = (ix) => `3/${ix.base.id}:${[ix.lists, ...ix.base.parts].map((p) => String((p && p.sha256) || "").slice(0, 8)).join(".")}`;
 const ownKey = (k) => typeof k === "string" && k.startsWith("3/");
 
+/** How many parts of the base are in: part 1 may be before the lists. */
+const partsIn = (parts) => Math.max(firstIn(parts) ? 1 : 0, int(sGet(K.importPart)) - 1);
+const firstIn = (parts) => !!parts[0] && sGet(K.first) === parts[0].sha256;
 const titlesIn = (parts, upto) => parts.slice(0, upto).reduce((n, p) => n + int(p && p.titles), 0);
 
 async function needsBase(ix) {
@@ -403,6 +385,7 @@ async function startBase(ix, empty) {
   if (!((held && held.sha === ix.lists.sha256) || (st && st.sha === ix.lists.sha256))) dropStash();
   sDel(K.importCursor);
   sDel(K.job);
+  sDel(K.first);
   sSet(K.importPart, 0);
   sSet(K.importTotal, titlesIn(ix.base.parts, ix.base.parts.length));
   sSet(K.importBase, baseKey(ix));
@@ -413,7 +396,7 @@ function finishBase(ix) {
   sSet(K.baseId, ix.base.id);
   sSet(K.listsV, LISTS_V);
   sSet(K.schema, ix.schema);
-  for (const k of [K.importBase, K.importPart, K.importCursor, K.importTotal, K.wipe]) sDel(k);
+  for (const k of [K.importBase, K.importPart, K.importCursor, K.importTotal, K.first, K.wipe]) sDel(k);
   dropStash();
 }
 
@@ -467,6 +450,18 @@ function importFailed(file, e, o, both = false) {
   throw e instanceof Error ? e : fail(code || "import_failed", String((e && e.message) || code || "import failed"));
 }
 
+/** Asks Kino to import a file, from the host its failures point at, and keeps the job. */
+async function startImport(file) {
+  const had = failure(file);
+  const r = await kino.catalog.importFile({
+    url: HOSTS[int(had && had.n) % HOSTS.length] + file.name, sha256: file.sha256, gzip: true,
+    decrypt: { alg: "aes-256-gcm", key: kino.secret("catalogKey"), keyEncoding: "hex", iv: file.iv, ivEncoding: "hex" },
+  });
+  const job = { job: r.job, sha: file.sha256 };
+  sSet(K.job, JSON.stringify(job));
+  return job;
+}
+
 /** One file through Kino: start it, or poll the job in flight. Returns the summary when the file is applied, else null. */
 async function nativeRun(file, o) {
   let job = parse(sGet(K.job), null);
@@ -474,13 +469,7 @@ async function nativeRun(file, o) {
   try {
     if (!job) {
       if (await backingOff(file, o)) return null;
-      const had = failure(file);
-      const r = await kino.catalog.importFile({
-        url: HOSTS[int(had && had.n) % HOSTS.length] + file.name, sha256: file.sha256, gzip: true,
-        decrypt: { alg: "aes-256-gcm", key: kino.secret("catalogKey"), keyEncoding: "hex", iv: file.iv, ivEncoding: "hex" },
-      });
-      job = { job: r.job, sha: file.sha256 };
-      sSet(K.job, JSON.stringify(job));
+      job = await startImport(file);
     }
     let st = await kino.catalog.importStatus(job.job);
     // setup's loop (waitMs) has no timer behind it: poll here, paced, until the file is in or the step's budget ends
@@ -591,9 +580,9 @@ function progress(ix, o) {
   const parts = ix.base.parts, n = int(sGet(K.importPart)), total = int(sGet(K.importTotal));
   const p = Math.min(Math.max(1, n), parts.length);
   // the part at the cursor counts by how much of it this plugin has written (Kino's own import tells no more than its phase)
-  const done = Math.min(total, titlesIn(parts, Math.max(0, n - 1)) + Math.floor((o.frac || 0) * int(parts[p - 1] && parts[p - 1].titles)));
+  const done = Math.min(total, titlesIn(parts, partsIn(parts)) + Math.floor((o.frac || 0) * int(parts[p - 1] && parts[p - 1].titles)));
   const working = o.phase && o.phase !== "download"; // verify, decrypt, inflate, write: the file is in hand
-  const label = n === 0 ? say("Preparando el catálogo", "Preparing the catalog")
+  const label = n === 0 && (!nativeOn() || firstIn(parts)) ? say("Preparando el catálogo", "Preparing the catalog")
     : working && nativeOn() ? say(`Importando parte ${p} de ${parts.length}`, `Importing part ${p} of ${parts.length}`)
       : working ? say(`Importando el catálogo: ${done} de ${total} títulos`, `Importing the catalog: ${done} of ${total} titles`)
         : say(`Descargando parte ${p} de ${parts.length}`, `Downloading part ${p} of ${parts.length}`);
@@ -601,8 +590,21 @@ function progress(ix, o) {
 }
 
 /**
+ * With Kino's import, part 1 goes before the lists: the percentage moves about a second after the opening, and Kino brings part 2 in while
+ * this plugin opens the lists (its own work: seconds on a slow TV, with the bar at 0 % all along). True when the lists' turn has come.
+ */
+async function firstPart(parts, o) {
+  if (!nativeOn() || !parts.length || firstIn(parts)) return true;
+  if ((await nativeRun(parts[0], o)) == null) return false;
+  sSet(K.first, parts[0].sha256);
+  if (parts[1]) try { await startImport(parts[1]); } catch { /* asked again in its turn, with the retries */ }
+  return false; // the step ends here, so the screen says so
+}
+
+/**
  * One step: the base file or chunk at the cursor, started or polled; a finished one is applied (a chunk's summary to the lists)
- * and the next one is started in the same step while there is time. A new install goes `lists`, then the parts, then the chunks.
+ * and the next one is started in the same step while there is time. A new install goes `lists`, then the parts, then the chunks
+ * (with Kino's import, part 1 before the lists: firstPart).
  */
 async function fileStep(ix, o) {
   const parts = ix.base.parts;
@@ -613,10 +615,15 @@ async function fileStep(ix, o) {
     const file = base ? (n === 0 ? ix.lists : parts[n - 1]) : pending(ix)[0];
     if (!file) { if (base) finishBase(ix); return chunksStatus(ix); }
     o.phase = undefined;
+    if (base && n === 0 && !(await firstPart(parts, o))) return progress(ix, o);
     const summary = await (base && n === 0 ? listsRun : run)(file, o);
     if (summary == null) return progress(ix, o);
     o.phase = undefined; // the next file starts from its download
-    if (base) { sSet(K.importPart, n + 1); if (n >= parts.length) finishBase(ix); }
+    if (base) {
+      const at = n === 0 && firstIn(parts) ? 1 : n; // the last file in, counting a part 1 that came before the lists
+      sSet(K.importPart, at + 1);
+      if (at >= parts.length) finishBase(ix);
+    }
     else {
       applySummary(summary);
       // a title hidden here because every copy failed gets another chance when a chunk touched it (a row longer than [i])
@@ -731,7 +738,7 @@ export function status() {
     total = int(sGet(K.importTotal));
     const ix = storedIndex();
     const parts = ix && baseKey(ix) === importBase ? ix.base.parts : [];
-    cursor = Math.min(total, titlesIn(parts, Math.max(0, n - 1)));
+    cursor = Math.min(total, titlesIn(parts, partsIn(parts)));
   }
   // usable: the rows can be drawn. With a catalog on hand: its lists are of this plugin's format, or the new lists and part 1 are in;
   // without one: the lists and part 1 of this plugin's own import are in (the half lists of an older plugin's cut import never count).

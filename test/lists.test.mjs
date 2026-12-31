@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { createKino } from "../sdk/kino-shim.mjs";
 import { step } from "../src/catalog/sync.js";
 import { titleRecords } from "../src/catalog/records.js";
-import { bucketKeys, merge, pick, CAP, buildLists } from "../src/catalog/lists.js";
+import { bucketKeys, merge, pick, CAP, buildLists, emptyLists, addTo, listValues, applyRows } from "../src/catalog/lists.js";
 import { key, release, gc } from "./helpers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -179,4 +179,38 @@ test("buildLists gives what sync stores for the same titles", () => {
   assert.deepEqual(v.cats, { m: 2, s: 1, 1: 1 });
   assert.deepEqual(v.gnames, [10]);
   assert.equal(v.titles, 3);
+});
+
+/** The lists with rows applied title by title, sorting everything again: what applyRows has to equal. */
+function byHand(v, rows) {
+  const L = emptyLists();
+  const two = (o) => new Map(Object.entries(o).map(([key, b]) => [key, { o: new Set(b[0]), r: new Set(b[1]) }]));
+  L.M = new Set(v.recentM); L.S = new Set(v.recentS); L.B = two(v.buckets); L.F = two(v.facets);
+  L.G = new Map(Object.entries(v.genres).map(([n, ids]) => [n, new Set(ids)]));
+  for (const [i, ...t] of rows) {
+    const id = String(i);
+    for (const s of [L.M, L.S, ...L.G.values(), ...[...L.B.values(), ...L.F.values()].flatMap((b) => [b.o, b.r])]) s.delete(id);
+    if (t.length) addTo(L, id, ...t);
+  }
+  for (const m of [L.B, L.F]) for (const [key, b] of m) if (!b.o.size && !b.r.size) m.delete(key);
+  for (const [n, s] of L.G) if (!s.size) L.G.delete(n);
+  return listValues(L);
+}
+
+test("applyRows: the same lists as taking every title out, putting it back and sorting it all, for chunks at random", () => {
+  let seed = 11;
+  const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return Math.floor((seed / 2 ** 32) * n); };
+  const row = (i) => [String(i), rnd(3) ? "m" : "s", [...(rnd(2) ? [1 + rnd(5)] : []), ...(rnd(9) ? [10 + rnd(20), 10 + rnd(20)] : [])], rnd(2), rnd(8) ? 1975 + rnd(52) : 0, ["L", "LE", "S", ""][rnd(4)]];
+  let v = buildLists(Array.from({ length: 5000 }, (_, i) => row(i + 1)));
+  for (let c = 0; c < 6; c++) {
+    // new and known titles, some twice, some gone, one that never was
+    const rows = Array.from({ length: 300 }, () => (rnd(6) ? row(1 + rnd(5600)) : [String(1 + rnd(5600))]));
+    const want = byHand(v, rows), got = applyRows(v, rows);
+    assert.deepEqual(got, want, "chunk " + c);
+    v = got;
+  }
+  // the last titles of a genre leave: its lists go with them
+  const few = buildLists([["1", "m", [15], 1, 2020, "L"], ["2", "s", [16], 1, 2021, "E"]]);
+  assert.deepEqual(applyRows(few, [["1"], "not a row"]), buildLists([["2", "s", [16], 1, 2021, "E"]]));
+  assert.deepEqual(applyRows({}, [["2", "s", [16], 1, 2021, "E"]]), buildLists([["2", "s", [16], 1, 2021, "E"]]), "lists that cannot be read start empty");
 });

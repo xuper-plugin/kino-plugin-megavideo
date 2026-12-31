@@ -148,38 +148,74 @@ export function addTo(L, id, kind, g, ok, y, l, now = Date.now()) {
   }
 }
 
-export function dropFrom(L, id) {
-  L.M.delete(id);
-  L.S.delete(id);
-  for (const [name, s] of L.G) { s.delete(id); if (!s.size) L.G.delete(name); }
-  for (const [key, b] of L.B) { b.o.delete(id); b.r.delete(id); if (!b.o.size && !b.r.size) L.B.delete(key); }
-  for (const [key, b] of L.F) { b.o.delete(id); b.r.delete(id); if (!b.o.size && !b.r.size) L.F.delete(key); }
+/** How many titles each category tab has. */
+function catsOf(m, s, buckets) {
+  const cats = { m, s };
+  for (const [key, b] of Object.entries(buckets)) {
+    const c = /^([^:/]+):[ms]$/.exec(key);
+    if (c && isCat(Number(c[1]))) cats[c[1]] = (cats[c[1]] || 0) + b[0].length + b[1].length;
+  }
+  return cats;
 }
 
-/** The plain values of the lists, each cut to its cap. Also trims the sets of `L` to what it returns. */
+/** The 40 genres (not categories) with the most titles, from [code, how many]. */
+const topGenres = (sizes) => sizes.filter(([n]) => !isCat(Number(n))).sort((a, c) => c[1] - a[1] || Number(a[0]) - Number(c[0])).slice(0, 40).map(([n]) => Number(n));
+
+/** The plain values of the lists, each cut to its cap. */
 export function listValues(L) {
+  const two = (map, cap) => {
+    const out = {};
+    for (const key of [...map.keys()].sort()) { const v = map.get(key); out[key] = [v.o, v.r].map((ids) => [...ids].sort(newest).slice(0, cap)); }
+    return out;
+  };
   const g = {};
   for (const name of [...L.G.keys()].sort()) g[name] = [...L.G.get(name)].sort(newest).slice(0, GENRE_CAP);
-  const b = {}, cats = { m: L.M.size, s: L.S.size };
-  for (const key of [...L.B.keys()].sort()) {
-    const v = L.B.get(key);
-    const part = (s) => [...s].sort(newest).slice(0, CAP);
-    b[key] = [part(v.o), part(v.r)];
-    // the sets hold what the cut left out only until the next load: keep them as small as what is saved
-    v.o = new Set(b[key][0]);
-    v.r = new Set(b[key][1]);
-    const c = /^([^:/]+):[ms]$/.exec(key);
-    if (c && isCat(Number(c[1]))) cats[c[1]] = (cats[c[1]] || 0) + b[key][0].length + b[key][1].length;
+  const buckets = two(L.B, CAP);
+  return { recentM: [...L.M].sort(newest), recentS: [...L.S].sort(newest), genres: g, buckets, cats: catsOf(L.M.size, L.S.size, buckets), facets: two(L.F, CAP_F),
+    gnames: topGenres([...L.G].map(([n, ids]) => [n, ids.size])), titles: L.M.size + L.S.size };
+}
+
+/** `ids` (newest first) without the `gone` ones (a Map or Set) and with the `add` ones in their place. */
+function updated(ids, gone, add) {
+  const out = (Array.isArray(ids) ? ids : []).map(String).filter((id) => !gone.has(id));
+  for (const id of add || []) {
+    let a = 0, b = out.length; // its place, by halves
+    while (a < b) { const m = (a + b) >> 1; if (newest(out[m], id) <= 0) a = m + 1; else b = m; }
+    out.splice(a, 0, id);
   }
-  const f = {};
-  for (const key of [...L.F.keys()].sort()) {
-    const v = L.F.get(key);
-    f[key] = [[...v.o].sort(newest).slice(0, CAP_F), [...v.r].sort(newest).slice(0, CAP_F)];
-    v.o = new Set(f[key][0]);
-    v.r = new Set(f[key][1]);
+  return out;
+}
+
+/**
+ * The stored values `v` (listValues' shape) with a chunk's summary applied: `[i, k, g, ok, y, l]` per title, or `[i]` when it left. Each
+ * list is walked once and never sorted: taking each title out of every list and sorting them all again was 5-9 s per chunk in Kino's
+ * engine on a PC, and over Kino's 20 s on a TV, where the chunk was then cut and started again for ever.
+ */
+export function applyRows(v, rows, now = Date.now()) {
+  const last = new Map(); // a title named twice: its last row
+  for (const t of rows) if (Array.isArray(t)) last.set(String(t[0]), t);
+  const A = emptyLists(); // what comes in
+  for (const [id, t] of last) if (t.length > 1) addTo(A, id, t[1] === "s" ? "s" : "m", t[2], t[3], t[4], t[5], now);
+  const keys = (o, map) => [...new Set([...Object.keys(o || {}), ...map.keys()])].sort();
+  const two = (o, map, cap) => {
+    const out = {};
+    for (const key of keys(o, map)) {
+      const had = (o && o[key]) || [], add = map.get(key) || { o: null, r: null };
+      const ok = updated(had[0], last, add.o), rest = updated(had[1], last, add.r);
+      if (ok.length || rest.length) out[key] = [ok.slice(0, cap), rest.slice(0, cap)];
+    }
+    return out;
+  };
+  const genres = {}, sizes = [];
+  for (const name of keys(v.genres, A.G)) {
+    const ids = updated(v.genres && v.genres[name], last, A.G.get(name));
+    if (!ids.length) continue;
+    genres[name] = ids.slice(0, GENRE_CAP);
+    sizes.push([name, ids.length]);
   }
-  const gnames = [...L.G].filter(([n]) => !isCat(Number(n))).sort((a, c) => c[1].size - a[1].size || Number(a[0]) - Number(c[0])).slice(0, 40).map(([n]) => Number(n));
-  return { recentM: [...L.M].sort(newest), recentS: [...L.S].sort(newest), genres: g, buckets: b, cats, facets: f, gnames, titles: L.M.size + L.S.size };
+  const recentM = updated(v.recentM, last, A.M), recentS = updated(v.recentS, last, A.S), buckets = two(v.buckets, A.B, CAP);
+  return { recentM, recentS, genres, buckets, cats: catsOf(recentM.length, recentS.length, buckets), facets: two(v.facets, A.F, CAP_F),
+    gnames: topGenres(sizes), titles: recentM.length + recentS.length };
 }
 
 /** The lists of rows `[i, k, g, ok, y, l]`, as `listValues` gives them. */

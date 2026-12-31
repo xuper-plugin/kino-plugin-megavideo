@@ -233,6 +233,7 @@ function facetKeys(kind, y, l, now = Date.now()) {
   return keys;
 }
 var GENRE_CAP = 2e3;
+var emptyLists = () => ({ M: /* @__PURE__ */ new Set(), S: /* @__PURE__ */ new Set(), G: /* @__PURE__ */ new Map(), B: /* @__PURE__ */ new Map(), F: /* @__PURE__ */ new Map() });
 function addTo(L2, id, kind, g, ok, y, l, now = Date.now()) {
   (kind === "s" ? L2.S : L2.M).add(id);
   for (const code of genresOf(g)) {
@@ -252,46 +253,61 @@ function addTo(L2, id, kind, g, ok, y, l, now = Date.now()) {
     (ok ? b.o : b.r).add(id);
   }
 }
-function dropFrom(L2, id) {
-  L2.M.delete(id);
-  L2.S.delete(id);
-  for (const [name, s] of L2.G) {
-    s.delete(id);
-    if (!s.size) L2.G.delete(name);
-  }
-  for (const [key, b] of L2.B) {
-    b.o.delete(id);
-    b.r.delete(id);
-    if (!b.o.size && !b.r.size) L2.B.delete(key);
-  }
-  for (const [key, b] of L2.F) {
-    b.o.delete(id);
-    b.r.delete(id);
-    if (!b.o.size && !b.r.size) L2.F.delete(key);
-  }
-}
-function listValues(L2) {
-  const g = {};
-  for (const name of [...L2.G.keys()].sort()) g[name] = [...L2.G.get(name)].sort(newest).slice(0, GENRE_CAP);
-  const b = {}, cats = { m: L2.M.size, s: L2.S.size };
-  for (const key of [...L2.B.keys()].sort()) {
-    const v = L2.B.get(key);
-    const part = (s) => [...s].sort(newest).slice(0, CAP);
-    b[key] = [part(v.o), part(v.r)];
-    v.o = new Set(b[key][0]);
-    v.r = new Set(b[key][1]);
+function catsOf(m, s, buckets) {
+  const cats = { m, s };
+  for (const [key, b] of Object.entries(buckets)) {
     const c = /^([^:/]+):[ms]$/.exec(key);
-    if (c && isCat(Number(c[1]))) cats[c[1]] = (cats[c[1]] || 0) + b[key][0].length + b[key][1].length;
+    if (c && isCat(Number(c[1]))) cats[c[1]] = (cats[c[1]] || 0) + b[0].length + b[1].length;
   }
-  const f = {};
-  for (const key of [...L2.F.keys()].sort()) {
-    const v = L2.F.get(key);
-    f[key] = [[...v.o].sort(newest).slice(0, CAP_F), [...v.r].sort(newest).slice(0, CAP_F)];
-    v.o = new Set(f[key][0]);
-    v.r = new Set(f[key][1]);
+  return cats;
+}
+var topGenres = (sizes) => sizes.filter(([n]) => !isCat(Number(n))).sort((a, c) => c[1] - a[1] || Number(a[0]) - Number(c[0])).slice(0, 40).map(([n]) => Number(n));
+function updated(ids, gone, add) {
+  const out = (Array.isArray(ids) ? ids : []).map(String).filter((id) => !gone.has(id));
+  for (const id of add || []) {
+    let a = 0, b = out.length;
+    while (a < b) {
+      const m = a + b >> 1;
+      if (newest(out[m], id) <= 0) a = m + 1;
+      else b = m;
+    }
+    out.splice(a, 0, id);
   }
-  const gnames = [...L2.G].filter(([n]) => !isCat(Number(n))).sort((a, c) => c[1].size - a[1].size || Number(a[0]) - Number(c[0])).slice(0, 40).map(([n]) => Number(n));
-  return { recentM: [...L2.M].sort(newest), recentS: [...L2.S].sort(newest), genres: g, buckets: b, cats, facets: f, gnames, titles: L2.M.size + L2.S.size };
+  return out;
+}
+function applyRows(v, rows, now = Date.now()) {
+  const last = /* @__PURE__ */ new Map();
+  for (const t2 of rows) if (Array.isArray(t2)) last.set(String(t2[0]), t2);
+  const A = emptyLists();
+  for (const [id, t2] of last) if (t2.length > 1) addTo(A, id, t2[1] === "s" ? "s" : "m", t2[2], t2[3], t2[4], t2[5], now);
+  const keys = (o, map) => [.../* @__PURE__ */ new Set([...Object.keys(o || {}), ...map.keys()])].sort();
+  const two = (o, map, cap) => {
+    const out = {};
+    for (const key of keys(o, map)) {
+      const had = o && o[key] || [], add = map.get(key) || { o: null, r: null };
+      const ok = updated(had[0], last, add.o), rest = updated(had[1], last, add.r);
+      if (ok.length || rest.length) out[key] = [ok.slice(0, cap), rest.slice(0, cap)];
+    }
+    return out;
+  };
+  const genres = {}, sizes = [];
+  for (const name of keys(v.genres, A.G)) {
+    const ids = updated(v.genres && v.genres[name], last, A.G.get(name));
+    if (!ids.length) continue;
+    genres[name] = ids.slice(0, GENRE_CAP);
+    sizes.push([name, ids.length]);
+  }
+  const recentM = updated(v.recentM, last, A.M), recentS = updated(v.recentS, last, A.S), buckets = two(v.buckets, A.B, CAP);
+  return {
+    recentM,
+    recentS,
+    genres,
+    buckets,
+    cats: catsOf(recentM.length, recentS.length, buckets),
+    facets: two(v.facets, A.F, CAP_F),
+    gnames: topGenres(sizes),
+    titles: recentM.length + recentS.length
+  };
 }
 
 // src/catalog/sync.js
@@ -305,6 +321,7 @@ var K = {
   importPart: "importPart",
   importCursor: "importCursor",
   importTotal: "importTotal",
+  first: "importFirst",
   stash: "stash",
   recentM: "recentM",
   recentS: "recentS",
@@ -438,19 +455,6 @@ function requestReinstall() {
   sSet(K.wipe, 1);
   sSet(K.refreshDue, 1);
 }
-function loadLists() {
-  const g = parse(sGet(K.genres), {});
-  const set = (raw) => new Set(Array.isArray(raw) ? raw.map(String) : []);
-  const b = parse(sGet(K.buckets), {});
-  const f = parse(sGet(K.facets), {});
-  return {
-    M: set(parse(sGet(K.recentM), [])),
-    S: set(parse(sGet(K.recentS), [])),
-    G: new Map(Object.entries(g && typeof g === "object" ? g : {}).map(([name, ids]) => [name, set(ids)])),
-    B: new Map(Object.entries(b && typeof b === "object" ? b : {}).map(([key, v]) => [key, { o: set(v && v[0]), r: set(v && v[1]) }])),
-    F: new Map(Object.entries(f && typeof f === "object" ? f : {}).map(([key, v]) => [key, { o: set(v && v[0]), r: set(v && v[1]) }]))
-  };
-}
 function writeLists(v) {
   sSet(K.recentM, JSON.stringify(v.recentM));
   sSet(K.recentS, JSON.stringify(v.recentS));
@@ -461,17 +465,10 @@ function writeLists(v) {
   sSet(K.cats, JSON.stringify(v.cats));
   sSet(K.titles, v.titles);
 }
-var saveLists = (L2) => writeLists(listValues(L2));
 function applySummary(summary) {
-  const L2 = loadLists();
-  for (const t2 of Array.isArray(summary) ? summary : []) {
-    if (!Array.isArray(t2)) continue;
-    const id = String(t2[0]);
-    dropFrom(L2, id);
-    if (t2.length === 1) continue;
-    addTo(L2, id, t2[1] === "s" ? "s" : "m", t2[2], t2[3], t2[4], t2[5]);
-  }
-  saveLists(L2);
+  const v = {};
+  for (const k of ["recentM", "recentS", "genres", "buckets", "facets"]) v[k] = parse(sGet(K[k]), null);
+  writeLists(applyRows(v, Array.isArray(summary) ? summary : []));
 }
 function unhide(ids) {
   if (!ids.length) return;
@@ -578,6 +575,8 @@ async function openKept(file, o) {
 }
 var baseKey = (ix) => `3/${ix.base.id}:${[ix.lists, ...ix.base.parts].map((p) => String(p && p.sha256 || "").slice(0, 8)).join(".")}`;
 var ownKey = (k) => typeof k === "string" && k.startsWith("3/");
+var partsIn = (parts) => Math.max(firstIn(parts) ? 1 : 0, int(sGet(K.importPart)) - 1);
+var firstIn = (parts) => !!parts[0] && sGet(K.first) === parts[0].sha256;
 var titlesIn = (parts, upto) => parts.slice(0, upto).reduce((n, p) => n + int(p && p.titles), 0);
 async function needsBase(ix) {
   const seq = sGet(K.seq);
@@ -600,6 +599,7 @@ async function startBase(ix, empty) {
   if (!(held && held.sha === ix.lists.sha256 || st && st.sha === ix.lists.sha256)) dropStash();
   sDel(K.importCursor);
   sDel(K.job);
+  sDel(K.first);
   sSet(K.importPart, 0);
   sSet(K.importTotal, titlesIn(ix.base.parts, ix.base.parts.length));
   sSet(K.importBase, baseKey(ix));
@@ -609,7 +609,7 @@ function finishBase(ix) {
   sSet(K.baseId, ix.base.id);
   sSet(K.listsV, LISTS_V);
   sSet(K.schema, ix.schema);
-  for (const k of [K.importBase, K.importPart, K.importCursor, K.importTotal, K.wipe]) sDel(k);
+  for (const k of [K.importBase, K.importPart, K.importCursor, K.importTotal, K.first, K.wipe]) sDel(k);
   dropStash();
 }
 function dropOld() {
@@ -643,6 +643,18 @@ function importFailed(file, e, o, both = false) {
   if (gone && (both || n >= HOSTS.length)) sSet(K.refreshDue, 1);
   throw e instanceof Error ? e : fail2(code || "import_failed", String(e && e.message || code || "import failed"));
 }
+async function startImport(file) {
+  const had = failure(file);
+  const r = await kino.catalog.importFile({
+    url: HOSTS[int(had && had.n) % HOSTS.length] + file.name,
+    sha256: file.sha256,
+    gzip: true,
+    decrypt: { alg: "aes-256-gcm", key: kino.secret("catalogKey"), keyEncoding: "hex", iv: file.iv, ivEncoding: "hex" }
+  });
+  const job = { job: r.job, sha: file.sha256 };
+  sSet(K.job, JSON.stringify(job));
+  return job;
+}
 async function nativeRun(file, o) {
   let job = parse(sGet(K.job), null);
   if (job && job.sha !== file.sha256) {
@@ -652,15 +664,7 @@ async function nativeRun(file, o) {
   try {
     if (!job) {
       if (await backingOff(file, o)) return null;
-      const had = failure(file);
-      const r = await kino.catalog.importFile({
-        url: HOSTS[int(had && had.n) % HOSTS.length] + file.name,
-        sha256: file.sha256,
-        gzip: true,
-        decrypt: { alg: "aes-256-gcm", key: kino.secret("catalogKey"), keyEncoding: "hex", iv: file.iv, ivEncoding: "hex" }
-      });
-      job = { job: r.job, sha: file.sha256 };
-      sSet(K.job, JSON.stringify(job));
+      job = await startImport(file);
     }
     let st = await kino.catalog.importStatus(job.job);
     while (o.waitMs && st.state === "running" && Date.now() + o.waitMs < o.end) {
@@ -776,10 +780,20 @@ function progress(ix, o) {
   if (sGet(K.importBase) == null) return chunksStatus(ix);
   const parts = ix.base.parts, n = int(sGet(K.importPart)), total = int(sGet(K.importTotal));
   const p = Math.min(Math.max(1, n), parts.length);
-  const done = Math.min(total, titlesIn(parts, Math.max(0, n - 1)) + Math.floor((o.frac || 0) * int(parts[p - 1] && parts[p - 1].titles)));
+  const done = Math.min(total, titlesIn(parts, partsIn(parts)) + Math.floor((o.frac || 0) * int(parts[p - 1] && parts[p - 1].titles)));
   const working = o.phase && o.phase !== "download";
-  const label3 = n === 0 ? say("Preparando el cat\xE1logo", "Preparing the catalog") : working && nativeOn() ? say(`Importando parte ${p} de ${parts.length}`, `Importing part ${p} of ${parts.length}`) : working ? say(`Importando el cat\xE1logo: ${done} de ${total} t\xEDtulos`, `Importing the catalog: ${done} of ${total} titles`) : say(`Descargando parte ${p} de ${parts.length}`, `Downloading part ${p} of ${parts.length}`);
+  const label3 = n === 0 && (!nativeOn() || firstIn(parts)) ? say("Preparando el cat\xE1logo", "Preparing the catalog") : working && nativeOn() ? say(`Importando parte ${p} de ${parts.length}`, `Importing part ${p} of ${parts.length}`) : working ? say(`Importando el cat\xE1logo: ${done} de ${total} t\xEDtulos`, `Importing the catalog: ${done} of ${total} titles`) : say(`Descargando parte ${p} de ${parts.length}`, `Downloading part ${p} of ${parts.length}`);
   return { done: false, progress: total ? done / total : 0, label: label3 };
+}
+async function firstPart(parts, o) {
+  if (!nativeOn() || !parts.length || firstIn(parts)) return true;
+  if (await nativeRun(parts[0], o) == null) return false;
+  sSet(K.first, parts[0].sha256);
+  if (parts[1]) try {
+    await startImport(parts[1]);
+  } catch {
+  }
+  return false;
 }
 async function fileStep(ix, o) {
   const parts = ix.base.parts;
@@ -793,12 +807,14 @@ async function fileStep(ix, o) {
       return chunksStatus(ix);
     }
     o.phase = void 0;
+    if (base && n === 0 && !await firstPart(parts, o)) return progress(ix, o);
     const summary = await (base && n === 0 ? listsRun : run2)(file, o);
     if (summary == null) return progress(ix, o);
     o.phase = void 0;
     if (base) {
-      sSet(K.importPart, n + 1);
-      if (n >= parts.length) finishBase(ix);
+      const at2 = n === 0 && firstIn(parts) ? 1 : n;
+      sSet(K.importPart, at2 + 1);
+      if (at2 >= parts.length) finishBase(ix);
     } else {
       applySummary(summary);
       unhide(summary.filter((t2) => Array.isArray(t2) && t2.length > 1).map((t2) => String(t2[0])));
@@ -880,7 +896,7 @@ function status() {
     total = int(sGet(K.importTotal));
     const ix = storedIndex();
     const parts = ix && baseKey(ix) === importBase ? ix.base.parts : [];
-    cursor = Math.min(total, titlesIn(parts, Math.max(0, n - 1)));
+    cursor = Math.min(total, titlesIn(parts, partsIn(parts)));
   }
   const stale = have && sGet(K.listsV) !== String(LISTS_V);
   const usable = have ? !stale || importing && n >= 2 : importing && ownKey(importBase) && n >= 2;
@@ -4099,6 +4115,7 @@ function logosOwed(d, meta) {
   return cards4.filter((c) => c && !(d.logo && d.logo[c.id]) && !meta.asked(c.id));
 }
 function logosWanted() {
+  if (!status().ready || status().importing) return false;
   try {
     const d = readHome2(), meta = logoMeta();
     return !!d && meta.usable() && logosOwed(d, meta).length > 0;

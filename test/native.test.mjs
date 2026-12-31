@@ -100,7 +100,7 @@ test("importFile + index-v3: the lists come over HTTP, the parts go through Kino
   const { kino, starts, rel } = setup();
   const labels = await until();
   assert.equal(labels[0], "Descargando parte 1 de 2");
-  assert.ok(labels.includes("Descargando parte 2 de 2"));
+  assert.ok(labels.includes("Preparando el catálogo"), "part 1 is in, the lists are next");
   assert.equal(labels.at(-1), "Catálogo al día");
   assert.equal(rel.fetches["index.json"], undefined);
   assert.equal(rel.fetches[rel.v3.lists.name], 1, "the lists are read by the plugin");
@@ -256,8 +256,9 @@ test("a chunk's titles are un-hidden (noCopy) when it touches them", async () =>
 
 test("the next file starts in the step that finished the previous one", async () => {
   const { starts } = setup({ polls: 0 });
-  const r = await step(OPTS);
-  assert.equal(r.done, true, "everything in one step");
+  const first = await step(OPTS);
+  assert.deepEqual([first.done, first.progress], [false, 0.6], "part 1 ends its step, so the screen shows it");
+  assert.equal((await step(OPTS)).done, true, "everything else in one step");
   assert.deepEqual(names(starts), ["v3-b0", "v3-b1", "v3-c1"]);
 });
 
@@ -272,7 +273,7 @@ test("the label follows Kino's phase; an unknown state is never taken as done", 
   assert.equal((await step(OPTS)).label, "Importando parte 1 de 2");
   const b = setup({ script: { "v3-b0": ["queued"] } });
   await step(OPTS); await step(OPTS);
-  assert.equal(b.kino.storage.get("importPart"), "1", "the lists are in, part 1 is not");
+  assert.deepEqual([b.kino.storage.get("importPart"), b.kino.storage.get("importFirst"), status().cursor], ["0", null, 0], "part 1 is not in");
   assert.equal(await b.kino.catalog.count(), 0);
 });
 
@@ -293,4 +294,31 @@ test("pollMs never sleeps through a backoff (only setup's loop does)", async () 
   const t = Date.now();
   await step({ backoffMs: 60000, pollMs: 5 });
   assert.ok(Date.now() - t < 1000);
+});
+
+test("a first install: part 1 is asked before the lists, its percentage shows before they are opened, and part 2 comes in meanwhile", async () => {
+  const { kino, starts, rel } = setup();
+  const listsRead = () => rel.fetches[rel.v3.lists.name] || 0;
+  await step(OPTS);
+  assert.deepEqual(names(starts), ["v3-b0"], "the first thing asked is a part");
+  assert.equal(listsRead(), 0);
+  for (let i = 0; i < 5 && !status().cursor; i++) await step(OPTS);
+  assert.deepEqual([status().cursor, status().total, status().usable, listsRead()], [3, 5, false, 0], "part 1 counts at once; the rows wait for the lists");
+  assert.deepEqual(names(starts), ["v3-b0", "v3-b1"], "part 2 is on its way before the lists are opened");
+  await until();
+  assert.deepEqual(names(starts), ["v3-b0", "v3-b1", "v3-c1"], "each file is imported once");
+  assert.equal(await kino.catalog.count(), 5);
+  assert.equal(kino.storage.get("importFirst"), null);
+});
+
+test("a base that is cut again after part 1 starts over: the part that came in for the old one does not count", async () => {
+  const { kino, starts, republish } = setup();
+  for (let i = 0; i < 5 && !status().cursor; i++) await step(OPTS);
+  assert.equal(status().cursor, 3);
+  const ix = republish({ base: 2 });
+  kino.storage.set("index", JSON.stringify(ix));
+  await until();
+  assert.equal(names(starts).filter((x) => x === "v3-b0").length, 2);
+  assert.equal(await kino.catalog.count(), 5);
+  assert.equal(kino.storage.get("seq"), "15");
 });

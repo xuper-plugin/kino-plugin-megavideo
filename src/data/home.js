@@ -136,8 +136,9 @@ function logosOwed(d, meta) {
   const cards = [...(seen ? seen.items : []), ...(first && first !== seen ? first.items : []), ...d.fresh];
   return cards.filter((c) => c && !(d.logo && d.logo[c.id]) && !meta.asked(c.id));
 }
-/** Whether a tick of learnLogos has something to ask (and Kino can answer): the screen keeps its timer on while so. */
+/** Whether a tick of learnLogos has something to ask (and Kino can answer): the screen keeps its timer on while so. Not while the catalog comes in: it would wait behind TMDB. */
 export function logosWanted() {
+  if (!status().ready || status().importing) return false;
   try { const d = readHome(), meta = logoMeta(); return !!d && meta.usable() && logosOwed(d, meta).length > 0; } catch { return false; }
 }
 /**
