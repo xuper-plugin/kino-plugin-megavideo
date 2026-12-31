@@ -927,7 +927,7 @@ async function run(id, path, { force, timeoutMs = FILE_TIMEOUT_MS, key, hosts = 
   }
   if (!force && st.fresh) return "fresh";
   const now = Date.now(), last = tried.get(id);
-  if (last !== void 0 && Math.abs(now - last) < FLOOR_MS) return st.have ? "kept" : "missing";
+  if (st.have && last !== void 0 && Math.abs(now - last) < FLOOR_MS) return "kept";
   try {
     const doc = await download2(id, path, timeoutMs, key, hosts);
     if (!doc) return st.have ? "kept" : "missing";
@@ -1707,6 +1707,17 @@ function carteleraItem(ref) {
     if (c) return c;
   }
   return null;
+}
+function carteleraRows(d, hidden, es) {
+  if (!d) return [];
+  const item = ({ badge: badge2, ...c }) => badge2 ? { ...c, badges: [es ? badge2 : badge2.replace(/^T(?=\d)/, "S")] } : c;
+  const row = (id, title, titleEn, list2) => ({ id, title: es ? title : titleEn, items: list2.filter((c) => !hidden.has(c.ref.slice(2))).slice(0, MAX_ROW).map(item) });
+  return [
+    row("cart.hero", "Destacados", "Featured", d.hero.map((h) => h.card)),
+    row("cart.top10", "Top 10 de hoy", "Today's Top 10", d.top10),
+    row("cart.new", "Estrenos de la semana", "New this week", d.dates.flatMap((x) => x.items)),
+    ...d.rows.map((r) => row("cart." + r.id, r.title, r.titleEn, r.items))
+  ].filter((r) => r.items.length);
 }
 
 // src/ui/cartelera.js
@@ -4317,7 +4328,11 @@ async function homeStep(now = Date.now()) {
   }
 }
 async function home() {
-  if (!isSupporter()) return [];
+  if (!status().ready) {
+    const d = carteleraStale() ? await ensureCartelera() : readCartelera();
+    const rows2 = carteleraRows(d, hiddenSet(), isEs());
+    if (rows2.length) return rows2.slice(0, MAX_HOME_ROWS);
+  }
   await homeStep();
   const B = stored("buckets", {});
   const M = recentBucket(B, "m"), S = recentBucket(B, "s");
@@ -4422,7 +4437,6 @@ async function browse(ref, cursor) {
   return { items, next: from + PAGE < list2.length ? String(from + PAGE) : void 0 };
 }
 async function search(query) {
-  if (!isSupporter()) return [];
   if (!status().ready) return [];
   const q = (typeof query === "string" ? query : query && query.q || "").trim();
   if (!q) return [];
@@ -5091,7 +5105,7 @@ async function screenEvent(ev) {
 async function setupStatus() {
   await null;
   const s = status();
-  if (s.usable || readHome2()) return { ready: true };
+  if (s.usable || readHome2() || readCartelera() || await ensureCartelera()) return { ready: true };
   const T22 = isEs() ? T3.es : T3.en;
   const out = { ready: false, label: s.noSpace ? T22.noSpace : s.importing ? T22.preparing(Math.floor(progressNow() * 100)) : T22.setupMissing };
   if (s.importing && s.total) out.progress = progressNow();
