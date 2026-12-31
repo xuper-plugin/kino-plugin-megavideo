@@ -1333,6 +1333,7 @@ var MOODS = [
 var MOOD_ROLES = ["primaryContainer", "surfaceVariant", "primaryContainer", "surfaceVariant", "primaryContainer", "surfaceVariant"];
 var twin3 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
 var slug = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, "_");
+var tap = (key, go) => ({ ui: [{ focus: key }], go });
 var heading = (key, es, en) => ({ type: "Text", key, style: "h5", bold: true, ...twin3(es, en) });
 function top10(data, kind) {
   const items = trendingOf(data, kind);
@@ -1350,13 +1351,13 @@ function railNode(row, { wide = false, focus } = {}) {
     type: "titleCard",
     key: key + "-more",
     size: wide ? "large" : "medium",
-    onTap: { go: { browse: { ref: row.ref, title: row.title, titleEn } } },
+    onTap: tap(key + "-more", { browse: { ref: row.ref, title: row.title, titleEn } }),
     item: { id: key + "-more", ref: key + "-more", title: "Ver m\xE1s", kind: "movie", poster: ART + "more-poster.png", backdrop: ART + "more-backdrop.png" }
   }] : [];
   return { type: "Column", key, gap: 8, children: [
     { type: "Text", key: key + "-title", style: "h5", bold: true, ...twin3(row.title, titleEn) },
     { type: "SingleChildScrollView", key: key + "-row", direction: "horizontal", gap: 12, children: [
-      ...items.map((it, i) => ({ type: "titleCard", key: `${key}-${it.id}`, item: it, size: wide ? "large" : "medium", focusData: focus(row.items[i]) })),
+      ...items.map((it, i) => ({ type: "titleCard", key: `${key}-${it.id}`, item: it, size: wide ? "large" : "medium", focusData: focus(row.items[i]), onTap: tap(`${key}-${it.id}`, { title: titleGo2(it) }) })),
       ...more
     ] }
   ] };
@@ -1371,26 +1372,29 @@ function top10Node(items, { h = 160, focus } = {}) {
     const lap = Math.round(numW * 0.45);
     const num3 = art ? { type: "Image", key: "topN-" + c.id, url: art.url, aspect: art.aspect, fit: "contain", h: numH, w: snap(numW), alt: String(i + 1), altEn: String(i + 1), positioned: { left: 0, bottom: 0 } } : { type: "Text", key: "topN-" + c.id, style: "hero", bold: true, color: "muted", text: String(i + 1), textEn: String(i + 1), positioned: { left: 0, bottom: 0 } };
     const poster = c.poster || c.backdrop ? [{ type: "Image", key: "topPoster-" + c.id, url: c.poster || c.backdrop, aspect: "2:3", fit: "cover", h, w: snap(posterW), radius: "medium", alt: c.title, altEn: c.title, positioned: { left: numW - lap, top: 0 } }] : [];
-    return { type: "Stack", key: "top-" + c.id, w: snap(numW - lap + posterW), h, onTap: { go: { title: titleGo2(c) } }, ...focus ? { focusData: focus(c) } : {}, children: [...poster, num3] };
+    return { type: "Stack", key: "top-" + c.id, w: snap(numW - lap + posterW), h, onTap: focus ? tap("top-" + c.id, { title: titleGo2(c) }) : { go: { title: titleGo2(c) } }, ...focus ? { focusData: focus(c) } : {}, children: [...poster, num3] };
   };
   return { type: "Column", key: "top10", gap: 8, children: [
     heading("top10Title", "Top 10 de la semana", "This week's Top 10"),
     { type: "SingleChildScrollView", key: "top10Row", direction: "horizontal", gap: 16, children: items.map(cell) }
   ] };
 }
-function moodsNode({ row = false } = {}) {
-  const tile = (m, i) => ({
-    type: "Column",
-    key: "mood-" + m.code,
-    ...row ? { w: 160 } : { fill: true },
-    h: 80,
-    radius: "medium",
-    background: MOOD_ROLES[i % MOOD_ROLES.length],
-    align: "center",
-    justify: "center",
-    onTap: { go: { browse: { ref: "browse:g:a:" + m.code, title: nameOf(m.code, true), titleEn: nameOf(m.code, false) } } },
-    children: [{ type: "Text", key: "moodLabel-" + m.code, style: "h5", bold: true, textAlign: "center", ...twin3(m.label, m.labelEn) }]
-  });
+function moodsNode({ row = false, back = false } = {}) {
+  const tile = (m, i) => {
+    const key = "mood-" + m.code, go = { browse: { ref: "browse:g:a:" + m.code, title: nameOf(m.code, true), titleEn: nameOf(m.code, false) } };
+    return {
+      type: "Column",
+      key,
+      ...row ? { w: 160 } : { fill: true },
+      h: 80,
+      radius: "medium",
+      background: MOOD_ROLES[i % MOOD_ROLES.length],
+      align: "center",
+      justify: "center",
+      onTap: back ? tap(key, go) : { go },
+      children: [{ type: "Text", key: "moodLabel-" + m.code, style: "h5", bold: true, textAlign: "center", ...twin3(m.label, m.labelEn) }]
+    };
+  };
   return { type: "Column", key: "moods", gap: 8, children: [
     heading("moodsTitle", "\xBFQu\xE9 te provoca?", "What are you in the mood for?"),
     row ? { type: "SingleChildScrollView", key: "moodsRow", direction: "horizontal", gap: 8, children: moodTiles().map(tile) } : { type: "GridView", key: "moodsGrid", columns: 2, gap: 8, children: moodTiles().map(tile) }
@@ -1406,7 +1410,7 @@ function homeRows(data, kind, { focus, topH, moodsRow = false, keepSeen = false 
   if (top.length) out.push(top10Node(top, { ...topH ? { h: topH } : {}, focus }));
   const news = by("home.4");
   if (news && news.items.length) out.push(railNode(news, { focus }));
-  if (!(data && data.noMoods)) out.push(moodsNode({ row: moodsRow }));
+  if (!(data && data.noMoods)) out.push(moodsNode({ row: moodsRow, back: !!focus }));
   const premieres = by("home.5");
   if (premieres && premieres.items.length) out.push(railNode(premieres, { focus }));
   const used = /* @__PURE__ */ new Set(["seen", "home.1", "home.4", "home.5"]);

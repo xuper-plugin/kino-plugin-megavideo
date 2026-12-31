@@ -353,3 +353,19 @@ test("focusLogo: a logo slot Image in the head and focusData.logo on each card t
   // no logo for any card: no slot
   assert.ok(!nodes(tvHomeView(withCap(FL), full())).some((n) => n.focusSlot === "logo"));
 });
+
+// Kino puts the focus back on the key `onTap.ui` recorded: without it, Back from a title lands on the first card of the Top 10.
+test("on the TV every card and tile of the rows records its own key before its go", () => {
+  for (const caps of [ON, ["focusDetails"]]) {
+    const tree = tvHomeView(ctx(caps), full());
+    const list = nodes(tree).find((n) => n.key === "tvRows");
+    const go = nodes(list).filter((n) => n.type === "titleCard" || (n.onTap && n.onTap.go));
+    for (const part of [/^rail-.*-more$/, /^rail-(?!.*-more$)/, /^top-/, /^mood-/]) assert.ok(go.some((n) => part.test(n.key)), String(part));
+    for (const n of go) assert.deepEqual([n.onTap && n.onTap.ui, !!(n.onTap && n.onTap.go)], [[{ focus: n.key }], true], n.key);
+    const one = go.find((n) => n.type === "titleCard" && !n.key.endsWith("-more"));
+    assert.deepEqual(one.onTap.go, { title: { ref: one.item.ref, kind: one.item.kind, id: one.item.id, title: one.item.title } });
+    const r = check(tree);
+    assert.deepEqual(r.dropped, []);
+    assert.ok(countNodes(r.tree) <= 560, "nodes " + countNodes(r.tree));
+  }
+});
