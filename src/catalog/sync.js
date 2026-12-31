@@ -52,7 +52,8 @@
 // pages (dropGone); their v:/e: blocks stay (nothing reads them without a `t:`).
 //
 // Who runs the steps: Kino's setup (setupRun) and the screen (the welcome's timer, the gate's ticks, then the catch-up timer behind the
-// rows); before the person opens the plugin, importAhead behind one of Kino's own calls.
+// rows). Never behind the answer of one of Kino's own calls (setupStatus, home): Kino opens the welcome right after the install, and it
+// waited for that work (1 to 6 s of spinner, 2026-12-31).
 // This plugin declares no job (kino.catalog is writable from a job since Kino 0.9.95, but it has none): besides the screen and setup, Kino's Home call
 // (home(), homeStep in plugin.js) applies a short step at most once a minute; a chunk published while all of them are idle is applied the next time
 // the screen is open (its catch-up) or setup runs; resolve only marks the index read as due.
@@ -665,7 +666,7 @@ function chunksStatus(ix) {
  * (404) or is not the one named (bad_hash) on every host also marks the index owed (refreshDue). A download that only
  * failed (offline, timeout, a server error) keeps the index: what is already kept is still applied offline.
  * A step refused for low free space throws `no_space` (status().noSpace until a step works again).
- * @param {{key?:string, batch?:number, batches?:number, budgetMs?:number, indexTried?:boolean, deadline?:number, waitMs?:number, pollMs?:number, backoffMs?:number, partsOnly?:boolean}} [opts] partsOnly: before the person asks for the rows (importAhead): Kino's parts and never the lists; pollMs: the screen's tick: waits up to POLL_HOLD_MS for Kino's import, looking every pollMs; waitMs: setup's loop (no timer behind it) polls Kino's import every waitMs inside the step; backoffMs: first retry wait of a failed import (5 s). key: hex AES key
+ * @param {{key?:string, batch?:number, batches?:number, budgetMs?:number, indexTried?:boolean, deadline?:number, waitMs?:number, pollMs?:number, backoffMs?:number, partsOnly?:boolean}} [opts] partsOnly: while the welcome is read: Kino's parts and never the lists; pollMs: the screen's tick: waits up to POLL_HOLD_MS for Kino's import, looking every pollMs; waitMs: setup's loop (no timer behind it) polls Kino's import every waitMs inside the step; backoffMs: first retry wait of a failed import (5 s). key: hex AES key
  *   (tests); batch (≤ 500 records per upsert call) and batches (calls per step) bound the step, besides its time budget;
  *   budgetMs: a shorter budget than the usual 10 s (the screen's catch-up asks 3 s, so the person's taps never wait long);
  *   indexTried: the caller has just tried the index (ensureFresh), so this step never reads it again (one read per tick).
@@ -752,27 +753,10 @@ export function status() {
   return { ready: have, importing, cursor, total, titles: int(sGet(K.titles)), noSpace: sGet(K.noSpace) != null, usable, inPlace: importing && have };
 }
 
-// ---- ahead of the person ----
-
-const AHEAD_MS = 1500; // short: whoever opens the plugin waits behind this (measured on a Redmi: 6 s of spinner when it ran for 10)
-const AHEAD_INDEX_MS = 3000;
+// ---- while the welcome is read ----
 
 /** The parts of a first import are still coming in: what may go on before the person asks for the rows. */
 export function partsLeft() {
   const s = status();
   return !s.ready && nativeOn() && (!s.importing || s.cursor < s.total);
-}
-
-/**
- * The first import, before the person opens the plugin: the call that asks (one of Kino's own, at the install and at each start)
- * answers at once, and one short step goes on behind it: a part is in and Kino is already bringing the next one in by itself. Never the
- * lists, which are this plugin's own work (seconds on a slow TV). Never throws.
- */
-export function importAhead() {
-  // Kino answers as soon as the export does since 1.1.2; an older one would hold the answer until this ended
-  if (!partsLeft() || !(String(kino.appVersion) >= "1.1.2")) return;
-  (async () => {
-    if (!storedIndex() && !(await ensureFresh({ timeoutMs: AHEAD_INDEX_MS, home: false }))) return;
-    await step({ partsOnly: true, waitMs: 100, budgetMs: AHEAD_MS, indexTried: true });
-  })().catch((e) => { try { kino.log("import ahead failed: " + ((e && (e.code || e.message)) || e)); } catch { /* no log */ } });
 }

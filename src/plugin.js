@@ -11,7 +11,7 @@
 //        browse:genre:c:<Category>:<name>) still answer
 // Docs: https://kinotvapp.github.io/kino-plugins/
 
-import { ensureFresh, step, status, importAhead, partsLeft, markRefreshDue, requestReinstall, hostScores } from "./catalog/sync.js";
+import { ensureFresh, step, status, partsLeft, markRefreshDue, requestReinstall, hostScores } from "./catalog/sync.js";
 import { FILE_TIMEOUT_MS } from "./catalog/release.js";
 import { ensureTitle } from "./catalog/titlefile.js";
 import { CATS, kindKey, merge } from "./catalog/lists.js";
@@ -145,10 +145,8 @@ export async function homeStep(now = Date.now()) {
 }
 
 export async function home() {
-  // No welcome gate: Kino's Home has the titles from the install on. With no catalog yet they come from La cartelera's small file,
-  // and the catalog starts coming in behind the answer.
+  // No welcome gate: Kino's Home has the titles from the install on. With no catalog yet they come from La cartelera's small file.
   if (!status().ready) {
-    importAhead();
     const d = carteleraStale() ? await ensureCartelera() : readCartelera();
     const rows = carteleraRows(d, hiddenSet(), isEs());
     if (rows.length) return rows.slice(0, MAX_HOME_ROWS);
@@ -696,7 +694,8 @@ export async function screen(arg) {
   const state = c.state || {};
   const settings = c.route && c.route.name === "settings";
   // the first import goes on while the person reads the welcome
-  if (!settings && !isSupporter()) return partsLeft() && !state.aheadDone ? { ...paywallView(c), every: { ms: 1000, event: "ahead", ...(caps(c).steadyTimers ? { steady: true } : {}) } } : paywallView(c);
+  if (!settings && !isSupporter()) return partsLeft() && !state.aheadDone ? { ...paywallView(c), every: { ms: 1000, event: "ahead", ...(caps(c).steadyTimers ? { steady: true } : {}) },
+    ...(caps(c).lifecycle ? { lifecycle: { ready: "ahead" } } : {}) } : paywallView(c);
   // Once the resolver is there, the catalog has to be prepared before anything can be listed.
   if (c.installed && c.installed[RESOLVER_REPO] && !settings) {
     if (state.syncing) return gateView(state, device, "syncing", caps(c).steadyTimers);

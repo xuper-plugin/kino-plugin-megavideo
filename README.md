@@ -101,7 +101,7 @@ from now, 12 hours without that header, plus up to 30 minutes at random. It neve
 is gone.
 
 - **No catalog yet** (new install or reinstall), **`schema` changed**, or **too far behind** (`seq + 1 < oldest`): import the current
-  base file by file (resumable): `lists` first, then each part (with `importFile`, part 1 goes before `lists`, so the percentage moves at once; before the person enters, a part comes in right after the install and the rest while the welcome is read, never `lists`), set `seq = base.seq`, then apply the chunks with `to > seq`. A catalog
+  base file by file (resumable): `lists` first, then each part (with `importFile`, part 1 goes before `lists`, so the percentage moves at once; the parts come in while the welcome is read, never `lists`), set `seq = base.seq`, then apply the chunks with `to > seq`. A catalog
   that is already there is not cleared: the new index is imported over it, in the background, and everything works on the old one meanwhile. The
   titles its old lists named and the new ones do not are removed.
 - **Behind**: download only the chunks with `to > seq` and apply them in order (about 90-140 KB on a normal day). The base is never downloaded again.
