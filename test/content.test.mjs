@@ -81,7 +81,7 @@ test("home: recent movies and series with posters, then rows by genre", async ()
 });
 
 test("home on an empty catalog gives no rows", async () => {
-  const { kino } = createKino(manifest, { storageFile: join(dir, "empty.json") });
+  const { kino } = createKino(manifest, { fetchImpl: async () => new Response("no", { status: 404 }), storageFile: join(dir, "empty.json") });
   globalThis.kino = kino;
   assert.deepEqual(await home(), []);
 });

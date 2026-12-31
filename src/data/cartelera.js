@@ -77,5 +77,20 @@ export function carteleraItem(ref) {
   }
   return null;
 }
+/**
+ * Kino's Home rows while the catalog is not on the device: the file's cards as they are (their refs open from their own title files).
+ * `hidden`: ids of titles whose copies all failed here.
+ */
+export function carteleraRows(d, hidden, es) {
+  if (!d) return [];
+  const item = ({ badge, ...c }) => (badge ? { ...c, badges: [es ? badge : badge.replace(/^T(?=\d)/, "S")] } : c);
+  const row = (id, title, titleEn, list) => ({ id, title: es ? title : titleEn, items: list.filter((c) => !hidden.has(c.ref.slice(2))).slice(0, MAX_ROW).map(item) });
+  return [
+    row("cart.hero", "Destacados", "Featured", d.hero.map((h) => h.card)),
+    row("cart.top10", "Top 10 de hoy", "Today's Top 10", d.top10),
+    row("cart.new", "Estrenos de la semana", "New this week", d.dates.flatMap((x) => x.items)),
+    ...d.rows.map((r) => row("cart." + r.id, r.title, r.titleEn, r.items)),
+  ].filter((r) => r.items.length);
+}
 /** Forgets the copy in memory (tests). */
 export const clearCartelera = () => { mem = null; };

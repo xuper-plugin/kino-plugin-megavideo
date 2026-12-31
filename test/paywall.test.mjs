@@ -39,7 +39,7 @@ test("Ingresar lets the person in at once, with no payment and no request", asyn
   assert.doesNotMatch(JSON.stringify(await screen({ state: {}, device: "phone" })), /"pwEnter"/, "the welcome is gone");
 });
 
-test("before Ingresar: home and search are empty, resolve still plays, the widget is untouched", async () => {
+test("before Ingresar, with no catalog and no cartelera: home and search are empty, resolve still plays, the widget is untouched", async () => {
   setup();
   assert.deepEqual(await home(), []);
   assert.deepEqual(await search("peli"), []);

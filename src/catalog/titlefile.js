@@ -50,7 +50,7 @@ async function run(id, path, { force, timeoutMs = FILE_TIMEOUT_MS, key, hosts = 
   if (!force && st.fresh) return "fresh";
   const now = Date.now(), last = tried.get(id);
   // either direction: a clock that jumped must not lock a title out
-  if (last !== undefined && Math.abs(now - last) < FLOOR_MS) return st.have ? "kept" : "missing";
+  if (st.have && last !== undefined && Math.abs(now - last) < FLOOR_MS) return "kept";
   try {
     const doc = await download(id, path, timeoutMs, key, hosts);
     if (!doc) return st.have ? "kept" : "missing"; // a failed download sets no floor
